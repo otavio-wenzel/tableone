@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'c877dacf74482fecad37998cbc8c7636c7abfba69fd1c175011d2d81f27e1c9e'>;
+  StorageHashBase<'bb7825f9cd35872348dd7bdeb5ef11ecd79fcf2032b153b6c67c8569192cd13c'>;
 export type ExecutionHash =
-  ExecutionHashBase<'b631b6a64a005cfa2c969f22e0ea29d2d1c1dcddec20d0ced41d8c4a708f251f'>;
+  ExecutionHashBase<'5eb105b9ef308679e5ed6005a1364f6bfd7004995eb96991ae033ca06212fe30'>;
 export type ProfileHash =
   ProfileHashBase<'920532fde7341fbe4f5288c999ab3fa01252b7c83634ff4234ad3e8c751e2cc7'>;
 
@@ -324,7 +324,17 @@ type FieldTypeOverrides = {
           readonly input: 'FAST' | 'CHARGED';
         };
       };
+      readonly ShowSixEntry: {
+        readonly battleFormat: {
+          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        };
+      };
       readonly SubMatch: {
+        readonly battleFormat: {
+          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        };
         readonly status: {
           readonly output:
             | 'SCHEDULED'
@@ -353,7 +363,23 @@ type FieldTypeOverrides = {
         };
       };
       readonly Tournament: {
+        readonly battleFormat: {
+          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        };
         readonly mode: { readonly output: 'SOLO' | 'TEAM'; readonly input: 'SOLO' | 'TEAM' };
+        readonly registrationMode: {
+          readonly output: 'MANUAL_ONLY' | 'OPEN_SIGNUP';
+          readonly input: 'MANUAL_ONLY' | 'OPEN_SIGNUP';
+        };
+        readonly seedingMode: {
+          readonly output: 'RANDOM' | 'MANUAL' | 'LEAGUE_RANK';
+          readonly input: 'RANDOM' | 'MANUAL' | 'LEAGUE_RANK';
+        };
+        readonly showSixLockPolicy: {
+          readonly output: 'FIXED_TOURNAMENT' | 'PER_ROUND';
+          readonly input: 'FIXED_TOURNAMENT' | 'PER_ROUND';
+        };
         readonly showSixVisibility: {
           readonly output: 'PUBLIC' | 'OPPONENT_ONLY';
           readonly input: 'PUBLIC' | 'OPPONENT_ONLY';
@@ -370,6 +396,12 @@ type FieldTypeOverrides = {
       };
       readonly TournamentAdmin: {
         readonly role: { readonly output: 'MASTER' | 'ADMIN'; readonly input: 'MASTER' | 'ADMIN' };
+      };
+      readonly TournamentBoardConfig: {
+        readonly battleFormat: {
+          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        };
       };
       readonly TournamentStage: {
         readonly format: {
@@ -429,7 +461,17 @@ type ColumnTypeOverrides = {
         readonly input: 'FAST' | 'CHARGED';
       };
     };
+    readonly ShowSixEntry: {
+      readonly battleFormat: {
+        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+      };
+    };
     readonly SubMatch: {
+      readonly battleFormat: {
+        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+      };
       readonly status: {
         readonly output:
           'SCHEDULED' | 'IN_PROGRESS' | 'AWAITING_CONFIRMATION' | 'DISPUTED' | 'COMPLETED' | 'BYE';
@@ -448,7 +490,23 @@ type ColumnTypeOverrides = {
       };
     };
     readonly Tournament: {
+      readonly battleFormat: {
+        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+      };
       readonly mode: { readonly output: 'SOLO' | 'TEAM'; readonly input: 'SOLO' | 'TEAM' };
+      readonly registrationMode: {
+        readonly output: 'MANUAL_ONLY' | 'OPEN_SIGNUP';
+        readonly input: 'MANUAL_ONLY' | 'OPEN_SIGNUP';
+      };
+      readonly seedingMode: {
+        readonly output: 'RANDOM' | 'MANUAL' | 'LEAGUE_RANK';
+        readonly input: 'RANDOM' | 'MANUAL' | 'LEAGUE_RANK';
+      };
+      readonly showSixLockPolicy: {
+        readonly output: 'FIXED_TOURNAMENT' | 'PER_ROUND';
+        readonly input: 'FIXED_TOURNAMENT' | 'PER_ROUND';
+      };
       readonly showSixVisibility: {
         readonly output: 'PUBLIC' | 'OPPONENT_ONLY';
         readonly input: 'PUBLIC' | 'OPPONENT_ONLY';
@@ -464,6 +522,12 @@ type ColumnTypeOverrides = {
     };
     readonly TournamentAdmin: {
       readonly role: { readonly output: 'MASTER' | 'ADMIN'; readonly input: 'MASTER' | 'ADMIN' };
+    };
+    readonly TournamentBoardConfig: {
+      readonly battleFormat: {
+        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+      };
     };
     readonly TournamentStage: {
       readonly format: {
@@ -510,6 +574,21 @@ export namespace Models {
     actor: public_User | null;
     readonly [RelationKeys]?: 'actor';
   };
+  export type public_Award = {
+    awardedAt: FieldOutputTypes['public']['Award']['awardedAt'];
+    id: FieldOutputTypes['public']['Award']['id'];
+    leagueId: FieldOutputTypes['public']['Award']['leagueId'];
+    placement: FieldOutputTypes['public']['Award']['placement'];
+    playerId: FieldOutputTypes['public']['Award']['playerId'];
+    priority: FieldOutputTypes['public']['Award']['priority'];
+    teamId: FieldOutputTypes['public']['Award']['teamId'];
+    tournamentId: FieldOutputTypes['public']['Award']['tournamentId'];
+    league: public_League | null;
+    player: public_Player | null;
+    team: public_Team | null;
+    tournament: public_Tournament | null;
+    readonly [RelationKeys]?: 'league' | 'player' | 'team' | 'tournament';
+  };
   export type public_League = {
     countryCode: FieldOutputTypes['public']['League']['countryCode'];
     createdAt: FieldOutputTypes['public']['League']['createdAt'];
@@ -520,8 +599,10 @@ export namespace Models {
     region: FieldOutputTypes['public']['League']['region'];
     slug: FieldOutputTypes['public']['League']['slug'];
     admins: public_LeagueAdmin[];
+    awards: public_Award[];
+    standings: public_LeagueStanding[];
     tournaments: public_Tournament[];
-    readonly [RelationKeys]?: 'admins' | 'tournaments';
+    readonly [RelationKeys]?: 'admins' | 'awards' | 'standings' | 'tournaments';
   };
   export type public_LeagueAdmin = {
     id: FieldOutputTypes['public']['LeagueAdmin']['id'];
@@ -532,9 +613,27 @@ export namespace Models {
     user: public_User;
     readonly [RelationKeys]?: 'league' | 'user';
   };
+  export type public_LeagueStanding = {
+    draws: FieldOutputTypes['public']['LeagueStanding']['draws'];
+    id: FieldOutputTypes['public']['LeagueStanding']['id'];
+    leagueId: FieldOutputTypes['public']['LeagueStanding']['leagueId'];
+    losses: FieldOutputTypes['public']['LeagueStanding']['losses'];
+    playerId: FieldOutputTypes['public']['LeagueStanding']['playerId'];
+    points: FieldOutputTypes['public']['LeagueStanding']['points'];
+    rank: FieldOutputTypes['public']['LeagueStanding']['rank'];
+    teamId: FieldOutputTypes['public']['LeagueStanding']['teamId'];
+    tournamentsPlayed: FieldOutputTypes['public']['LeagueStanding']['tournamentsPlayed'];
+    updatedAt: FieldOutputTypes['public']['LeagueStanding']['updatedAt'];
+    wins: FieldOutputTypes['public']['LeagueStanding']['wins'];
+    league: public_League;
+    player: public_Player | null;
+    team: public_Team | null;
+    readonly [RelationKeys]?: 'league' | 'player' | 'team';
+  };
   export type public_Match = {
     adminOverride: FieldOutputTypes['public']['Match']['adminOverride'];
     bracketSide: FieldOutputTypes['public']['Match']['bracketSide'];
+    deadlineAt: FieldOutputTypes['public']['Match']['deadlineAt'];
     groupNumber: FieldOutputTypes['public']['Match']['groupNumber'];
     id: FieldOutputTypes['public']['Match']['id'];
     participantAId: FieldOutputTypes['public']['Match']['participantAId'];
@@ -547,6 +646,7 @@ export namespace Models {
     scoreA: FieldOutputTypes['public']['Match']['scoreA'];
     scoreB: FieldOutputTypes['public']['Match']['scoreB'];
     stageId: FieldOutputTypes['public']['Match']['stageId'];
+    startsAt: FieldOutputTypes['public']['Match']['startsAt'];
     status: FieldOutputTypes['public']['Match']['status'];
     tournamentId: FieldOutputTypes['public']['Match']['tournamentId'];
     updatedAt: FieldOutputTypes['public']['Match']['updatedAt'];
@@ -565,7 +665,9 @@ export namespace Models {
     checkedIn: FieldOutputTypes['public']['Participant']['checkedIn'];
     createdAt: FieldOutputTypes['public']['Participant']['createdAt'];
     dropped: FieldOutputTypes['public']['Participant']['dropped'];
+    finalPlacement: FieldOutputTypes['public']['Participant']['finalPlacement'];
     id: FieldOutputTypes['public']['Participant']['id'];
+    initialLeagueRank: FieldOutputTypes['public']['Participant']['initialLeagueRank'];
     playerId: FieldOutputTypes['public']['Participant']['playerId'];
     seed: FieldOutputTypes['public']['Participant']['seed'];
     teamId: FieldOutputTypes['public']['Participant']['teamId'];
@@ -584,11 +686,15 @@ export namespace Models {
     countryCode: FieldOutputTypes['public']['Player']['countryCode'];
     createdAt: FieldOutputTypes['public']['Player']['createdAt'];
     displayNick: FieldOutputTypes['public']['Player']['displayNick'];
+    friendCode: FieldOutputTypes['public']['Player']['friendCode'];
     id: FieldOutputTypes['public']['Player']['id'];
     normalizedNick: FieldOutputTypes['public']['Player']['normalizedNick'];
     region: FieldOutputTypes['public']['Player']['region'];
     updatedAt: FieldOutputTypes['public']['Player']['updatedAt'];
     userId: FieldOutputTypes['public']['Player']['userId'];
+    awards: public_Award[];
+    chatMessages: public_TournamentChatMessage[];
+    leagueStandings: public_LeagueStanding[];
     showSixEntries: public_ShowSixEntry[];
     soloParticipations: public_Participant[];
     subMatchesAsA: public_SubMatch[];
@@ -598,6 +704,9 @@ export namespace Models {
     tournamentRosters: public_TournamentRoster[];
     user: public_User | null;
     readonly [RelationKeys]?:
+      | 'awards'
+      | 'chatMessages'
+      | 'leagueStandings'
       | 'showSixEntries'
       | 'soloParticipations'
       | 'subMatchesAsA'
@@ -616,8 +725,9 @@ export namespace Models {
     updatedAt: FieldOutputTypes['public']['PokemonMove']['updatedAt'];
     asChargedMove1: public_ShowSixPokemon[];
     asChargedMove2: public_ShowSixPokemon[];
+    asChargedMove3: public_ShowSixPokemon[];
     asFastMove: public_ShowSixPokemon[];
-    readonly [RelationKeys]?: 'asChargedMove1' | 'asChargedMove2' | 'asFastMove';
+    readonly [RelationKeys]?: 'asChargedMove1' | 'asChargedMove2' | 'asChargedMove3' | 'asFastMove';
   };
   export type public_PokemonSpecies = {
     chargedMoveIds: FieldOutputTypes['public']['PokemonSpecies']['chargedMoveIds'];
@@ -625,7 +735,9 @@ export namespace Models {
     fastMoveIds: FieldOutputTypes['public']['PokemonSpecies']['fastMoveIds'];
     id: FieldOutputTypes['public']['PokemonSpecies']['id'];
     isActive: FieldOutputTypes['public']['PokemonSpecies']['isActive'];
+    isMega: FieldOutputTypes['public']['PokemonSpecies']['isMega'];
     isRegional: FieldOutputTypes['public']['PokemonSpecies']['isRegional'];
+    megaChargedMoveId: FieldOutputTypes['public']['PokemonSpecies']['megaChargedMoveId'];
     name: FieldOutputTypes['public']['PokemonSpecies']['name'];
     shadowEligible: FieldOutputTypes['public']['PokemonSpecies']['shadowEligible'];
     spriteUrl: FieldOutputTypes['public']['PokemonSpecies']['spriteUrl'];
@@ -634,10 +746,23 @@ export namespace Models {
     showSixSlots: public_ShowSixPokemon[];
     readonly [RelationKeys]?: 'showSixSlots';
   };
+  export type public_Season = {
+    createdAt: FieldOutputTypes['public']['Season']['createdAt'];
+    endsAt: FieldOutputTypes['public']['Season']['endsAt'];
+    id: FieldOutputTypes['public']['Season']['id'];
+    name: FieldOutputTypes['public']['Season']['name'];
+    slug: FieldOutputTypes['public']['Season']['slug'];
+    startsAt: FieldOutputTypes['public']['Season']['startsAt'];
+    tournaments: public_Tournament[];
+    readonly [RelationKeys]?: 'tournaments';
+  };
   export type public_ShowSixEntry = {
+    battleFormat: FieldOutputTypes['public']['ShowSixEntry']['battleFormat'];
     id: FieldOutputTypes['public']['ShowSixEntry']['id'];
     lockedAt: FieldOutputTypes['public']['ShowSixEntry']['lockedAt'];
     playerId: FieldOutputTypes['public']['ShowSixEntry']['playerId'];
+    roundNumber: FieldOutputTypes['public']['ShowSixEntry']['roundNumber'];
+    stageOrder: FieldOutputTypes['public']['ShowSixEntry']['stageOrder'];
     tournamentId: FieldOutputTypes['public']['ShowSixEntry']['tournamentId'];
     updatedAt: FieldOutputTypes['public']['ShowSixEntry']['updatedAt'];
     player: public_Player;
@@ -648,21 +773,26 @@ export namespace Models {
   export type public_ShowSixPokemon = {
     chargedMove1Id: FieldOutputTypes['public']['ShowSixPokemon']['chargedMove1Id'];
     chargedMove2Id: FieldOutputTypes['public']['ShowSixPokemon']['chargedMove2Id'];
+    chargedMove3Id: FieldOutputTypes['public']['ShowSixPokemon']['chargedMove3Id'];
     fastMoveId: FieldOutputTypes['public']['ShowSixPokemon']['fastMoveId'];
     id: FieldOutputTypes['public']['ShowSixPokemon']['id'];
     isShadow: FieldOutputTypes['public']['ShowSixPokemon']['isShadow'];
+    movesetKey: FieldOutputTypes['public']['ShowSixPokemon']['movesetKey'];
     showSixEntryId: FieldOutputTypes['public']['ShowSixPokemon']['showSixEntryId'];
     slot: FieldOutputTypes['public']['ShowSixPokemon']['slot'];
     speciesId: FieldOutputTypes['public']['ShowSixPokemon']['speciesId'];
     chargedMove1: public_PokemonMove;
     chargedMove2: public_PokemonMove | null;
+    chargedMove3: public_PokemonMove | null;
     entry: public_ShowSixEntry;
     fastMove: public_PokemonMove;
     species: public_PokemonSpecies;
-    readonly [RelationKeys]?: 'chargedMove1' | 'chargedMove2' | 'entry' | 'fastMove' | 'species';
+    readonly [RelationKeys]?:
+      'chargedMove1' | 'chargedMove2' | 'chargedMove3' | 'entry' | 'fastMove' | 'species';
   };
   export type public_SubMatch = {
     adminOverride: FieldOutputTypes['public']['SubMatch']['adminOverride'];
+    battleFormat: FieldOutputTypes['public']['SubMatch']['battleFormat'];
     boardNumber: FieldOutputTypes['public']['SubMatch']['boardNumber'];
     id: FieldOutputTypes['public']['SubMatch']['id'];
     matchId: FieldOutputTypes['public']['SubMatch']['matchId'];
@@ -691,9 +821,11 @@ export namespace Models {
     logoUrl: FieldOutputTypes['public']['Team']['logoUrl'];
     name: FieldOutputTypes['public']['Team']['name'];
     tag: FieldOutputTypes['public']['Team']['tag'];
+    awards: public_Award[];
+    leagueStandings: public_LeagueStanding[];
     members: public_TeamMember[];
     participations: public_Participant[];
-    readonly [RelationKeys]?: 'members' | 'participations';
+    readonly [RelationKeys]?: 'awards' | 'leagueStandings' | 'members' | 'participations';
   };
   export type public_TeamMember = {
     id: FieldOutputTypes['public']['TeamMember']['id'];
@@ -707,14 +839,32 @@ export namespace Models {
     readonly [RelationKeys]?: 'player' | 'team';
   };
   export type public_Tournament = {
+    allowMegas: FieldOutputTypes['public']['Tournament']['allowMegas'];
+    autoAdvanceDelayMinutes: FieldOutputTypes['public']['Tournament']['autoAdvanceDelayMinutes'];
+    autoAdvanceRound: FieldOutputTypes['public']['Tournament']['autoAdvanceRound'];
+    battleFormat: FieldOutputTypes['public']['Tournament']['battleFormat'];
     bestOf: FieldOutputTypes['public']['Tournament']['bestOf'];
+    chatEnabled: FieldOutputTypes['public']['Tournament']['chatEnabled'];
+    chatExpiresAt: FieldOutputTypes['public']['Tournament']['chatExpiresAt'];
+    completedAt: FieldOutputTypes['public']['Tournament']['completedAt'];
     createdAt: FieldOutputTypes['public']['Tournament']['createdAt'];
     deletedAt: FieldOutputTypes['public']['Tournament']['deletedAt'];
+    endsAt: FieldOutputTypes['public']['Tournament']['endsAt'];
     id: FieldOutputTypes['public']['Tournament']['id'];
+    isAtomic: FieldOutputTypes['public']['Tournament']['isAtomic'];
+    isHybridFormat: FieldOutputTypes['public']['Tournament']['isHybridFormat'];
     leagueId: FieldOutputTypes['public']['Tournament']['leagueId'];
+    maxMegasPerTeam: FieldOutputTypes['public']['Tournament']['maxMegasPerTeam'];
+    maxParticipants: FieldOutputTypes['public']['Tournament']['maxParticipants'];
     mode: FieldOutputTypes['public']['Tournament']['mode'];
     name: FieldOutputTypes['public']['Tournament']['name'];
+    registrationClosesAt: FieldOutputTypes['public']['Tournament']['registrationClosesAt'];
+    registrationMode: FieldOutputTypes['public']['Tournament']['registrationMode'];
     requireShowSix: FieldOutputTypes['public']['Tournament']['requireShowSix'];
+    roundDurationMinutes: FieldOutputTypes['public']['Tournament']['roundDurationMinutes'];
+    seasonId: FieldOutputTypes['public']['Tournament']['seasonId'];
+    seedingMode: FieldOutputTypes['public']['Tournament']['seedingMode'];
+    showSixLockPolicy: FieldOutputTypes['public']['Tournament']['showSixLockPolicy'];
     showSixVisibility: FieldOutputTypes['public']['Tournament']['showSixVisibility'];
     slug: FieldOutputTypes['public']['Tournament']['slug'];
     startsAt: FieldOutputTypes['public']['Tournament']['startsAt'];
@@ -722,14 +872,28 @@ export namespace Models {
     teamLineupMode: FieldOutputTypes['public']['Tournament']['teamLineupMode'];
     teamMatchSize: FieldOutputTypes['public']['Tournament']['teamMatchSize'];
     teamMaxRosterSize: FieldOutputTypes['public']['Tournament']['teamMaxRosterSize'];
+    tiebreakerRules: FieldOutputTypes['public']['Tournament']['tiebreakerRules'];
     admins: public_TournamentAdmin[];
+    awards: public_Award[];
+    boardConfigs: public_TournamentBoardConfig[];
+    chatMessages: public_TournamentChatMessage[];
     league: public_League | null;
     matches: public_Match[];
     participants: public_Participant[];
+    season: public_Season | null;
     showSixList: public_ShowSixEntry[];
     stages: public_TournamentStage[];
     readonly [RelationKeys]?:
-      'admins' | 'league' | 'matches' | 'participants' | 'showSixList' | 'stages';
+      | 'admins'
+      | 'awards'
+      | 'boardConfigs'
+      | 'chatMessages'
+      | 'league'
+      | 'matches'
+      | 'participants'
+      | 'season'
+      | 'showSixList'
+      | 'stages';
   };
   export type public_TournamentAdmin = {
     id: FieldOutputTypes['public']['TournamentAdmin']['id'];
@@ -739,6 +903,27 @@ export namespace Models {
     tournament: public_Tournament;
     user: public_User;
     readonly [RelationKeys]?: 'tournament' | 'user';
+  };
+  export type public_TournamentBoardConfig = {
+    allowMegas: FieldOutputTypes['public']['TournamentBoardConfig']['allowMegas'];
+    battleFormat: FieldOutputTypes['public']['TournamentBoardConfig']['battleFormat'];
+    boardNumber: FieldOutputTypes['public']['TournamentBoardConfig']['boardNumber'];
+    id: FieldOutputTypes['public']['TournamentBoardConfig']['id'];
+    maxMegasPerTeam: FieldOutputTypes['public']['TournamentBoardConfig']['maxMegasPerTeam'];
+    tournamentId: FieldOutputTypes['public']['TournamentBoardConfig']['tournamentId'];
+    tournament: public_Tournament;
+    readonly [RelationKeys]?: 'tournament';
+  };
+  export type public_TournamentChatMessage = {
+    content: FieldOutputTypes['public']['TournamentChatMessage']['content'];
+    createdAt: FieldOutputTypes['public']['TournamentChatMessage']['createdAt'];
+    id: FieldOutputTypes['public']['TournamentChatMessage']['id'];
+    mentionedPlayerIds: FieldOutputTypes['public']['TournamentChatMessage']['mentionedPlayerIds'];
+    playerId: FieldOutputTypes['public']['TournamentChatMessage']['playerId'];
+    tournamentId: FieldOutputTypes['public']['TournamentChatMessage']['tournamentId'];
+    player: public_Player;
+    tournament: public_Tournament;
+    readonly [RelationKeys]?: 'player' | 'tournament';
   };
   export type public_TournamentRoster = {
     id: FieldOutputTypes['public']['TournamentRoster']['id'];
@@ -778,13 +963,16 @@ export namespace Models {
 export declare const models: {
   public: {
     AuditLog: Models.public_AuditLog;
+    Award: Models.public_Award;
     League: Models.public_League;
     LeagueAdmin: Models.public_LeagueAdmin;
+    LeagueStanding: Models.public_LeagueStanding;
     Match: Models.public_Match;
     Participant: Models.public_Participant;
     Player: Models.public_Player;
     PokemonMove: Models.public_PokemonMove;
     PokemonSpecies: Models.public_PokemonSpecies;
+    Season: Models.public_Season;
     ShowSixEntry: Models.public_ShowSixEntry;
     ShowSixPokemon: Models.public_ShowSixPokemon;
     SubMatch: Models.public_SubMatch;
@@ -792,6 +980,8 @@ export declare const models: {
     TeamMember: Models.public_TeamMember;
     Tournament: Models.public_Tournament;
     TournamentAdmin: Models.public_TournamentAdmin;
+    TournamentBoardConfig: Models.public_TournamentBoardConfig;
+    TournamentChatMessage: Models.public_TournamentChatMessage;
     TournamentRoster: Models.public_TournamentRoster;
     TournamentStage: Models.public_TournamentStage;
     User: Models.public_User;
@@ -889,6 +1079,150 @@ type ContractBase = Omit<
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'User';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly Award: {
+              columns: {
+                readonly awardedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly leagueId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly placement: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly playerId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly priority: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly teamId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly tournamentId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'Award_leagueId_idx_1296e985';
+                  readonly prefix: 'Award_leagueId_idx';
+                  readonly columns: readonly ['leagueId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Award_playerId_idx_710cf1aa';
+                  readonly prefix: 'Award_playerId_idx';
+                  readonly columns: readonly ['playerId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Award_playerId_priority_idx_4a9e7c3c';
+                  readonly prefix: 'Award_playerId_priority_idx';
+                  readonly columns: readonly ['playerId', 'priority'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Award_teamId_idx_f2b72ab3';
+                  readonly prefix: 'Award_teamId_idx';
+                  readonly columns: readonly ['teamId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Award_teamId_priority_idx_c233e71c';
+                  readonly prefix: 'Award_teamId_priority_idx';
+                  readonly columns: readonly ['teamId', 'priority'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Award_tournamentId_idx_d0bd97a6';
+                  readonly prefix: 'Award_tournamentId_idx';
+                  readonly columns: readonly ['tournamentId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Award';
+                    readonly columns: readonly ['leagueId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'League';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Award';
+                    readonly columns: readonly ['playerId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Player';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Award';
+                    readonly columns: readonly ['teamId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Team';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Award';
+                    readonly columns: readonly ['tournamentId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Tournament';
                     readonly columns: readonly ['id'];
                   };
                 },
@@ -1027,6 +1361,166 @@ type ContractBase = Omit<
                 },
               ];
             };
+            readonly LeagueStanding: {
+              columns: {
+                readonly draws: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly leagueId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly losses: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly playerId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly points: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly rank: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly teamId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly tournamentsPlayed: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly wins: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [
+                { readonly columns: readonly ['leagueId', 'playerId'] },
+                { readonly columns: readonly ['leagueId', 'teamId'] },
+              ];
+              indexes: readonly [
+                {
+                  readonly name: 'LeagueStanding_leagueId_idx_1296e985';
+                  readonly prefix: 'LeagueStanding_leagueId_idx';
+                  readonly columns: readonly ['leagueId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'LeagueStanding_leagueId_points_idx_a6dec9f7';
+                  readonly prefix: 'LeagueStanding_leagueId_points_idx';
+                  readonly columns: readonly ['leagueId', 'points'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'LeagueStanding_playerId_idx_710cf1aa';
+                  readonly prefix: 'LeagueStanding_playerId_idx';
+                  readonly columns: readonly ['playerId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'LeagueStanding_teamId_idx_f2b72ab3';
+                  readonly prefix: 'LeagueStanding_teamId_idx';
+                  readonly columns: readonly ['teamId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'LeagueStanding';
+                    readonly columns: readonly ['leagueId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'League';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'LeagueStanding';
+                    readonly columns: readonly ['playerId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Player';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'LeagueStanding';
+                    readonly columns: readonly ['teamId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Team';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly Match: {
               columns: {
                 readonly adminOverride: {
@@ -1047,6 +1541,13 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/text@1', 'SWISS'>;
                   };
+                  readonly many: false;
+                };
+                readonly deadlineAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
                 readonly groupNumber: {
@@ -1127,6 +1628,13 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly startsAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
                 readonly status: {
@@ -1302,10 +1810,22 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly finalPlacement: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly initialLeagueRank: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly playerId: {
@@ -1417,6 +1937,12 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly friendCode: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly id: {
@@ -1564,6 +2090,16 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly isMega: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
                 readonly isRegional: {
                   readonly dataType: 'pg/bool';
                   readonly codecId: 'pg/bool@1';
@@ -1572,6 +2108,12 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/bool@1', false>;
                   };
+                  readonly many: false;
+                };
+                readonly megaChargedMoveId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly name: {
@@ -1628,8 +2170,66 @@ type ContractBase = Omit<
               ];
               foreignKeys: readonly [];
             };
+            readonly Season: {
+              columns: {
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly endsAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly slug: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly startsAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['slug'] }];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
             readonly ShowSixEntry: {
               columns: {
+                readonly battleFormat: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'GREAT'>;
+                  };
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
@@ -1649,6 +2249,26 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly roundNumber: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly stageOrder: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
                 readonly tournamentId: {
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
@@ -1664,12 +2284,28 @@ type ContractBase = Omit<
                 };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [{ readonly columns: readonly ['tournamentId', 'playerId'] }];
+              uniques: readonly [
+                {
+                  readonly columns: readonly [
+                    'tournamentId',
+                    'playerId',
+                    'battleFormat',
+                    'stageOrder',
+                    'roundNumber',
+                  ];
+                },
+              ];
               indexes: readonly [
                 {
                   readonly name: 'ShowSixEntry_playerId_idx_710cf1aa';
                   readonly prefix: 'ShowSixEntry_playerId_idx';
                   readonly columns: readonly ['playerId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'ShowSixEntry_tournamentId_battleFormat_idx_96903b80';
+                  readonly prefix: 'ShowSixEntry_tournamentId_battleFormat_idx';
+                  readonly columns: readonly ['tournamentId', 'battleFormat'];
                   readonly unique: false;
                 },
                 {
@@ -1720,6 +2356,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly chargedMove3Id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly fastMoveId: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -1740,6 +2382,12 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/bool@1', false>;
                   };
+                  readonly many: false;
+                };
+                readonly movesetKey: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
                   readonly many: false;
                 };
                 readonly showSixEntryId: {
@@ -1777,6 +2425,12 @@ type ContractBase = Omit<
                   readonly unique: false;
                 },
                 {
+                  readonly name: 'ShowSixPokemon_chargedMove3Id_idx_3073ddb5';
+                  readonly prefix: 'ShowSixPokemon_chargedMove3Id_idx';
+                  readonly columns: readonly ['chargedMove3Id'];
+                  readonly unique: false;
+                },
+                {
                   readonly name: 'ShowSixPokemon_fastMoveId_idx_f00daeb1';
                   readonly prefix: 'ShowSixPokemon_fastMoveId_idx';
                   readonly columns: readonly ['fastMoveId'];
@@ -1792,6 +2446,18 @@ type ContractBase = Omit<
                   readonly name: 'ShowSixPokemon_speciesId_idx_0eb671e7';
                   readonly prefix: 'ShowSixPokemon_speciesId_idx';
                   readonly columns: readonly ['speciesId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'ShowSixPokemon_speciesId_isShadow_idx_8a296e2f';
+                  readonly prefix: 'ShowSixPokemon_speciesId_isShadow_idx';
+                  readonly columns: readonly ['speciesId', 'isShadow'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'ShowSixPokemon_speciesId_movesetKey_idx_18051d09';
+                  readonly prefix: 'ShowSixPokemon_speciesId_movesetKey_idx';
+                  readonly columns: readonly ['speciesId', 'movesetKey'];
                   readonly unique: false;
                 },
               ];
@@ -1813,6 +2479,18 @@ type ContractBase = Omit<
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'ShowSixPokemon';
                     readonly columns: readonly ['chargedMove2Id'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'PokemonMove';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'ShowSixPokemon';
+                    readonly columns: readonly ['chargedMove3Id'];
                   };
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
@@ -1867,6 +2545,16 @@ type ContractBase = Omit<
                   readonly default: {
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly battleFormat: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'GREAT'>;
                   };
                   readonly many: false;
                 };
@@ -2198,6 +2886,46 @@ type ContractBase = Omit<
             };
             readonly Tournament: {
               columns: {
+                readonly allowMegas: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly autoAdvanceDelayMinutes: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 2>;
+                  };
+                  readonly many: false;
+                };
+                readonly autoAdvanceRound: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly battleFormat: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'GREAT'>;
+                  };
+                  readonly many: false;
+                };
                 readonly bestOf: {
                   readonly dataType: 'pg/int4';
                   readonly codecId: 'pg/int4@1';
@@ -2206,6 +2934,30 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/int4@1', 3>;
                   };
+                  readonly many: false;
+                };
+                readonly chatEnabled: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly chatExpiresAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly completedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
                 readonly createdAt: {
@@ -2223,15 +2975,58 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly endsAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly isAtomic: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly isHybridFormat: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
                 readonly leagueId: {
                   readonly dataType: 'pg/uuid';
                   readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly maxMegasPerTeam: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly maxParticipants: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -2251,6 +3046,23 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly registrationClosesAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly registrationMode: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'OPEN_SIGNUP'>;
+                  };
+                  readonly many: false;
+                };
                 readonly requireShowSix: {
                   readonly dataType: 'pg/bool';
                   readonly codecId: 'pg/bool@1';
@@ -2258,6 +3070,42 @@ type ContractBase = Omit<
                   readonly default: {
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/bool@1', true>;
+                  };
+                  readonly many: false;
+                };
+                readonly roundDurationMinutes: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 1440>;
+                  };
+                  readonly many: false;
+                };
+                readonly seasonId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly seedingMode: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'RANDOM'>;
+                  };
+                  readonly many: false;
+                };
+                readonly showSixLockPolicy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'FIXED_TOURNAMENT'>;
                   };
                   readonly many: false;
                 };
@@ -2312,14 +3160,44 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly tiebreakerRules: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: { readonly elementNullable: false };
+                };
               };
               primaryKey: { readonly columns: readonly ['id'] };
               uniques: readonly [{ readonly columns: readonly ['slug'] }];
               indexes: readonly [
                 {
+                  readonly name: 'Tournament_chatExpiresAt_idx_84e6d0a6';
+                  readonly prefix: 'Tournament_chatExpiresAt_idx';
+                  readonly columns: readonly ['chatExpiresAt'];
+                  readonly unique: false;
+                },
+                {
                   readonly name: 'Tournament_leagueId_idx_1296e985';
                   readonly prefix: 'Tournament_leagueId_idx';
                   readonly columns: readonly ['leagueId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Tournament_seasonId_battleFormat_idx_2345a479';
+                  readonly prefix: 'Tournament_seasonId_battleFormat_idx';
+                  readonly columns: readonly ['seasonId', 'battleFormat'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Tournament_seasonId_idx_aa50cbae';
+                  readonly prefix: 'Tournament_seasonId_idx';
+                  readonly columns: readonly ['seasonId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'Tournament_startsAt_battleFormat_idx_c5ef95a2';
+                  readonly prefix: 'Tournament_startsAt_battleFormat_idx';
+                  readonly columns: readonly ['startsAt', 'battleFormat'];
                   readonly unique: false;
                 },
               ];
@@ -2333,6 +3211,18 @@ type ContractBase = Omit<
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'League';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Tournament';
+                    readonly columns: readonly ['seasonId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Season';
                     readonly columns: readonly ['id'];
                   };
                 },
@@ -2407,6 +3297,168 @@ type ContractBase = Omit<
                   readonly target: {
                     readonly namespaceId: 'public' & NamespaceId;
                     readonly tableName: 'User';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly TournamentBoardConfig: {
+              columns: {
+                readonly allowMegas: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly battleFormat: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly boardNumber: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly maxMegasPerTeam: {
+                  readonly dataType: 'pg/int4';
+                  readonly codecId: 'pg/int4@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int4@1', 0>;
+                  };
+                  readonly many: false;
+                };
+                readonly tournamentId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['tournamentId', 'boardNumber'] }];
+              indexes: readonly [
+                {
+                  readonly name: 'TournamentBoardConfig_tournamentId_idx_d0bd97a6';
+                  readonly prefix: 'TournamentBoardConfig_tournamentId_idx';
+                  readonly columns: readonly ['tournamentId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'TournamentBoardConfig';
+                    readonly columns: readonly ['tournamentId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Tournament';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
+            readonly TournamentChatMessage: {
+              columns: {
+                readonly content: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly mentionedPlayerIds: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: { readonly elementNullable: false };
+                };
+                readonly playerId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly tournamentId: {
+                  readonly dataType: 'pg/uuid';
+                  readonly codecId: 'pg/uuid@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'TournamentChatMessage_playerId_idx_710cf1aa';
+                  readonly prefix: 'TournamentChatMessage_playerId_idx';
+                  readonly columns: readonly ['playerId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'TournamentChatMessage_tournamentId_createdAt_idx_240036ac';
+                  readonly prefix: 'TournamentChatMessage_tournamentId_createdAt_idx';
+                  readonly columns: readonly ['tournamentId', 'createdAt'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'TournamentChatMessage_tournamentId_idx_d0bd97a6';
+                  readonly prefix: 'TournamentChatMessage_tournamentId_idx';
+                  readonly columns: readonly ['tournamentId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'TournamentChatMessage';
+                    readonly columns: readonly ['playerId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Player';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'TournamentChatMessage';
+                    readonly columns: readonly ['tournamentId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Tournament';
                     readonly columns: readonly ['id'];
                   };
                 },
@@ -2599,6 +3651,10 @@ type ContractBase = Omit<
               readonly kind: 'valueSet';
               readonly values: readonly ['MASTER', 'ADMIN'];
             };
+            readonly BattleFormat: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP'];
+            };
             readonly BracketSide: {
               readonly kind: 'valueSet';
               readonly values: readonly ['WINNERS', 'LOSERS', 'GRAND_FINAL', 'GROUP', 'SWISS'];
@@ -2621,6 +3677,18 @@ type ContractBase = Omit<
             readonly MoveCategory: {
               readonly kind: 'valueSet';
               readonly values: readonly ['FAST', 'CHARGED'];
+            };
+            readonly RegistrationMode: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['MANUAL_ONLY', 'OPEN_SIGNUP'];
+            };
+            readonly SeedingMode: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['RANDOM', 'MANUAL', 'LEAGUE_RANK'];
+            };
+            readonly ShowSixLockPolicy: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['FIXED_TOURNAMENT', 'PER_ROUND'];
             };
             readonly ShowSixVisibility: {
               readonly kind: 'valueSet';
@@ -2670,10 +3738,15 @@ type ContractBase = Omit<
   readonly targetFamily: 'sql';
   readonly roots: {
     readonly AuditLog: { readonly namespace: 'public' & NamespaceId; readonly model: 'AuditLog' };
+    readonly Award: { readonly namespace: 'public' & NamespaceId; readonly model: 'Award' };
     readonly League: { readonly namespace: 'public' & NamespaceId; readonly model: 'League' };
     readonly LeagueAdmin: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'LeagueAdmin';
+    };
+    readonly LeagueStanding: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'LeagueStanding';
     };
     readonly Match: { readonly namespace: 'public' & NamespaceId; readonly model: 'Match' };
     readonly Participant: {
@@ -2689,6 +3762,7 @@ type ContractBase = Omit<
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'PokemonSpecies';
     };
+    readonly Season: { readonly namespace: 'public' & NamespaceId; readonly model: 'Season' };
     readonly ShowSixEntry: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'ShowSixEntry';
@@ -2710,6 +3784,14 @@ type ContractBase = Omit<
     readonly TournamentAdmin: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'TournamentAdmin';
+    };
+    readonly TournamentBoardConfig: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'TournamentBoardConfig';
+    };
+    readonly TournamentChatMessage: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'TournamentChatMessage';
     };
     readonly TournamentRoster: {
       readonly namespace: 'public' & NamespaceId;
@@ -2785,6 +3867,107 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly Award: {
+            readonly fields: {
+              readonly awardedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly leagueId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly placement: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly playerId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly priority: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly teamId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly tournamentId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly league: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'League';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['leagueId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly player: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Player';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['playerId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly team: {
+                readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'Team' };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['teamId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly tournament: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Tournament';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['tournamentId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'Award';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly awardedAt: { readonly column: 'awardedAt' };
+                readonly id: { readonly column: 'id' };
+                readonly leagueId: { readonly column: 'leagueId' };
+                readonly placement: { readonly column: 'placement' };
+                readonly playerId: { readonly column: 'playerId' };
+                readonly priority: { readonly column: 'priority' };
+                readonly teamId: { readonly column: 'teamId' };
+                readonly tournamentId: { readonly column: 'tournamentId' };
+              };
+            };
+          };
           readonly League: {
             readonly fields: {
               readonly countryCode: {
@@ -2833,6 +4016,28 @@ type ContractBase = Omit<
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
                   readonly model: 'LeagueAdmin';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['leagueId'];
+                };
+              };
+              readonly awards: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Award';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['leagueId'];
+                };
+              };
+              readonly standings: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'LeagueStanding';
                 };
                 readonly cardinality: '1:N';
                 readonly on: {
@@ -2920,6 +4125,110 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly LeagueStanding: {
+            readonly fields: {
+              readonly draws: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly leagueId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly losses: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly playerId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly points: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly rank: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly teamId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly tournamentsPlayed: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly wins: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+            };
+            readonly relations: {
+              readonly league: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'League';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['leagueId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly player: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Player';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['playerId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly team: {
+                readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'Team' };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['teamId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'LeagueStanding';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly draws: { readonly column: 'draws' };
+                readonly id: { readonly column: 'id' };
+                readonly leagueId: { readonly column: 'leagueId' };
+                readonly losses: { readonly column: 'losses' };
+                readonly playerId: { readonly column: 'playerId' };
+                readonly points: { readonly column: 'points' };
+                readonly rank: { readonly column: 'rank' };
+                readonly teamId: { readonly column: 'teamId' };
+                readonly tournamentsPlayed: { readonly column: 'tournamentsPlayed' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly wins: { readonly column: 'wins' };
+              };
+            };
+          };
           readonly Match: {
             readonly fields: {
               readonly adminOverride: {
@@ -2929,6 +4238,14 @@ type ContractBase = Omit<
               readonly bracketSide: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly deadlineAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
               };
               readonly groupNumber: {
                 readonly nullable: true;
@@ -2977,6 +4294,14 @@ type ContractBase = Omit<
               readonly stageId: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly startsAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
               };
               readonly status: {
                 readonly nullable: false;
@@ -3082,6 +4407,7 @@ type ContractBase = Omit<
               readonly fields: {
                 readonly adminOverride: { readonly column: 'adminOverride' };
                 readonly bracketSide: { readonly column: 'bracketSide' };
+                readonly deadlineAt: { readonly column: 'deadlineAt' };
                 readonly groupNumber: { readonly column: 'groupNumber' };
                 readonly id: { readonly column: 'id' };
                 readonly participantAId: { readonly column: 'participantAId' };
@@ -3094,6 +4420,7 @@ type ContractBase = Omit<
                 readonly scoreA: { readonly column: 'scoreA' };
                 readonly scoreB: { readonly column: 'scoreB' };
                 readonly stageId: { readonly column: 'stageId' };
+                readonly startsAt: { readonly column: 'startsAt' };
                 readonly status: { readonly column: 'status' };
                 readonly tournamentId: { readonly column: 'tournamentId' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
@@ -3120,9 +4447,17 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
+              readonly finalPlacement: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly initialLeagueRank: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
               readonly playerId: {
                 readonly nullable: true;
@@ -3227,7 +4562,9 @@ type ContractBase = Omit<
                 readonly checkedIn: { readonly column: 'checkedIn' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly dropped: { readonly column: 'dropped' };
+                readonly finalPlacement: { readonly column: 'finalPlacement' };
                 readonly id: { readonly column: 'id' };
+                readonly initialLeagueRank: { readonly column: 'initialLeagueRank' };
                 readonly playerId: { readonly column: 'playerId' };
                 readonly seed: { readonly column: 'seed' };
                 readonly teamId: { readonly column: 'teamId' };
@@ -3251,6 +4588,10 @@ type ContractBase = Omit<
               };
               readonly displayNick: {
                 readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly friendCode: {
+                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly id: {
@@ -3279,6 +4620,39 @@ type ContractBase = Omit<
               };
             };
             readonly relations: {
+              readonly awards: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Award';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['playerId'];
+                };
+              };
+              readonly chatMessages: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'TournamentChatMessage';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['playerId'];
+                };
+              };
+              readonly leagueStandings: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'LeagueStanding';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['playerId'];
+                };
+              };
               readonly showSixEntries: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -3373,6 +4747,7 @@ type ContractBase = Omit<
                 readonly countryCode: { readonly column: 'countryCode' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly displayNick: { readonly column: 'displayNick' };
+                readonly friendCode: { readonly column: 'friendCode' };
                 readonly id: { readonly column: 'id' };
                 readonly normalizedNick: { readonly column: 'normalizedNick' };
                 readonly region: { readonly column: 'region' };
@@ -3435,6 +4810,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['chargedMove2Id'];
                 };
               };
+              readonly asChargedMove3: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'ShowSixPokemon';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['chargedMove3Id'];
+                };
+              };
               readonly asFastMove: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -3484,9 +4870,17 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
+              readonly isMega: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly isRegional: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly megaChargedMoveId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly name: {
                 readonly nullable: false;
@@ -3536,7 +4930,9 @@ type ContractBase = Omit<
                 readonly fastMoveIds: { readonly column: 'fastMoveIds' };
                 readonly id: { readonly column: 'id' };
                 readonly isActive: { readonly column: 'isActive' };
+                readonly isMega: { readonly column: 'isMega' };
                 readonly isRegional: { readonly column: 'isRegional' };
+                readonly megaChargedMoveId: { readonly column: 'megaChargedMoveId' };
                 readonly name: { readonly column: 'name' };
                 readonly shadowEligible: { readonly column: 'shadowEligible' };
                 readonly spriteUrl: { readonly column: 'spriteUrl' };
@@ -3545,8 +4941,77 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly Season: {
+            readonly fields: {
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly endsAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly name: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly slug: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly startsAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+            };
+            readonly relations: {
+              readonly tournaments: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Tournament';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['seasonId'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'Season';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly endsAt: { readonly column: 'endsAt' };
+                readonly id: { readonly column: 'id' };
+                readonly name: { readonly column: 'name' };
+                readonly slug: { readonly column: 'slug' };
+                readonly startsAt: { readonly column: 'startsAt' };
+              };
+            };
+          };
           readonly ShowSixEntry: {
             readonly fields: {
+              readonly battleFormat: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
@@ -3562,6 +5027,14 @@ type ContractBase = Omit<
               readonly playerId: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly roundNumber: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly stageOrder: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
               readonly tournamentId: {
                 readonly nullable: false;
@@ -3617,9 +5090,12 @@ type ContractBase = Omit<
               readonly table: 'ShowSixEntry';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly battleFormat: { readonly column: 'battleFormat' };
                 readonly id: { readonly column: 'id' };
                 readonly lockedAt: { readonly column: 'lockedAt' };
                 readonly playerId: { readonly column: 'playerId' };
+                readonly roundNumber: { readonly column: 'roundNumber' };
+                readonly stageOrder: { readonly column: 'stageOrder' };
                 readonly tournamentId: { readonly column: 'tournamentId' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };
@@ -3635,6 +5111,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly chargedMove3Id: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly fastMoveId: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -3646,6 +5126,10 @@ type ContractBase = Omit<
               readonly isShadow: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly movesetKey: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly showSixEntryId: {
                 readonly nullable: false;
@@ -3682,6 +5166,18 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly on: {
                   readonly localFields: readonly ['chargedMove2Id'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly chargedMove3: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'PokemonMove';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['chargedMove3Id'];
                   readonly targetFields: readonly ['id'];
                 };
               };
@@ -3728,9 +5224,11 @@ type ContractBase = Omit<
               readonly fields: {
                 readonly chargedMove1Id: { readonly column: 'chargedMove1Id' };
                 readonly chargedMove2Id: { readonly column: 'chargedMove2Id' };
+                readonly chargedMove3Id: { readonly column: 'chargedMove3Id' };
                 readonly fastMoveId: { readonly column: 'fastMoveId' };
                 readonly id: { readonly column: 'id' };
                 readonly isShadow: { readonly column: 'isShadow' };
+                readonly movesetKey: { readonly column: 'movesetKey' };
                 readonly showSixEntryId: { readonly column: 'showSixEntryId' };
                 readonly slot: { readonly column: 'slot' };
                 readonly speciesId: { readonly column: 'speciesId' };
@@ -3742,6 +5240,10 @@ type ContractBase = Omit<
               readonly adminOverride: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly battleFormat: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly boardNumber: {
                 readonly nullable: false;
@@ -3863,6 +5365,7 @@ type ContractBase = Omit<
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly adminOverride: { readonly column: 'adminOverride' };
+                readonly battleFormat: { readonly column: 'battleFormat' };
                 readonly boardNumber: { readonly column: 'boardNumber' };
                 readonly id: { readonly column: 'id' };
                 readonly matchId: { readonly column: 'matchId' };
@@ -3917,6 +5420,28 @@ type ContractBase = Omit<
               };
             };
             readonly relations: {
+              readonly awards: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Award';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['teamId'];
+                };
+              };
+              readonly leagueStandings: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'LeagueStanding';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['teamId'];
+                };
+              };
               readonly members: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -4022,9 +5547,45 @@ type ContractBase = Omit<
           };
           readonly Tournament: {
             readonly fields: {
+              readonly allowMegas: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly autoAdvanceDelayMinutes: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly autoAdvanceRound: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly battleFormat: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly bestOf: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly chatEnabled: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly chatExpiresAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly completedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
               };
               readonly createdAt: {
                 readonly nullable: false;
@@ -4042,13 +5603,37 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly endsAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
               };
+              readonly isAtomic: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly isHybridFormat: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly leagueId: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly maxMegasPerTeam: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly maxParticipants: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
               readonly mode: {
                 readonly nullable: false;
@@ -4058,9 +5643,37 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly registrationClosesAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly registrationMode: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly requireShowSix: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly roundDurationMinutes: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly seasonId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly seedingMode: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly showSixLockPolicy: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly showSixVisibility: {
                 readonly nullable: false;
@@ -4094,12 +5707,50 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
+              readonly tiebreakerRules: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+                readonly many: { readonly elementNullable: false };
+              };
             };
             readonly relations: {
               readonly admins: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
                   readonly model: 'TournamentAdmin';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['tournamentId'];
+                };
+              };
+              readonly awards: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Award';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['tournamentId'];
+                };
+              };
+              readonly boardConfigs: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'TournamentBoardConfig';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['tournamentId'];
+                };
+              };
+              readonly chatMessages: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'TournamentChatMessage';
                 };
                 readonly cardinality: '1:N';
                 readonly on: {
@@ -4141,6 +5792,18 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['tournamentId'];
                 };
               };
+              readonly season: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Season';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['seasonId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
               readonly showSixList: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -4168,14 +5831,32 @@ type ContractBase = Omit<
               readonly table: 'Tournament';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly allowMegas: { readonly column: 'allowMegas' };
+                readonly autoAdvanceDelayMinutes: { readonly column: 'autoAdvanceDelayMinutes' };
+                readonly autoAdvanceRound: { readonly column: 'autoAdvanceRound' };
+                readonly battleFormat: { readonly column: 'battleFormat' };
                 readonly bestOf: { readonly column: 'bestOf' };
+                readonly chatEnabled: { readonly column: 'chatEnabled' };
+                readonly chatExpiresAt: { readonly column: 'chatExpiresAt' };
+                readonly completedAt: { readonly column: 'completedAt' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly deletedAt: { readonly column: 'deletedAt' };
+                readonly endsAt: { readonly column: 'endsAt' };
                 readonly id: { readonly column: 'id' };
+                readonly isAtomic: { readonly column: 'isAtomic' };
+                readonly isHybridFormat: { readonly column: 'isHybridFormat' };
                 readonly leagueId: { readonly column: 'leagueId' };
+                readonly maxMegasPerTeam: { readonly column: 'maxMegasPerTeam' };
+                readonly maxParticipants: { readonly column: 'maxParticipants' };
                 readonly mode: { readonly column: 'mode' };
                 readonly name: { readonly column: 'name' };
+                readonly registrationClosesAt: { readonly column: 'registrationClosesAt' };
+                readonly registrationMode: { readonly column: 'registrationMode' };
                 readonly requireShowSix: { readonly column: 'requireShowSix' };
+                readonly roundDurationMinutes: { readonly column: 'roundDurationMinutes' };
+                readonly seasonId: { readonly column: 'seasonId' };
+                readonly seedingMode: { readonly column: 'seedingMode' };
+                readonly showSixLockPolicy: { readonly column: 'showSixLockPolicy' };
                 readonly showSixVisibility: { readonly column: 'showSixVisibility' };
                 readonly slug: { readonly column: 'slug' };
                 readonly startsAt: { readonly column: 'startsAt' };
@@ -4183,6 +5864,7 @@ type ContractBase = Omit<
                 readonly teamLineupMode: { readonly column: 'teamLineupMode' };
                 readonly teamMatchSize: { readonly column: 'teamMatchSize' };
                 readonly teamMaxRosterSize: { readonly column: 'teamMaxRosterSize' };
+                readonly tiebreakerRules: { readonly column: 'tiebreakerRules' };
               };
             };
           };
@@ -4236,6 +5918,131 @@ type ContractBase = Omit<
                 readonly role: { readonly column: 'role' };
                 readonly tournamentId: { readonly column: 'tournamentId' };
                 readonly userId: { readonly column: 'userId' };
+              };
+            };
+          };
+          readonly TournamentBoardConfig: {
+            readonly fields: {
+              readonly allowMegas: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly battleFormat: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly boardNumber: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly maxMegasPerTeam: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
+              };
+              readonly tournamentId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly tournament: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Tournament';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['tournamentId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'TournamentBoardConfig';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly allowMegas: { readonly column: 'allowMegas' };
+                readonly battleFormat: { readonly column: 'battleFormat' };
+                readonly boardNumber: { readonly column: 'boardNumber' };
+                readonly id: { readonly column: 'id' };
+                readonly maxMegasPerTeam: { readonly column: 'maxMegasPerTeam' };
+                readonly tournamentId: { readonly column: 'tournamentId' };
+              };
+            };
+          };
+          readonly TournamentChatMessage: {
+            readonly fields: {
+              readonly content: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly mentionedPlayerIds: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+                readonly many: { readonly elementNullable: false };
+              };
+              readonly playerId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+              readonly tournamentId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/uuid@1' };
+              };
+            };
+            readonly relations: {
+              readonly player: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Player';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['playerId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly tournament: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Tournament';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['tournamentId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'TournamentChatMessage';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly content: { readonly column: 'content' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly id: { readonly column: 'id' };
+                readonly mentionedPlayerIds: { readonly column: 'mentionedPlayerIds' };
+                readonly playerId: { readonly column: 'playerId' };
+                readonly tournamentId: { readonly column: 'tournamentId' };
               };
             };
           };
@@ -4464,6 +6271,15 @@ type ContractBase = Omit<
               { readonly name: 'ADMIN'; readonly value: 'ADMIN' },
             ];
           };
+          readonly BattleFormat: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'GREAT'; readonly value: 'GREAT' },
+              { readonly name: 'ULTRA'; readonly value: 'ULTRA' },
+              { readonly name: 'MASTER'; readonly value: 'MASTER' },
+              { readonly name: 'LIMITED_CUP'; readonly value: 'LIMITED_CUP' },
+            ];
+          };
           readonly BracketSide: {
             readonly codecId: 'pg/text@1';
             readonly members: readonly [
@@ -4498,6 +6314,28 @@ type ContractBase = Omit<
             readonly members: readonly [
               { readonly name: 'FAST'; readonly value: 'FAST' },
               { readonly name: 'CHARGED'; readonly value: 'CHARGED' },
+            ];
+          };
+          readonly RegistrationMode: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'MANUAL_ONLY'; readonly value: 'MANUAL_ONLY' },
+              { readonly name: 'OPEN_SIGNUP'; readonly value: 'OPEN_SIGNUP' },
+            ];
+          };
+          readonly SeedingMode: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'RANDOM'; readonly value: 'RANDOM' },
+              { readonly name: 'MANUAL'; readonly value: 'MANUAL' },
+              { readonly name: 'LEAGUE_RANK'; readonly value: 'LEAGUE_RANK' },
+            ];
+          };
+          readonly ShowSixLockPolicy: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'FIXED_TOURNAMENT'; readonly value: 'FIXED_TOURNAMENT' },
+              { readonly name: 'PER_ROUND'; readonly value: 'PER_ROUND' },
             ];
           };
           readonly ShowSixVisibility: {
@@ -4554,6 +6392,12 @@ type ContractBase = Omit<
             { readonly name: 'MASTER'; readonly value: 'MASTER' },
             { readonly name: 'ADMIN'; readonly value: 'ADMIN' },
           ];
+          readonly BattleFormat: readonly [
+            { readonly name: 'GREAT'; readonly value: 'GREAT' },
+            { readonly name: 'ULTRA'; readonly value: 'ULTRA' },
+            { readonly name: 'MASTER'; readonly value: 'MASTER' },
+            { readonly name: 'LIMITED_CUP'; readonly value: 'LIMITED_CUP' },
+          ];
           readonly BracketSide: readonly [
             { readonly name: 'WINNERS'; readonly value: 'WINNERS' },
             { readonly name: 'LOSERS'; readonly value: 'LOSERS' },
@@ -4577,6 +6421,19 @@ type ContractBase = Omit<
           readonly MoveCategory: readonly [
             { readonly name: 'FAST'; readonly value: 'FAST' },
             { readonly name: 'CHARGED'; readonly value: 'CHARGED' },
+          ];
+          readonly RegistrationMode: readonly [
+            { readonly name: 'MANUAL_ONLY'; readonly value: 'MANUAL_ONLY' },
+            { readonly name: 'OPEN_SIGNUP'; readonly value: 'OPEN_SIGNUP' },
+          ];
+          readonly SeedingMode: readonly [
+            { readonly name: 'RANDOM'; readonly value: 'RANDOM' },
+            { readonly name: 'MANUAL'; readonly value: 'MANUAL' },
+            { readonly name: 'LEAGUE_RANK'; readonly value: 'LEAGUE_RANK' },
+          ];
+          readonly ShowSixLockPolicy: readonly [
+            { readonly name: 'FIXED_TOURNAMENT'; readonly value: 'FIXED_TOURNAMENT' },
+            { readonly name: 'PER_ROUND'; readonly value: 'PER_ROUND' },
           ];
           readonly ShowSixVisibility: readonly [
             { readonly name: 'PUBLIC'; readonly value: 'PUBLIC' },
@@ -4669,6 +6526,26 @@ type ContractBase = Omit<
             readonly params: { readonly precision: 3 };
           };
           readonly ref: {
+            readonly entry: 'Award';
+            readonly field: 'awardedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'Award';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
             readonly entry: 'League';
             readonly field: 'createdAt';
             readonly namespace: 'public';
@@ -4687,6 +6564,31 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'LeagueAdmin';
             readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'LeagueStanding';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly onUpdate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'LeagueStanding';
+            readonly field: 'updatedAt';
             readonly namespace: 'public';
           };
         },
@@ -4803,6 +6705,26 @@ type ContractBase = Omit<
           readonly ref: {
             readonly entry: 'PokemonSpecies';
             readonly field: 'updatedAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'Season';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'Season';
+            readonly field: 'id';
             readonly namespace: 'public';
           };
         },
@@ -4928,6 +6850,34 @@ type ContractBase = Omit<
           readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
           readonly ref: {
             readonly entry: 'TournamentAdmin';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'TournamentBoardConfig';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: {
+            readonly id: 'timestampNow';
+            readonly kind: 'generator';
+            readonly params: { readonly precision: 3 };
+          };
+          readonly ref: {
+            readonly entry: 'TournamentChatMessage';
+            readonly field: 'createdAt';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv7'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'TournamentChatMessage';
             readonly field: 'id';
             readonly namespace: 'public';
           };

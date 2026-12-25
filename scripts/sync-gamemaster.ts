@@ -1,4 +1,5 @@
 import { db } from "../src/prisma/db";
+import { MEGA_SIGNATURE_MOVES } from "../src/data/mega-signature-moves";
 
 const PVPOKE_GAMEMASTER_URL =
   "https://raw.githubusercontent.com/pvpoke/pvpoke/master/src/data/gamemaster.json";
@@ -33,8 +34,8 @@ async function syncGameMaster() {
   const data: { moves: PvPokeMove[]; pokemon: PvPokePokemon[] } =
     await response.json();
 
-  // 1. Sincronizar Golpes
-  console.log(`Processando ${data.moves.length} golpes...`);
+  // 1. Sincronizar Golpes do PvPoke
+  console.log(`Processando ${data.moves.length} golpes do PvPoke...`);
   for (const move of data.moves) {
     const category = (move.energyGain ?? 0) > 0 ? "FAST" : "CHARGED";
 
@@ -56,6 +57,28 @@ async function syncGameMaster() {
     });
   }
 
+  // 2. Garantir que todos os 3º golpes fixos das Megas existam em PokemonMove
+  const megaSignatureMoves = Object.values(MEGA_SIGNATURE_MOVES);
+  console.log(`Processando ${megaSignatureMoves.length} golpes fixos de Mega...`);
+  for (const sigMove of megaSignatureMoves) {
+    await db.orm.public.PokemonMove.upsert({
+      create: {
+        id: sigMove.moveId,
+        name: sigMove.name,
+        type: sigMove.type,
+        category: "CHARGED",
+        isActive: true,
+      },
+      update: {
+        name: sigMove.name,
+        type: sigMove.type,
+        category: "CHARGED",
+        isActive: true,
+      },
+      conflictOn: ["id"],
+    });
+  }
+
   // Descobre quais espécies possuem forma Shadow publicada
   const shadowBaseIds = new Set<string>();
   for (const p of data.pokemon) {
@@ -64,21 +87,28 @@ async function syncGameMaster() {
     }
   }
 
-  // 2. Sincronizar Espécies (normais + regionais, Shadow consolidado na flag)
+  // 3. Sincronizar Espécies (normais, regionais e Megas — sem duplicatas _shadow)
   const validPokemon = data.pokemon.filter((p) => {
     const tags = p.tags ?? [];
     if (tags.includes("shadow") || p.speciesId.endsWith("_shadow")) return false;
-    if (tags.includes("mega") || tags.includes("duplicate")) return false;
+    if (tags.includes("duplicate")) return false;
     return true;
   });
 
-  console.log(`Processando ${validPokemon.length} espécies...`);
+  console.log(`Processando ${validPokemon.length} espécies (normais, regionais e Megas)...`);
 
   for (const p of validPokemon) {
     const tags = p.tags ?? [];
+    const isMega = tags.includes("mega");
     const isRegional = tags.some((t) => REGIONAL_TAGS.has(t));
+
+    // Mega NUNCA pode ser Shadow, mesmo que herde a tag do PvPoke
     const shadowEligible =
-      tags.includes("shadoweligible") || shadowBaseIds.has(p.speciesId);
+      !isMega && (tags.includes("shadoweligible") || shadowBaseIds.has(p.speciesId));
+
+    const megaChargedMoveId = isMega
+      ? (MEGA_SIGNATURE_MOVES[p.speciesId]?.moveId ?? null)
+      : null;
 
     const spriteUrl = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${p.dex}.png`;
     const types = p.types.filter((t) => t !== "none");
@@ -91,6 +121,8 @@ async function syncGameMaster() {
         types,
         isRegional,
         shadowEligible,
+        isMega,
+        megaChargedMoveId,
         fastMoveIds: p.fastMoves,
         chargedMoveIds: p.chargedMoves,
         spriteUrl,
@@ -102,6 +134,8 @@ async function syncGameMaster() {
         types,
         isRegional,
         shadowEligible,
+        isMega,
+        megaChargedMoveId,
         fastMoveIds: p.fastMoves,
         chargedMoveIds: p.chargedMoves,
         spriteUrl,

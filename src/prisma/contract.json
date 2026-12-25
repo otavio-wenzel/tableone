@@ -8,12 +8,20 @@
       "model": "AuditLog",
       "namespace": "public"
     },
+    "Award": {
+      "model": "Award",
+      "namespace": "public"
+    },
     "League": {
       "model": "League",
       "namespace": "public"
     },
     "LeagueAdmin": {
       "model": "LeagueAdmin",
+      "namespace": "public"
+    },
+    "LeagueStanding": {
+      "model": "LeagueStanding",
       "namespace": "public"
     },
     "Match": {
@@ -34,6 +42,10 @@
     },
     "PokemonSpecies": {
       "model": "PokemonSpecies",
+      "namespace": "public"
+    },
+    "Season": {
+      "model": "Season",
       "namespace": "public"
     },
     "ShowSixEntry": {
@@ -64,6 +76,14 @@
       "model": "TournamentAdmin",
       "namespace": "public"
     },
+    "TournamentBoardConfig": {
+      "model": "TournamentBoardConfig",
+      "namespace": "public"
+    },
+    "TournamentChatMessage": {
+      "model": "TournamentChatMessage",
+      "namespace": "public"
+    },
     "TournamentRoster": {
       "model": "TournamentRoster",
       "namespace": "public"
@@ -91,6 +111,27 @@
               {
                 "name": "ADMIN",
                 "value": "ADMIN"
+              }
+            ]
+          },
+          "BattleFormat": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "GREAT",
+                "value": "GREAT"
+              },
+              {
+                "name": "ULTRA",
+                "value": "ULTRA"
+              },
+              {
+                "name": "MASTER",
+                "value": "MASTER"
+              },
+              {
+                "name": "LIMITED_CUP",
+                "value": "LIMITED_CUP"
               }
             ]
           },
@@ -175,6 +216,49 @@
               {
                 "name": "CHARGED",
                 "value": "CHARGED"
+              }
+            ]
+          },
+          "RegistrationMode": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "MANUAL_ONLY",
+                "value": "MANUAL_ONLY"
+              },
+              {
+                "name": "OPEN_SIGNUP",
+                "value": "OPEN_SIGNUP"
+              }
+            ]
+          },
+          "SeedingMode": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "RANDOM",
+                "value": "RANDOM"
+              },
+              {
+                "name": "MANUAL",
+                "value": "MANUAL"
+              },
+              {
+                "name": "LEAGUE_RANK",
+                "value": "LEAGUE_RANK"
+              }
+            ]
+          },
+          "ShowSixLockPolicy": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "FIXED_TOURNAMENT",
+                "value": "FIXED_TOURNAMENT"
+              },
+              {
+                "name": "PER_ROUND",
+                "value": "PER_ROUND"
               }
             ]
           },
@@ -383,6 +467,165 @@
               "table": "AuditLog"
             }
           },
+          "Award": {
+            "fields": {
+              "awardedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "leagueId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "placement": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "playerId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "priority": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "teamId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "tournamentId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "league": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "leagueId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "League",
+                  "namespace": "public"
+                }
+              },
+              "player": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "playerId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Player",
+                  "namespace": "public"
+                }
+              },
+              "team": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "teamId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Team",
+                  "namespace": "public"
+                }
+              },
+              "tournament": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "tournamentId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Tournament",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "awardedAt": {
+                  "column": "awardedAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "leagueId": {
+                  "column": "leagueId"
+                },
+                "placement": {
+                  "column": "placement"
+                },
+                "playerId": {
+                  "column": "playerId"
+                },
+                "priority": {
+                  "column": "priority"
+                },
+                "teamId": {
+                  "column": "teamId"
+                },
+                "tournamentId": {
+                  "column": "tournamentId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "Award"
+            }
+          },
           "League": {
             "fields": {
               "countryCode": {
@@ -461,6 +704,36 @@
                 },
                 "to": {
                   "model": "LeagueAdmin",
+                  "namespace": "public"
+                }
+              },
+              "awards": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "leagueId"
+                  ]
+                },
+                "to": {
+                  "model": "Award",
+                  "namespace": "public"
+                }
+              },
+              "standings": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "leagueId"
+                  ]
+                },
+                "to": {
+                  "model": "LeagueStanding",
                   "namespace": "public"
                 }
               },
@@ -601,6 +874,179 @@
               "table": "LeagueAdmin"
             }
           },
+          "LeagueStanding": {
+            "fields": {
+              "draws": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "leagueId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "losses": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "playerId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "points": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "rank": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "teamId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "tournamentsPlayed": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "wins": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "league": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "leagueId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "League",
+                  "namespace": "public"
+                }
+              },
+              "player": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "playerId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Player",
+                  "namespace": "public"
+                }
+              },
+              "team": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "teamId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Team",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "draws": {
+                  "column": "draws"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "leagueId": {
+                  "column": "leagueId"
+                },
+                "losses": {
+                  "column": "losses"
+                },
+                "playerId": {
+                  "column": "playerId"
+                },
+                "points": {
+                  "column": "points"
+                },
+                "rank": {
+                  "column": "rank"
+                },
+                "teamId": {
+                  "column": "teamId"
+                },
+                "tournamentsPlayed": {
+                  "column": "tournamentsPlayed"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                },
+                "wins": {
+                  "column": "wins"
+                }
+              },
+              "namespaceId": "public",
+              "table": "LeagueStanding"
+            }
+          },
           "Match": {
             "fields": {
               "adminOverride": {
@@ -621,6 +1067,16 @@
                   "entityName": "BracketSide",
                   "namespaceId": "public",
                   "plane": "domain"
+                }
+              },
+              "deadlineAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
                 }
               },
               "groupNumber": {
@@ -705,6 +1161,16 @@
                 "type": {
                   "codecId": "pg/uuid@1",
                   "kind": "scalar"
+                }
+              },
+              "startsAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
                 }
               },
               "status": {
@@ -857,6 +1323,9 @@
                 "bracketSide": {
                   "column": "bracketSide"
                 },
+                "deadlineAt": {
+                  "column": "deadlineAt"
+                },
                 "groupNumber": {
                   "column": "groupNumber"
                 },
@@ -892,6 +1361,9 @@
                 },
                 "stageId": {
                   "column": "stageId"
+                },
+                "startsAt": {
+                  "column": "startsAt"
                 },
                 "status": {
                   "column": "status"
@@ -939,10 +1411,24 @@
                   "kind": "scalar"
                 }
               },
+              "finalPlacement": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "initialLeagueRank": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/int4@1",
                   "kind": "scalar"
                 }
               },
@@ -1096,8 +1582,14 @@
                 "dropped": {
                   "column": "dropped"
                 },
+                "finalPlacement": {
+                  "column": "finalPlacement"
+                },
                 "id": {
                   "column": "id"
+                },
+                "initialLeagueRank": {
+                  "column": "initialLeagueRank"
                 },
                 "playerId": {
                   "column": "playerId"
@@ -1137,6 +1629,13 @@
               },
               "displayNick": {
                 "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "friendCode": {
+                "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
@@ -1182,6 +1681,51 @@
               }
             },
             "relations": {
+              "awards": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "playerId"
+                  ]
+                },
+                "to": {
+                  "model": "Award",
+                  "namespace": "public"
+                }
+              },
+              "chatMessages": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "playerId"
+                  ]
+                },
+                "to": {
+                  "model": "TournamentChatMessage",
+                  "namespace": "public"
+                }
+              },
+              "leagueStandings": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "playerId"
+                  ]
+                },
+                "to": {
+                  "model": "LeagueStanding",
+                  "namespace": "public"
+                }
+              },
               "showSixEntries": {
                 "cardinality": "1:N",
                 "on": {
@@ -1315,6 +1859,9 @@
                 "displayNick": {
                   "column": "displayNick"
                 },
+                "friendCode": {
+                  "column": "friendCode"
+                },
                 "id": {
                   "column": "id"
                 },
@@ -1420,6 +1967,21 @@
                   "namespace": "public"
                 }
               },
+              "asChargedMove3": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "chargedMove3Id"
+                  ]
+                },
+                "to": {
+                  "model": "ShowSixPokemon",
+                  "namespace": "public"
+                }
+              },
               "asFastMove": {
                 "cardinality": "1:N",
                 "on": {
@@ -1504,10 +2066,24 @@
                   "kind": "scalar"
                 }
               },
+              "isMega": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "isRegional": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "megaChargedMoveId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
                   "kind": "scalar"
                 }
               },
@@ -1587,8 +2163,14 @@
                 "isActive": {
                   "column": "isActive"
                 },
+                "isMega": {
+                  "column": "isMega"
+                },
                 "isRegional": {
                   "column": "isRegional"
+                },
+                "megaChargedMoveId": {
+                  "column": "megaChargedMoveId"
                 },
                 "name": {
                   "column": "name"
@@ -1610,8 +2192,117 @@
               "table": "PokemonSpecies"
             }
           },
+          "Season": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "endsAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "slug": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "startsAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {
+              "tournaments": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "seasonId"
+                  ]
+                },
+                "to": {
+                  "model": "Tournament",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "endsAt": {
+                  "column": "endsAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "name": {
+                  "column": "name"
+                },
+                "slug": {
+                  "column": "slug"
+                },
+                "startsAt": {
+                  "column": "startsAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "Season"
+            }
+          },
           "ShowSixEntry": {
             "fields": {
+              "battleFormat": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "BattleFormat",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -1633,6 +2324,20 @@
                 "nullable": false,
                 "type": {
                   "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "roundNumber": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "stageOrder": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
                   "kind": "scalar"
                 }
               },
@@ -1705,6 +2410,9 @@
             },
             "storage": {
               "fields": {
+                "battleFormat": {
+                  "column": "battleFormat"
+                },
                 "id": {
                   "column": "id"
                 },
@@ -1713,6 +2421,12 @@
                 },
                 "playerId": {
                   "column": "playerId"
+                },
+                "roundNumber": {
+                  "column": "roundNumber"
+                },
+                "stageOrder": {
+                  "column": "stageOrder"
                 },
                 "tournamentId": {
                   "column": "tournamentId"
@@ -1741,6 +2455,13 @@
                   "kind": "scalar"
                 }
               },
+              "chargedMove3Id": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "fastMoveId": {
                 "nullable": false,
                 "type": {
@@ -1759,6 +2480,13 @@
                 "nullable": false,
                 "type": {
                   "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "movesetKey": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
                   "kind": "scalar"
                 }
               },
@@ -1807,6 +2535,22 @@
                 "on": {
                   "localFields": [
                     "chargedMove2Id"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "PokemonMove",
+                  "namespace": "public"
+                }
+              },
+              "chargedMove3": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "chargedMove3Id"
                   ],
                   "targetFields": [
                     "id"
@@ -1874,6 +2618,9 @@
                 "chargedMove2Id": {
                   "column": "chargedMove2Id"
                 },
+                "chargedMove3Id": {
+                  "column": "chargedMove3Id"
+                },
                 "fastMoveId": {
                   "column": "fastMoveId"
                 },
@@ -1882,6 +2629,9 @@
                 },
                 "isShadow": {
                   "column": "isShadow"
+                },
+                "movesetKey": {
+                  "column": "movesetKey"
                 },
                 "showSixEntryId": {
                   "column": "showSixEntryId"
@@ -1904,6 +2654,19 @@
                 "type": {
                   "codecId": "pg/bool@1",
                   "kind": "scalar"
+                }
+              },
+              "battleFormat": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "BattleFormat",
+                  "namespaceId": "public",
+                  "plane": "domain"
                 }
               },
               "boardNumber": {
@@ -2092,6 +2855,9 @@
                 "adminOverride": {
                   "column": "adminOverride"
                 },
+                "battleFormat": {
+                  "column": "battleFormat"
+                },
                 "boardNumber": {
                   "column": "boardNumber"
                 },
@@ -2194,6 +2960,36 @@
               }
             },
             "relations": {
+              "awards": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "teamId"
+                  ]
+                },
+                "to": {
+                  "model": "Award",
+                  "namespace": "public"
+                }
+              },
+              "leagueStandings": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "teamId"
+                  ]
+                },
+                "to": {
+                  "model": "LeagueStanding",
+                  "namespace": "public"
+                }
+              },
               "members": {
                 "cardinality": "1:N",
                 "on": {
@@ -2371,11 +3167,72 @@
           },
           "Tournament": {
             "fields": {
+              "allowMegas": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "autoAdvanceDelayMinutes": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "autoAdvanceRound": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "battleFormat": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "BattleFormat",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
               "bestOf": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/int4@1",
                   "kind": "scalar"
+                }
+              },
+              "chatEnabled": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "chatExpiresAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "completedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
                 }
               },
               "createdAt": {
@@ -2398,6 +3255,16 @@
                   }
                 }
               },
+              "endsAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -2405,10 +3272,38 @@
                   "kind": "scalar"
                 }
               },
+              "isAtomic": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "isHybridFormat": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "leagueId": {
                 "nullable": true,
                 "type": {
                   "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "maxMegasPerTeam": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "maxParticipants": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/int4@1",
                   "kind": "scalar"
                 }
               },
@@ -2432,11 +3327,74 @@
                   "kind": "scalar"
                 }
               },
+              "registrationClosesAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "registrationMode": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "RegistrationMode",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
               "requireShowSix": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/bool@1",
                   "kind": "scalar"
+                }
+              },
+              "roundDurationMinutes": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "seasonId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "seedingMode": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "SeedingMode",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "showSixLockPolicy": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "ShowSixLockPolicy",
+                  "namespaceId": "public",
+                  "plane": "domain"
                 }
               },
               "showSixVisibility": {
@@ -2508,6 +3466,16 @@
                   "codecId": "pg/int4@1",
                   "kind": "scalar"
                 }
+              },
+              "tiebreakerRules": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
               }
             },
             "relations": {
@@ -2523,6 +3491,51 @@
                 },
                 "to": {
                   "model": "TournamentAdmin",
+                  "namespace": "public"
+                }
+              },
+              "awards": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "tournamentId"
+                  ]
+                },
+                "to": {
+                  "model": "Award",
+                  "namespace": "public"
+                }
+              },
+              "boardConfigs": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "tournamentId"
+                  ]
+                },
+                "to": {
+                  "model": "TournamentBoardConfig",
+                  "namespace": "public"
+                }
+              },
+              "chatMessages": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "tournamentId"
+                  ]
+                },
+                "to": {
+                  "model": "TournamentChatMessage",
                   "namespace": "public"
                 }
               },
@@ -2572,6 +3585,22 @@
                   "namespace": "public"
                 }
               },
+              "season": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "seasonId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Season",
+                  "namespace": "public"
+                }
+              },
               "showSixList": {
                 "cardinality": "1:N",
                 "on": {
@@ -2605,8 +3634,29 @@
             },
             "storage": {
               "fields": {
+                "allowMegas": {
+                  "column": "allowMegas"
+                },
+                "autoAdvanceDelayMinutes": {
+                  "column": "autoAdvanceDelayMinutes"
+                },
+                "autoAdvanceRound": {
+                  "column": "autoAdvanceRound"
+                },
+                "battleFormat": {
+                  "column": "battleFormat"
+                },
                 "bestOf": {
                   "column": "bestOf"
+                },
+                "chatEnabled": {
+                  "column": "chatEnabled"
+                },
+                "chatExpiresAt": {
+                  "column": "chatExpiresAt"
+                },
+                "completedAt": {
+                  "column": "completedAt"
                 },
                 "createdAt": {
                   "column": "createdAt"
@@ -2614,11 +3664,26 @@
                 "deletedAt": {
                   "column": "deletedAt"
                 },
+                "endsAt": {
+                  "column": "endsAt"
+                },
                 "id": {
                   "column": "id"
                 },
+                "isAtomic": {
+                  "column": "isAtomic"
+                },
+                "isHybridFormat": {
+                  "column": "isHybridFormat"
+                },
                 "leagueId": {
                   "column": "leagueId"
+                },
+                "maxMegasPerTeam": {
+                  "column": "maxMegasPerTeam"
+                },
+                "maxParticipants": {
+                  "column": "maxParticipants"
                 },
                 "mode": {
                   "column": "mode"
@@ -2626,8 +3691,26 @@
                 "name": {
                   "column": "name"
                 },
+                "registrationClosesAt": {
+                  "column": "registrationClosesAt"
+                },
+                "registrationMode": {
+                  "column": "registrationMode"
+                },
                 "requireShowSix": {
                   "column": "requireShowSix"
+                },
+                "roundDurationMinutes": {
+                  "column": "roundDurationMinutes"
+                },
+                "seasonId": {
+                  "column": "seasonId"
+                },
+                "seedingMode": {
+                  "column": "seedingMode"
+                },
+                "showSixLockPolicy": {
+                  "column": "showSixLockPolicy"
                 },
                 "showSixVisibility": {
                   "column": "showSixVisibility"
@@ -2649,6 +3732,9 @@
                 },
                 "teamMaxRosterSize": {
                   "column": "teamMaxRosterSize"
+                },
+                "tiebreakerRules": {
+                  "column": "tiebreakerRules"
                 }
               },
               "namespaceId": "public",
@@ -2743,6 +3829,210 @@
               },
               "namespaceId": "public",
               "table": "TournamentAdmin"
+            }
+          },
+          "TournamentBoardConfig": {
+            "fields": {
+              "allowMegas": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "battleFormat": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "BattleFormat",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "boardNumber": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "maxMegasPerTeam": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "tournamentId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "tournament": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "tournamentId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Tournament",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "allowMegas": {
+                  "column": "allowMegas"
+                },
+                "battleFormat": {
+                  "column": "battleFormat"
+                },
+                "boardNumber": {
+                  "column": "boardNumber"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "maxMegasPerTeam": {
+                  "column": "maxMegasPerTeam"
+                },
+                "tournamentId": {
+                  "column": "tournamentId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "TournamentBoardConfig"
+            }
+          },
+          "TournamentChatMessage": {
+            "fields": {
+              "content": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "mentionedPlayerIds": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "playerId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "tournamentId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "player": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "playerId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Player",
+                  "namespace": "public"
+                }
+              },
+              "tournament": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "tournamentId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Tournament",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "content": {
+                  "column": "content"
+                },
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "mentionedPlayerIds": {
+                  "column": "mentionedPlayerIds"
+                },
+                "playerId": {
+                  "column": "playerId"
+                },
+                "tournamentId": {
+                  "column": "tournamentId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "TournamentChatMessage"
             }
           },
           "TournamentRoster": {
@@ -3178,6 +4468,193 @@
               },
               "uniques": []
             },
+            "Award": {
+              "columns": {
+                "awardedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "leagueId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "placement": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": false
+                },
+                "playerId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "priority": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": false
+                },
+                "teamId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "tournamentId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "Award_leagueId_idx_1296e985"
+                  },
+                  "source": {
+                    "columns": [
+                      "leagueId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Award"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "League"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "Award_playerId_idx_710cf1aa"
+                  },
+                  "source": {
+                    "columns": [
+                      "playerId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Award"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Player"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "Award_teamId_idx_f2b72ab3"
+                  },
+                  "source": {
+                    "columns": [
+                      "teamId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Award"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Team"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "Award_tournamentId_idx_d0bd97a6"
+                  },
+                  "source": {
+                    "columns": [
+                      "tournamentId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Award"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Tournament"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "leagueId"
+                  ],
+                  "name": "Award_leagueId_idx_1296e985",
+                  "prefix": "Award_leagueId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "playerId"
+                  ],
+                  "name": "Award_playerId_idx_710cf1aa",
+                  "prefix": "Award_playerId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "playerId",
+                    "priority"
+                  ],
+                  "name": "Award_playerId_priority_idx_4a9e7c3c",
+                  "prefix": "Award_playerId_priority_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "teamId"
+                  ],
+                  "name": "Award_teamId_idx_f2b72ab3",
+                  "prefix": "Award_teamId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "teamId",
+                    "priority"
+                  ],
+                  "name": "Award_teamId_priority_idx_c233e71c",
+                  "prefix": "Award_teamId_priority_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "tournamentId"
+                  ],
+                  "name": "Award_tournamentId_idx_d0bd97a6",
+                  "prefix": "Award_tournamentId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
             "League": {
               "columns": {
                 "countryCode": {
@@ -3358,6 +4835,201 @@
                 }
               ]
             },
+            "LeagueStanding": {
+              "columns": {
+                "draws": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "leagueId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "losses": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "playerId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "points": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "rank": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": true
+                },
+                "teamId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "tournamentsPlayed": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "wins": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "LeagueStanding_leagueId_idx_1296e985"
+                  },
+                  "source": {
+                    "columns": [
+                      "leagueId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "LeagueStanding"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "League"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "LeagueStanding_playerId_idx_710cf1aa"
+                  },
+                  "source": {
+                    "columns": [
+                      "playerId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "LeagueStanding"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Player"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "LeagueStanding_teamId_idx_f2b72ab3"
+                  },
+                  "source": {
+                    "columns": [
+                      "teamId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "LeagueStanding"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Team"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "leagueId"
+                  ],
+                  "name": "LeagueStanding_leagueId_idx_1296e985",
+                  "prefix": "LeagueStanding_leagueId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "leagueId",
+                    "points"
+                  ],
+                  "name": "LeagueStanding_leagueId_points_idx_a6dec9f7",
+                  "prefix": "LeagueStanding_leagueId_points_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "playerId"
+                  ],
+                  "name": "LeagueStanding_playerId_idx_710cf1aa",
+                  "prefix": "LeagueStanding_playerId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "teamId"
+                  ],
+                  "name": "LeagueStanding_teamId_idx_f2b72ab3",
+                  "prefix": "LeagueStanding_teamId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "leagueId",
+                    "playerId"
+                  ]
+                },
+                {
+                  "columns": [
+                    "leagueId",
+                    "teamId"
+                  ]
+                }
+              ]
+            },
             "Match": {
               "checks": [
                 {
@@ -3394,6 +5066,14 @@
                     "entityName": "BracketSide",
                     "namespaceId": "public",
                     "plane": "storage"
+                  }
+                },
+                "deadlineAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
                   }
                 },
                 "groupNumber": {
@@ -3463,6 +5143,14 @@
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
                   "nullable": false
+                },
+                "startsAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
                 },
                 "status": {
                   "codecId": "pg/text@1",
@@ -3695,10 +5383,20 @@
                   },
                   "nullable": false
                 },
+                "finalPlacement": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": true
+                },
                 "id": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
                   "nullable": false
+                },
+                "initialLeagueRank": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": true
                 },
                 "playerId": {
                   "codecId": "pg/uuid@1",
@@ -3849,6 +5547,11 @@
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": false
+                },
+                "friendCode": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "id": {
                   "codecId": "pg/uuid@1",
@@ -4047,6 +5750,15 @@
                   },
                   "nullable": false
                 },
+                "isMega": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "isRegional": {
                   "codecId": "pg/bool@1",
                   "dataType": "pg/bool",
@@ -4055,6 +5767,11 @@
                     "value": false
                   },
                   "nullable": false
+                },
+                "megaChargedMoveId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "name": {
                   "codecId": "pg/text@1",
@@ -4118,8 +5835,91 @@
               },
               "uniques": []
             },
-            "ShowSixEntry": {
+            "Season": {
               "columns": {
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "endsAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "name": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "slug": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "startsAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [],
+              "indexes": [],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "slug"
+                  ]
+                }
+              ]
+            },
+            "ShowSixEntry": {
+              "checks": [
+                {
+                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
+                  "name": "ShowSixEntry_battleFormat_check_ef0b18d6",
+                  "prefix": "ShowSixEntry_battleFormat_check"
+                }
+              ],
+              "columns": {
+                "battleFormat": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "GREAT"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "BattleFormat",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
                 "id": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
@@ -4136,6 +5936,24 @@
                 "playerId": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "roundNumber": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "stageOrder": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
                   "nullable": false
                 },
                 "tournamentId": {
@@ -4203,6 +6021,15 @@
                 },
                 {
                   "columns": [
+                    "tournamentId",
+                    "battleFormat"
+                  ],
+                  "name": "ShowSixEntry_tournamentId_battleFormat_idx_96903b80",
+                  "prefix": "ShowSixEntry_tournamentId_battleFormat_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
                     "tournamentId"
                   ],
                   "name": "ShowSixEntry_tournamentId_idx_d0bd97a6",
@@ -4219,7 +6046,10 @@
                 {
                   "columns": [
                     "tournamentId",
-                    "playerId"
+                    "playerId",
+                    "battleFormat",
+                    "stageOrder",
+                    "roundNumber"
                   ]
                 }
               ]
@@ -4232,6 +6062,11 @@
                   "nullable": false
                 },
                 "chargedMove2Id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "chargedMove3Id": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": true
@@ -4253,6 +6088,11 @@
                     "kind": "literal",
                     "value": false
                   },
+                  "nullable": false
+                },
+                "movesetKey": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
                   "nullable": false
                 },
                 "showSixEntryId": {
@@ -4298,6 +6138,25 @@
                   "source": {
                     "columns": [
                       "chargedMove2Id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "ShowSixPokemon"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PokemonMove"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "ShowSixPokemon_chargedMove3Id_idx_3073ddb5"
+                  },
+                  "source": {
+                    "columns": [
+                      "chargedMove3Id"
                     ],
                     "namespaceId": "public",
                     "tableName": "ShowSixPokemon"
@@ -4388,6 +6247,14 @@
                 },
                 {
                   "columns": [
+                    "chargedMove3Id"
+                  ],
+                  "name": "ShowSixPokemon_chargedMove3Id_idx_3073ddb5",
+                  "prefix": "ShowSixPokemon_chargedMove3Id_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
                     "fastMoveId"
                   ],
                   "name": "ShowSixPokemon_fastMoveId_idx_f00daeb1",
@@ -4409,6 +6276,24 @@
                   "name": "ShowSixPokemon_speciesId_idx_0eb671e7",
                   "prefix": "ShowSixPokemon_speciesId_idx",
                   "unique": false
+                },
+                {
+                  "columns": [
+                    "speciesId",
+                    "isShadow"
+                  ],
+                  "name": "ShowSixPokemon_speciesId_isShadow_idx_8a296e2f",
+                  "prefix": "ShowSixPokemon_speciesId_isShadow_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "speciesId",
+                    "movesetKey"
+                  ],
+                  "name": "ShowSixPokemon_speciesId_movesetKey_idx_18051d09",
+                  "prefix": "ShowSixPokemon_speciesId_movesetKey_idx",
+                  "unique": false
                 }
               ],
               "primaryKey": {
@@ -4428,6 +6313,11 @@
             "SubMatch": {
               "checks": [
                 {
+                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
+                  "name": "SubMatch_battleFormat_check_ef0b18d6",
+                  "prefix": "SubMatch_battleFormat_check"
+                },
+                {
                   "expression": "\"status\" IN ('SCHEDULED', 'IN_PROGRESS', 'AWAITING_CONFIRMATION', 'DISPUTED', 'COMPLETED', 'BYE')",
                   "name": "SubMatch_status_check_6eac23bd",
                   "prefix": "SubMatch_status_check"
@@ -4442,6 +6332,21 @@
                     "value": false
                   },
                   "nullable": false
+                },
+                "battleFormat": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "GREAT"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "BattleFormat",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
                 },
                 "boardNumber": {
                   "codecId": "pg/int4@1",
@@ -4876,9 +6781,29 @@
             "Tournament": {
               "checks": [
                 {
+                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
+                  "name": "Tournament_battleFormat_check_ef0b18d6",
+                  "prefix": "Tournament_battleFormat_check"
+                },
+                {
                   "expression": "\"mode\" IN ('SOLO', 'TEAM')",
                   "name": "Tournament_mode_check_57f41c10",
                   "prefix": "Tournament_mode_check"
+                },
+                {
+                  "expression": "\"registrationMode\" IN ('MANUAL_ONLY', 'OPEN_SIGNUP')",
+                  "name": "Tournament_registrationMode_check_8040727b",
+                  "prefix": "Tournament_registrationMode_check"
+                },
+                {
+                  "expression": "\"seedingMode\" IN ('RANDOM', 'MANUAL', 'LEAGUE_RANK')",
+                  "name": "Tournament_seedingMode_check_fcab903a",
+                  "prefix": "Tournament_seedingMode_check"
+                },
+                {
+                  "expression": "\"showSixLockPolicy\" IN ('FIXED_TOURNAMENT', 'PER_ROUND')",
+                  "name": "Tournament_showSixLockPolicy_check_b1422f0e",
+                  "prefix": "Tournament_showSixLockPolicy_check"
                 },
                 {
                   "expression": "\"showSixVisibility\" IN ('PUBLIC', 'OPPONENT_ONLY')",
@@ -4894,9 +6819,56 @@
                   "expression": "\"teamLineupMode\" IN ('CAPTAIN', 'AUTO')",
                   "name": "Tournament_teamLineupMode_check_20d89849",
                   "prefix": "Tournament_teamLineupMode_check"
+                },
+                {
+                  "expression": "array_position(\"tiebreakerRules\", NULL) IS NULL",
+                  "name": "Tournament_tiebreakerRules_elem_not_null_4e5abd92",
+                  "prefix": "Tournament_tiebreakerRules_elem_not_null"
                 }
               ],
               "columns": {
+                "allowMegas": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "autoAdvanceDelayMinutes": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 2
+                  },
+                  "nullable": false
+                },
+                "autoAdvanceRound": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "battleFormat": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "GREAT"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "BattleFormat",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
                 "bestOf": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -4905,6 +6877,31 @@
                     "value": 3
                   },
                   "nullable": false
+                },
+                "chatEnabled": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "chatExpiresAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "completedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
                 },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -4926,14 +6923,54 @@
                     "precision": 3
                   }
                 },
+                "endsAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "id": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
                   "nullable": false
                 },
+                "isAtomic": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "isHybridFormat": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "leagueId": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "maxMegasPerTeam": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "maxParticipants": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
                   "nullable": true
                 },
                 "mode": {
@@ -4956,6 +6993,29 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "registrationClosesAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "registrationMode": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "OPEN_SIGNUP"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "RegistrationMode",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
                 "requireShowSix": {
                   "codecId": "pg/bool@1",
                   "dataType": "pg/bool",
@@ -4964,6 +7024,50 @@
                     "value": true
                   },
                   "nullable": false
+                },
+                "roundDurationMinutes": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 1440
+                  },
+                  "nullable": false
+                },
+                "seasonId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
+                "seedingMode": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "RANDOM"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "SeedingMode",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "showSixLockPolicy": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "FIXED_TOURNAMENT"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "ShowSixLockPolicy",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
                 },
                 "showSixVisibility": {
                   "codecId": "pg/text@1",
@@ -5028,6 +7132,14 @@
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
                   "nullable": true
+                },
+                "tiebreakerRules": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "many": {
+                    "elementNullable": false
+                  },
+                  "nullable": false
                 }
               },
               "foreignKeys": [
@@ -5049,15 +7161,68 @@
                     "namespaceId": "public",
                     "tableName": "League"
                   }
+                },
+                {
+                  "index": {
+                    "name": "Tournament_seasonId_idx_aa50cbae"
+                  },
+                  "source": {
+                    "columns": [
+                      "seasonId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Tournament"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Season"
+                  }
                 }
               ],
               "indexes": [
+                {
+                  "columns": [
+                    "chatExpiresAt"
+                  ],
+                  "name": "Tournament_chatExpiresAt_idx_84e6d0a6",
+                  "prefix": "Tournament_chatExpiresAt_idx",
+                  "unique": false
+                },
                 {
                   "columns": [
                     "leagueId"
                   ],
                   "name": "Tournament_leagueId_idx_1296e985",
                   "prefix": "Tournament_leagueId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "seasonId",
+                    "battleFormat"
+                  ],
+                  "name": "Tournament_seasonId_battleFormat_idx_2345a479",
+                  "prefix": "Tournament_seasonId_battleFormat_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "seasonId"
+                  ],
+                  "name": "Tournament_seasonId_idx_aa50cbae",
+                  "prefix": "Tournament_seasonId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "startsAt",
+                    "battleFormat"
+                  ],
+                  "name": "Tournament_startsAt_battleFormat_idx_c5ef95a2",
+                  "prefix": "Tournament_startsAt_battleFormat_idx",
                   "unique": false
                 }
               ],
@@ -5185,6 +7350,231 @@
                   ]
                 }
               ]
+            },
+            "TournamentBoardConfig": {
+              "checks": [
+                {
+                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
+                  "name": "TournamentBoardConfig_battleFormat_check_ef0b18d6",
+                  "prefix": "TournamentBoardConfig_battleFormat_check"
+                }
+              ],
+              "columns": {
+                "allowMegas": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "battleFormat": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "BattleFormat",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "boardNumber": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "maxMegasPerTeam": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
+                "tournamentId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "TournamentBoardConfig_tournamentId_idx_d0bd97a6"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "tournamentId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "TournamentBoardConfig"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Tournament"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "tournamentId"
+                  ],
+                  "name": "TournamentBoardConfig_tournamentId_idx_d0bd97a6",
+                  "prefix": "TournamentBoardConfig_tournamentId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "tournamentId",
+                    "boardNumber"
+                  ]
+                }
+              ]
+            },
+            "TournamentChatMessage": {
+              "checks": [
+                {
+                  "expression": "array_position(\"mentionedPlayerIds\", NULL) IS NULL",
+                  "name": "TournamentChatMessage_mentionedPlayerIds_elem_not_null_8559acdf",
+                  "prefix": "TournamentChatMessage_mentionedPlayerIds_elem_not_null"
+                }
+              ],
+              "columns": {
+                "content": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "mentionedPlayerIds": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "many": {
+                    "elementNullable": false
+                  },
+                  "nullable": false
+                },
+                "playerId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "tournamentId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "TournamentChatMessage_playerId_idx_710cf1aa"
+                  },
+                  "source": {
+                    "columns": [
+                      "playerId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "TournamentChatMessage"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Player"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "TournamentChatMessage_tournamentId_idx_d0bd97a6"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "tournamentId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "TournamentChatMessage"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Tournament"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "playerId"
+                  ],
+                  "name": "TournamentChatMessage_playerId_idx_710cf1aa",
+                  "prefix": "TournamentChatMessage_playerId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "tournamentId",
+                    "createdAt"
+                  ],
+                  "name": "TournamentChatMessage_tournamentId_createdAt_idx_240036ac",
+                  "prefix": "TournamentChatMessage_tournamentId_createdAt_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "tournamentId"
+                  ],
+                  "name": "TournamentChatMessage_tournamentId_idx_d0bd97a6",
+                  "prefix": "TournamentChatMessage_tournamentId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
             },
             "TournamentRoster": {
               "columns": {
@@ -5439,6 +7829,15 @@
                 "ADMIN"
               ]
             },
+            "BattleFormat": {
+              "kind": "valueSet",
+              "values": [
+                "GREAT",
+                "ULTRA",
+                "MASTER",
+                "LIMITED_CUP"
+              ]
+            },
             "BracketSide": {
               "kind": "valueSet",
               "values": [
@@ -5473,6 +7872,28 @@
               "values": [
                 "FAST",
                 "CHARGED"
+              ]
+            },
+            "RegistrationMode": {
+              "kind": "valueSet",
+              "values": [
+                "MANUAL_ONLY",
+                "OPEN_SIGNUP"
+              ]
+            },
+            "SeedingMode": {
+              "kind": "valueSet",
+              "values": [
+                "RANDOM",
+                "MANUAL",
+                "LEAGUE_RANK"
+              ]
+            },
+            "ShowSixLockPolicy": {
+              "kind": "valueSet",
+              "values": [
+                "FIXED_TOURNAMENT",
+                "PER_ROUND"
               ]
             },
             "ShowSixVisibility": {
@@ -5529,10 +7950,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "c877dacf74482fecad37998cbc8c7636c7abfba69fd1c175011d2d81f27e1c9e"
+    "storageHash": "bb7825f9cd35872348dd7bdeb5ef11ecd79fcf2032b153b6c67c8569192cd13c"
   },
   "execution": {
-    "executionHash": "b631b6a64a005cfa2c969f22e0ea29d2d1c1dcddec20d0ced41d8c4a708f251f",
+    "executionHash": "5eb105b9ef308679e5ed6005a1364f6bfd7004995eb96991ae033ca06212fe30",
     "mutations": {
       "defaults": [
         {
@@ -5556,6 +7977,31 @@
           },
           "ref": {
             "entry": "AuditLog",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "Award",
+            "field": "awardedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "Award",
             "field": "id",
             "namespace": "public"
           }
@@ -5593,6 +8039,38 @@
           "ref": {
             "entry": "LeagueAdmin",
             "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "LeagueStanding",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "LeagueStanding",
+            "field": "updatedAt",
             "namespace": "public"
           }
         },
@@ -5738,6 +8216,31 @@
           "ref": {
             "entry": "PokemonSpecies",
             "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "Season",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "Season",
+            "field": "id",
             "namespace": "public"
           }
         },
@@ -5898,6 +8401,42 @@
           },
           "ref": {
             "entry": "TournamentAdmin",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "TournamentBoardConfig",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "TournamentChatMessage",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "TournamentChatMessage",
             "field": "id",
             "namespace": "public"
           }

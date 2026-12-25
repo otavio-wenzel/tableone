@@ -8,6 +8,7 @@ export const showSixSlotSchema = z.object({
   fastMoveId: z.string().min(1),
   chargedMove1Id: z.string().min(1),
   chargedMove2Id: z.string().min(1).nullable().optional(),
+  // chargedMove3Id NÃO existe no input: é 100% responsabilidade do servidor
 });
 
 export const showSixSubmissionSchema = z
@@ -16,19 +17,37 @@ export const showSixSubmissionSchema = z
 
 export type ShowSixInput = z.infer<typeof showSixSubmissionSchema>;
 
+export interface ResolvedShowSixSlot {
+  slot: number;
+  speciesId: string;
+  isShadow: boolean;
+  fastMoveId: string;
+  chargedMove1Id: string;
+  chargedMove2Id: string | null;
+  chargedMove3Id: string | null;
+  movesetKey: string;
+}
+
+export interface ShowSixValidationOptions {
+  enforceSpeciesClause?: boolean;
+  allowMegas?: boolean;
+  maxMegasPerTeam?: number;
+}
+
 export function getAllowedChargedMoves(
-  baseChargedMoveIds: string[],
+  baseChargedMoveIds: readonly string[],
   shadowEligible: boolean,
-  isShadow: boolean
+  isShadow: boolean,
+  isMega: boolean
 ): Set<string> {
   const allowed = new Set(baseChargedMoveIds);
 
-  if (shadowEligible) {
+  if (!isMega && shadowEligible) {
     if (isShadow) {
       allowed.add("FRUSTRATION");
       allowed.delete("RETURN");
     } else {
-      // Regra silenciosa de purificado: libera Return sem exigir flag visual
+      // Regra silenciosa de purificado: libera Return sem exibir flag na UI
       allowed.add("RETURN");
       allowed.delete("FRUSTRATION");
     }
@@ -37,10 +56,30 @@ export function getAllowedChargedMoves(
   return allowed;
 }
 
+export function buildMovesetKey(
+  fastMoveId: string,
+  chargedMove1Id: string,
+  chargedMove2Id?: string | null,
+  chargedMove3Id?: string | null
+): string {
+  const charged = [chargedMove1Id, chargedMove2Id]
+    .filter((m): m is string => Boolean(m))
+    .sort();
+
+  const base = `${fastMoveId}|${charged.join("+")}`;
+  return chargedMove3Id ? `${base}|MEGA:${chargedMove3Id}` : base;
+}
+
 export async function validateShowSixTeam(
   rawInput: unknown,
-  enforceSpeciesClause = true
+  options: ShowSixValidationOptions = {}
 ) {
+  const {
+    enforceSpeciesClause = true,
+    allowMegas = false,
+    maxMegasPerTeam = 0,
+  } = options;
+
   const parsed = showSixSubmissionSchema.safeParse(rawInput);
   if (!parsed.success) {
     return {
@@ -65,6 +104,8 @@ export async function validateShowSixTeam(
 
   const speciesMap = new Map(speciesList.map((s) => [s.id, s]));
   const seenDexNumbers = new Set<number>();
+  const resolved: ResolvedShowSixSlot[] = [];
+  let megaCount = 0;
 
   for (const entry of team) {
     const species = speciesMap.get(entry.speciesId);
@@ -82,7 +123,19 @@ export async function validateShowSixTeam(
       seenDexNumbers.add(species.dex);
     }
 
-    if (entry.isShadow && !species.shadowEligible) {
+    if (species.isMega) {
+      megaCount++;
+      if (!allowMegas) {
+        errors.push(
+          `Slot ${entry.slot}: ${species.name} não é permitido (Megas desativadas neste torneio).`
+        );
+      }
+      if (entry.isShadow) {
+        errors.push(
+          `Slot ${entry.slot}: Pokémon Megaevoluídos não podem ser Shadow.`
+        );
+      }
+    } else if (entry.isShadow && !species.shadowEligible) {
       errors.push(
         `Slot ${entry.slot}: ${species.name} não possui forma Shadow liberada.`
       );
@@ -97,7 +150,8 @@ export async function validateShowSixTeam(
     const allowedCharged = getAllowedChargedMoves(
       species.chargedMoveIds,
       species.shadowEligible,
-      entry.isShadow
+      entry.isShadow,
+      species.isMega
     );
 
     if (!allowedCharged.has(entry.chargedMove1Id)) {
@@ -106,22 +160,48 @@ export async function validateShowSixTeam(
       );
     }
 
-    if (entry.chargedMove2Id) {
-      if (entry.chargedMove2Id === entry.chargedMove1Id) {
+    const chargedMove2Id = entry.chargedMove2Id ?? null;
+    if (chargedMove2Id) {
+      if (chargedMove2Id === entry.chargedMove1Id) {
         errors.push(
           `Slot ${entry.slot}: os dois golpes carregados não podem ser iguais.`
         );
-      } else if (!allowedCharged.has(entry.chargedMove2Id)) {
+      } else if (!allowedCharged.has(chargedMove2Id)) {
         errors.push(
-          `Slot ${entry.slot}: Charged Move 2 "${entry.chargedMove2Id}" inválido para ${species.name}.`
+          `Slot ${entry.slot}: Charged Move 2 "${chargedMove2Id}" inválido para ${species.name}.`
         );
       }
     }
+
+    // 3º golpe atribuído 100% pelo servidor quando for Mega
+    const chargedMove3Id = species.isMega ? (species.megaChargedMoveId ?? null) : null;
+
+    resolved.push({
+      slot: entry.slot,
+      speciesId: entry.speciesId,
+      isShadow: species.isMega ? false : entry.isShadow,
+      fastMoveId: entry.fastMoveId,
+      chargedMove1Id: entry.chargedMove1Id,
+      chargedMove2Id,
+      chargedMove3Id,
+      movesetKey: buildMovesetKey(
+        entry.fastMoveId,
+        entry.chargedMove1Id,
+        chargedMove2Id,
+        chargedMove3Id
+      ),
+    });
+  }
+
+  if (allowMegas && megaCount > maxMegasPerTeam) {
+    errors.push(
+      `Limite de Megaevoluções excedido: máximo permitido é ${maxMegasPerTeam} por time.`
+    );
   }
 
   if (errors.length > 0) {
     return { ok: false as const, errors };
   }
 
-  return { ok: true as const, data: team };
+  return { ok: true as const, data: resolved };
 }
