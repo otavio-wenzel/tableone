@@ -1,0 +1,419 @@
+// use prisma-8
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+// ==========================================
+// 1. IDENTIDADE E CONTAS (NICK ÚNICO PoGO)
+// ==========================================
+
+model User {
+  id           Uuid               @id @onCreate(uuid(7))
+  email        String             @unique
+  passwordHash String
+  createdAt    DateTime           @default(now()) @onCreate(now())
+  updatedAt    temporal.UpdatedAt
+
+  player           Player?
+  leagueAdmins     LeagueAdmin[]
+  tournamentAdmins TournamentAdmin[]
+  auditLogs        AuditLog[]
+}
+
+model Player {
+  id             Uuid               @id @onCreate(uuid(7))
+  displayNick    String
+  normalizedNick String             @unique
+  countryCode    String?
+  region         String?
+  userId         Uuid?              @unique
+  createdAt      DateTime           @default(now()) @onCreate(now())
+  updatedAt      temporal.UpdatedAt
+
+  user               User?              @relation(fields: [userId], references: [id])
+  teamMemberships    TeamMember[]
+  soloParticipations Participant[]
+  tournamentRosters  TournamentRoster[]
+  showSixEntries     ShowSixEntry[]
+
+  subMatchesAsA SubMatch[] @relation("SubMatchPlayerA")
+  subMatchesAsB SubMatch[] @relation("SubMatchPlayerB")
+  subMatchesWon SubMatch[] @relation("SubMatchWinner")
+
+  @@index([countryCode, region])
+}
+
+// ==========================================
+// 2. CATÁLOGO POKÉMON GO (SYNC PVPOKE)
+// ==========================================
+
+enum MoveCategory {
+  FAST
+  CHARGED
+}
+
+model PokemonSpecies {
+  id             String             @id
+  dex            Int
+  name           String
+  types          String[]
+  isRegional     Boolean            @default(false)
+  shadowEligible Boolean            @default(false)
+  fastMoveIds    String[]
+  chargedMoveIds String[]
+  spriteUrl      String?
+  isActive       Boolean            @default(true)
+  updatedAt      temporal.UpdatedAt
+
+  showSixSlots ShowSixPokemon[]
+
+  @@index([dex])
+  @@index([name])
+}
+
+model PokemonMove {
+  id        String             @id
+  name      String
+  type      String
+  category  MoveCategory
+  isActive  Boolean            @default(true)
+  updatedAt temporal.UpdatedAt
+
+  asFastMove     ShowSixPokemon[] @relation("FastMove")
+  asChargedMove1 ShowSixPokemon[] @relation("ChargedMove1")
+  asChargedMove2 ShowSixPokemon[] @relation("ChargedMove2")
+}
+
+// ==========================================
+// 3. EQUIPES (CLÃS DE JOGADORES)
+// ==========================================
+
+enum TeamRole {
+  CAPTAIN
+  MEMBER
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model Team {
+  id        Uuid      @id @onCreate(uuid(7))
+  name      String
+  tag       String    @unique
+  logoUrl   String?
+  createdAt DateTime  @default(now()) @onCreate(now())
+  deletedAt DateTime?
+
+  members        TeamMember[]
+  participations Participant[]
+}
+
+model TeamMember {
+  id       Uuid         @id @onCreate(uuid(7))
+  teamId   Uuid
+  playerId Uuid
+  role     TeamRole     @default(MEMBER)
+  status   InviteStatus @default(PENDING)
+  joinedAt DateTime     @default(now()) @onCreate(now())
+
+  team   Team   @relation(fields: [teamId], references: [id])
+  player Player @relation(fields: [playerId], references: [id])
+
+  @@unique([teamId, playerId])
+}
+
+// ==========================================
+// 4. LIGAS, TORNEIOS E PERMISSÕES
+// ==========================================
+
+enum AdminRole {
+  MASTER
+  ADMIN
+}
+
+enum TournamentMode {
+  SOLO
+  TEAM
+}
+
+enum ShowSixVisibility {
+  PUBLIC
+  OPPONENT_ONLY
+}
+
+enum TeamLineupMode {
+  CAPTAIN
+  AUTO
+}
+
+enum StageFormat {
+  SINGLE_ELIMINATION
+  DOUBLE_ELIMINATION
+  SWISS
+  ROUND_ROBIN
+  DOUBLE_ELIM_GROUPS
+}
+
+enum TournamentStatus {
+  DRAFT
+  REGISTRATION_OPEN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model League {
+  id          Uuid      @id @onCreate(uuid(7))
+  name        String
+  slug        String    @unique
+  description String?
+  countryCode String?
+  region      String?
+  createdAt   DateTime  @default(now()) @onCreate(now())
+  deletedAt   DateTime?
+
+  admins      LeagueAdmin[]
+  tournaments Tournament[]
+}
+
+model LeagueAdmin {
+  id       Uuid      @id @onCreate(uuid(7))
+  leagueId Uuid
+  userId   Uuid
+  role     AdminRole @default(ADMIN)
+
+  league League @relation(fields: [leagueId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([leagueId, userId])
+}
+
+model Tournament {
+  id                Uuid              @id @onCreate(uuid(7))
+  leagueId          Uuid?
+  name              String
+  slug              String            @unique
+  status            TournamentStatus  @default(DRAFT)
+  mode              TournamentMode    @default(SOLO)
+  requireShowSix    Boolean           @default(true)
+  showSixVisibility ShowSixVisibility @default(OPPONENT_ONLY)
+  bestOf            Int               @default(3)
+
+  teamMatchSize     Int?
+  teamMaxRosterSize Int?
+  teamLineupMode    TeamLineupMode?
+
+  startsAt  DateTime?
+  createdAt DateTime  @default(now()) @onCreate(now())
+  deletedAt DateTime?
+
+  league       League?           @relation(fields: [leagueId], references: [id])
+  admins       TournamentAdmin[]
+  stages       TournamentStage[]
+  participants Participant[]
+  showSixList  ShowSixEntry[]
+  matches      Match[]
+
+  @@index([leagueId])
+}
+
+model TournamentAdmin {
+  id           Uuid      @id @onCreate(uuid(7))
+  tournamentId Uuid
+  userId       Uuid
+  role         AdminRole @default(ADMIN)
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id])
+  user       User       @relation(fields: [userId], references: [id])
+
+  @@unique([tournamentId, userId])
+}
+
+model TournamentStage {
+  id           Uuid        @id @onCreate(uuid(7))
+  tournamentId Uuid
+  order        Int
+  name         String
+  format       StageFormat
+  maxRounds    Int?
+  groupCount   Int?
+  advanceCount Int?
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id])
+  matches    Match[]
+
+  @@unique([tournamentId, order])
+}
+
+// ==========================================
+// 5. INSCRIÇÕES, ELENCO E SHOW 6
+// ==========================================
+
+model Participant {
+  id           Uuid     @id @onCreate(uuid(7))
+  tournamentId Uuid
+  playerId     Uuid?
+  teamId       Uuid?
+  seed         Int?
+  checkedIn    Boolean  @default(false)
+  dropped      Boolean  @default(false)
+  createdAt    DateTime @default(now()) @onCreate(now())
+
+  tournament Tournament         @relation(fields: [tournamentId], references: [id])
+  player     Player?            @relation(fields: [playerId], references: [id])
+  team       Team?              @relation(fields: [teamId], references: [id])
+  roster     TournamentRoster[]
+
+  matchesAsA Match[] @relation("MatchParticipantA")
+  matchesAsB Match[] @relation("MatchParticipantB")
+  matchesWon Match[] @relation("MatchWinner")
+
+  @@unique([tournamentId, playerId])
+  @@unique([tournamentId, teamId])
+}
+
+model TournamentRoster {
+  id            Uuid @id @onCreate(uuid(7))
+  participantId Uuid
+  playerId      Uuid
+
+  participant Participant @relation(fields: [participantId], references: [id])
+  player      Player      @relation(fields: [playerId], references: [id])
+
+  @@unique([participantId, playerId])
+}
+
+model ShowSixEntry {
+  id           Uuid               @id @onCreate(uuid(7))
+  tournamentId Uuid
+  playerId     Uuid
+  lockedAt     DateTime?
+  updatedAt    temporal.UpdatedAt
+
+  tournament Tournament       @relation(fields: [tournamentId], references: [id])
+  player     Player           @relation(fields: [playerId], references: [id])
+  pokemon    ShowSixPokemon[]
+
+  @@unique([tournamentId, playerId])
+}
+
+model ShowSixPokemon {
+  id             Uuid    @id @onCreate(uuid(7))
+  showSixEntryId Uuid
+  slot           Int
+  speciesId      String
+  isShadow       Boolean @default(false)
+  fastMoveId     String
+  chargedMove1Id String
+  chargedMove2Id String?
+
+  entry        ShowSixEntry   @relation(fields: [showSixEntryId], references: [id], onDelete: Cascade)
+  species      PokemonSpecies @relation(fields: [speciesId], references: [id])
+  fastMove     PokemonMove    @relation("FastMove", fields: [fastMoveId], references: [id])
+  chargedMove1 PokemonMove    @relation("ChargedMove1", fields: [chargedMove1Id], references: [id])
+  chargedMove2 PokemonMove?   @relation("ChargedMove2", fields: [chargedMove2Id], references: [id])
+
+  @@unique([showSixEntryId, slot])
+}
+
+// ==========================================
+// 6. PARTIDAS, SUB-PARTIDAS E AUDITORIA
+// ==========================================
+
+enum MatchStatus {
+  SCHEDULED
+  IN_PROGRESS
+  AWAITING_CONFIRMATION
+  DISPUTED
+  COMPLETED
+  BYE
+}
+
+enum BracketSide {
+  WINNERS
+  LOSERS
+  GRAND_FINAL
+  GROUP
+  SWISS
+}
+
+model Match {
+  id             Uuid        @id @onCreate(uuid(7))
+  tournamentId   Uuid
+  stageId        Uuid
+  roundNumber    Int
+  groupNumber    Int?
+  bracketSide    BracketSide @default(SWISS)
+  participantAId Uuid?
+  participantBId Uuid?
+
+  scoreA   Int         @default(0)
+  scoreB   Int         @default(0)
+  winnerId Uuid?
+  status   MatchStatus @default(SCHEDULED)
+
+  reportedScoreAByA Int?
+  reportedScoreBByA Int?
+  reportedScoreAByB Int?
+  reportedScoreBByB Int?
+  adminOverride     Boolean            @default(false)
+  version           Int                @default(1)
+  updatedAt         temporal.UpdatedAt
+
+  tournament   Tournament      @relation(fields: [tournamentId], references: [id])
+  stage        TournamentStage @relation(fields: [stageId], references: [id])
+  participantA Participant?    @relation("MatchParticipantA", fields: [participantAId], references: [id])
+  participantB Participant?    @relation("MatchParticipantB", fields: [participantBId], references: [id])
+  winner       Participant?    @relation("MatchWinner", fields: [winnerId], references: [id])
+  subMatches   SubMatch[]
+
+  @@index([tournamentId, stageId, roundNumber])
+}
+
+model SubMatch {
+  id             Uuid        @id @onCreate(uuid(7))
+  matchId        Uuid
+  boardNumber    Int
+  playerAId      Uuid
+  playerBId      Uuid
+  scoreA         Int         @default(0)
+  scoreB         Int         @default(0)
+  winnerPlayerId Uuid?
+  status         MatchStatus @default(SCHEDULED)
+
+  reportedScoreAByA Int?
+  reportedScoreBByA Int?
+  reportedScoreAByB Int?
+  reportedScoreBByB Int?
+  adminOverride     Boolean            @default(false)
+  version           Int                @default(1)
+  updatedAt         temporal.UpdatedAt
+
+  match        Match   @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  playerA      Player  @relation("SubMatchPlayerA", fields: [playerAId], references: [id])
+  playerB      Player  @relation("SubMatchPlayerB", fields: [playerBId], references: [id])
+  winnerPlayer Player? @relation("SubMatchWinner", fields: [winnerPlayerId], references: [id])
+
+  @@unique([matchId, boardNumber])
+  @@index([playerAId])
+  @@index([playerBId])
+}
+
+model AuditLog {
+  id          Uuid     @id @onCreate(uuid(7))
+  actorUserId Uuid?
+  entityType  String
+  entityId    String
+  action      String
+  payload     Json
+  createdAt   DateTime @default(now()) @onCreate(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id])
+
+  @@index([entityType, entityId])
+}
