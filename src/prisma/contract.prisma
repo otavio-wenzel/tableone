@@ -41,6 +41,7 @@ model Player {
   leagueStandings    LeagueStanding[]
   chatMessages       TournamentChatMessage[]
   awards             Award[]
+  savedTeams         SavedShowSix[]
 
   subMatchesAsA SubMatch[] @relation("SubMatchPlayerA")
   subMatchesAsB SubMatch[] @relation("SubMatchPlayerB")
@@ -73,7 +74,8 @@ model PokemonSpecies {
   isActive          Boolean            @default(true)
   updatedAt         temporal.UpdatedAt
 
-  showSixSlots ShowSixPokemon[]
+  showSixSlots      ShowSixPokemon[]
+  savedShowSixSlots SavedShowSixPokemon[]
 
   @@index([dex])
   @@index([name])
@@ -91,6 +93,10 @@ model PokemonMove {
   asChargedMove1 ShowSixPokemon[] @relation("ChargedMove1")
   asChargedMove2 ShowSixPokemon[] @relation("ChargedMove2")
   asChargedMove3 ShowSixPokemon[] @relation("ChargedMove3")
+  asSavedFastMove     SavedShowSixPokemon[] @relation("SavedFastMove")
+  asSavedChargedMove1 SavedShowSixPokemon[] @relation("SavedChargedMove1")
+  asSavedChargedMove2 SavedShowSixPokemon[] @relation("SavedChargedMove2")
+  asSavedChargedMove3 SavedShowSixPokemon[] @relation("SavedChargedMove3")
 }
 
 // ==========================================
@@ -199,6 +205,21 @@ enum TournamentStatus {
   CANCELLED
 }
 
+enum StartMode {
+  MANUAL
+  AUTOMATIC
+}
+
+enum AdvanceScope {
+  OVERALL
+  PER_GROUP
+}
+
+enum StageTimeScope {
+  PER_ROUND
+  PER_STAGE
+}
+
 model Season {
   id        Uuid     @id @onCreate(uuid(7))
   name      String
@@ -272,6 +293,8 @@ model Tournament {
   seedingMode       SeedingMode       @default(RANDOM)
   maxParticipants   Int?              // NULL = sem limite de vagas
   bestOf            Int               @default(3)
+  startMode         StartMode         @default(MANUAL)
+  registrationOpensAt     DateTime?
 
   // Modalidade e Megas (usado quando isHybridFormat = false)
   battleFormat      BattleFormat      @default(GREAT)
@@ -340,14 +363,19 @@ model TournamentAdmin {
 }
 
 model TournamentStage {
-  id           Uuid        @id @onCreate(uuid(7))
-  tournamentId Uuid
-  order        Int
-  name         String
-  format       StageFormat
-  maxRounds    Int?        // Limite de rodadas (essencial no Suíço)
-  groupCount   Int?        // Quantidade de grupos (Round Robin / Double Elim Groups)
-  advanceCount Int?        // Quantos avançam para a próxima fase
+  id                     Uuid           @id @onCreate(uuid(7))
+  tournamentId           Uuid
+  order                  Int
+  name                   String
+  format                 StageFormat
+  maxRounds              Int?           // Limite de rodadas (Suíço)
+  groupCount             Int?           // Calculado automaticamente na distribuição
+  playersPerGroup        Int?           // Limite de jogadores por grupo
+  advanceCount           Int?           // Quantos se classificam para a próxima fase
+  advanceScope           AdvanceScope   @default(OVERALL)
+  timeControlScope       StageTimeScope @default(PER_ROUND)
+  durationMinutes        Int            @default(1440)
+  releaseAllRoundsAtOnce Boolean        @default(false)
 
   tournament Tournament @relation(fields: [tournamentId], references: [id])
   matches    Match[]
@@ -408,6 +436,43 @@ model TournamentRoster {
   @@unique([participantId, playerId])
 }
 
+model SavedShowSix {
+  id           Uuid               @id @onCreate(uuid(7))
+  playerId     Uuid
+  name         String             // Ex: "GL Padrão", "Copa Mega"
+  battleFormat BattleFormat       @default(GREAT)
+  createdAt    DateTime           @default(now()) @onCreate(now())
+  updatedAt    temporal.UpdatedAt
+
+  player            Player                @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  pokemon           SavedShowSixPokemon[]
+  tournamentEntries ShowSixEntry[]
+
+  @@index([playerId, battleFormat])
+}
+
+model SavedShowSixPokemon {
+  id             Uuid    @id @onCreate(uuid(7))
+  savedShowSixId Uuid
+  slot           Int
+  speciesId      String
+  isShadow       Boolean @default(false)
+  fastMoveId     String
+  chargedMove1Id String
+  chargedMove2Id String?
+  chargedMove3Id String? // Preenchido exclusivamente pelo backend se species.isMega = true
+  movesetKey     String
+
+  savedTeam    SavedShowSix   @relation(fields: [savedShowSixId], references: [id], onDelete: Cascade)
+  species      PokemonSpecies @relation(fields: [speciesId], references: [id])
+  fastMove     PokemonMove    @relation("SavedFastMove", fields: [fastMoveId], references: [id])
+  chargedMove1 PokemonMove    @relation("SavedChargedMove1", fields: [chargedMove1Id], references: [id])
+  chargedMove2 PokemonMove?   @relation("SavedChargedMove2", fields: [chargedMove2Id], references: [id])
+  chargedMove3 PokemonMove?   @relation("SavedChargedMove3", fields: [chargedMove3Id], references: [id])
+
+  @@unique([savedShowSixId, slot])
+}
+
 model ShowSixEntry {
   id           Uuid               @id @onCreate(uuid(7))
   tournamentId Uuid
@@ -417,7 +482,9 @@ model ShowSixEntry {
   roundNumber  Int                @default(0) // 0 = fixo; >= 1 quando PER_ROUND ativo
   lockedAt     DateTime?
   updatedAt    temporal.UpdatedAt
+  savedShowSixId Uuid?
 
+  savedShowSix SavedShowSix? @relation(fields: [savedShowSixId], references: [id], onDelete: SetNull)
   tournament Tournament       @relation(fields: [tournamentId], references: [id])
   player     Player           @relation(fields: [playerId], references: [id])
   pokemon    ShowSixPokemon[]

@@ -1,0 +1,9 @@
+﻿
+==================== FILE: migrations\app\refs\db.json ====================
+{
+  "formatVersion": 1,
+  "hash": "541b808174a05da41dda8f959458a7cf318054dd3e2e99c1b36efc3033491d5c",
+  "invariants": []
+}
+
+

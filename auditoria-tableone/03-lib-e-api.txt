@@ -1,0 +1,1947 @@
+﻿
+==================== FILE: src\app\api\auth\login\route.ts ====================
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/prisma/db";
+import { verifyPassword } from "@/lib/auth/password";
+import { createSessionCookie } from "@/lib/auth/session";
+import { normalizeNick } from "@/lib/auth/nick";
+
+const loginSchema = z.object({
+  identifier: z.string().trim().min(1, "Informe seu e-mail ou nick do PokÃ©mon GO."),
+  password: z.string().min(1, "Informe sua senha."),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = loginSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Credenciais invÃ¡lidas." },
+        { status: 400 }
+      );
+    }
+
+    const { identifier, password } = parsed.data;
+
+    let user = null;
+    let player = null;
+
+    if (identifier.includes("@")) {
+      user = await db.orm.public.User
+        .where({ email: identifier.toLowerCase() })
+        .first();
+      if (user) {
+        player = await db.orm.public.Player
+          .where({ userId: user.id })
+          .first();
+      }
+    } else {
+      player = await db.orm.public.Player
+        .where({ normalizedNick: normalizeNick(identifier) })
+        .first();
+      if (player?.userId) {
+        user = await db.orm.public.User
+          .where({ id: player.userId })
+          .first();
+      }
+    }
+
+    if (!user || !player) {
+      return NextResponse.json(
+        { error: "E-mail/nick ou senha incorretos." },
+        { status: 401 }
+      );
+    }
+
+    const valid = await verifyPassword(password, user.passwordHash);
+    if (!valid) {
+      return NextResponse.json(
+        { error: "E-mail/nick ou senha incorretos." },
+        { status: 401 }
+      );
+    }
+
+    await createSessionCookie({
+      userId: user.id,
+      playerId: player.id,
+    });
+
+    return NextResponse.json({
+      player: {
+        id: player.id,
+        displayNick: player.displayNick,
+        normalizedNick: player.normalizedNick,
+        friendCode: player.friendCode,
+      },
+    });
+  } catch (err) {
+    console.error("Erro em /api/auth/login:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao fazer login." },
+      { status: 500 }
+    );
+  }
+}
+
+==================== FILE: src\app\api\auth\logout\route.ts ====================
+import { NextResponse } from "next/server";
+import { clearSessionCookie } from "@/lib/auth/session";
+
+export async function POST() {
+  await clearSessionCookie();
+  return NextResponse.json({ ok: true });
+}
+
+==================== FILE: src\app\api\auth\me\route.ts ====================
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth/session";
+
+export async function GET() {
+  const session = await getCurrentUser();
+  if (!session) {
+    return NextResponse.json({ authenticated: false }, { status: 401 });
+  }
+  return NextResponse.json({ authenticated: true, ...session });
+}
+
+==================== FILE: src\app\api\auth\register\route.ts ====================
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/prisma/db";
+import { hashPassword } from "@/lib/auth/password";
+import { createSessionCookie } from "@/lib/auth/session";
+import { normalizeNick, sanitizeFriendCode } from "@/lib/auth/nick";
+
+const registerSchema = z.object({
+  email: z.string().trim().email("Informe um e-mail vÃ¡lido."),
+  nick: z
+    .string()
+    .trim()
+    .min(3, "O nick deve ter pelo menos 3 caracteres.")
+    .max(15, "O nick do PokÃ©mon GO tem no mÃ¡ximo 15 caracteres.")
+    .regex(/^[a-zA-Z0-9]+$/, "Use apenas letras e nÃºmeros no nick (como no PokÃ©mon GO)."),
+  password: z
+    .string()
+    .min(8, "A senha deve ter no mÃ­nimo 8 caracteres."),
+  friendCode: z.string().optional(),
+  countryCode: z.string().trim().length(2).toUpperCase().optional(),
+  region: z.string().trim().max(50).optional(),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = registerSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Dados invÃ¡lidos." },
+        { status: 400 }
+      );
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const displayNick = parsed.data.nick;
+    const normalizedNick = normalizeNick(displayNick);
+
+    let friendCode: string | null = null;
+    if (parsed.data.friendCode && parsed.data.friendCode.trim() !== "") {
+      friendCode = sanitizeFriendCode(parsed.data.friendCode);
+      if (!friendCode) {
+        return NextResponse.json(
+          { error: "O cÃ³digo de amizade deve conter exatamente 12 nÃºmeros." },
+          { status: 400 }
+        );
+      }
+    }
+
+    // 1. Verificar duplicidade de e-mail
+    const existingUser = await db.orm.public.User
+      .where({ email })
+      .first();
+    if (existingUser) {
+      return NextResponse.json(
+        { error: "Este e-mail jÃ¡ estÃ¡ cadastrado." },
+        { status: 409 }
+      );
+    }
+
+    // 2. Verificar se o nick jÃ¡ existe na base (com ou sem conta vinculada)
+    const existingPlayer = await db.orm.public.Player
+      .where({ normalizedNick })
+      .first();
+
+    if (existingPlayer && existingPlayer.userId) {
+      return NextResponse.json(
+        {
+          code: "NICK_ALREADY_CLAIMED",
+          error:
+            "Este nick jÃ¡ estÃ¡ vinculado a outra conta. Em breve vocÃª poderÃ¡ solicitar a verificaÃ§Ã£o de posse.",
+        },
+        { status: 409 }
+      );
+    }
+
+    // 3. Criar conta de acesso (User)
+    const passwordHash = await hashPassword(parsed.data.password);
+    await db.orm.public.User.create({
+      email,
+      passwordHash,
+    });
+
+    const createdUser = await db.orm.public.User
+      .where({ email })
+      .first();
+
+    if (!createdUser) {
+      throw new Error("Falha ao recuperar usuÃ¡rio recÃ©m-criado.");
+    }
+
+    // 4. Criar novo Player OU reivindicar (claim) histÃ³rico existente sem conta
+    const claimedExistingHistory = Boolean(existingPlayer);
+
+    await db.orm.public.Player.upsert({
+      create: {
+        displayNick,
+        normalizedNick,
+        friendCode,
+        countryCode: parsed.data.countryCode ?? null,
+        region: parsed.data.region ?? null,
+        userId: createdUser.id,
+      },
+      update: {
+        displayNick,
+        friendCode: friendCode ?? existingPlayer?.friendCode ?? null,
+        countryCode: parsed.data.countryCode ?? existingPlayer?.countryCode ?? null,
+        region: parsed.data.region ?? existingPlayer?.region ?? null,
+        userId: createdUser.id,
+      },
+      conflictOn: ["normalizedNick"],
+    });
+
+    const player = await db.orm.public.Player
+      .where({ normalizedNick })
+      .first();
+
+    if (!player) {
+      throw new Error("Falha ao vincular perfil de jogador.");
+    }
+
+    if (claimedExistingHistory) {
+      await db.orm.public.AuditLog.create({
+        actorUserId: createdUser.id,
+        entityType: "PLAYER",
+        entityId: player.id,
+        action: "AUTO_CLAIM_HISTORY",
+        payload: { normalizedNick, displayNick },
+      });
+    }
+
+    // 5. Iniciar sessÃ£o autenticada
+    await createSessionCookie({
+      userId: createdUser.id,
+      playerId: player.id,
+    });
+
+    return NextResponse.json(
+      {
+        claimedExistingHistory,
+        player: {
+          id: player.id,
+          displayNick: player.displayNick,
+          normalizedNick: player.normalizedNick,
+          friendCode: player.friendCode,
+        },
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error("Erro em /api/auth/register:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao criar conta." },
+      { status: 500 }
+    );
+  }
+}
+
+==================== FILE: src\app\api\catalog\route.ts ====================
+import { NextResponse } from "next/server";
+import { db } from "@/prisma/db";
+
+export async function GET() {
+  try {
+    const [speciesRows, moveRows] = await Promise.all([
+      db.orm.public.PokemonSpecies.where({ isActive: true }).all(),
+      db.orm.public.PokemonMove.where({ isActive: true }).all(),
+    ]);
+
+    const species = speciesRows
+      .map((s) => ({
+        id: s.id,
+        dex: s.dex,
+        name: s.name,
+        types: [...s.types],
+        isRegional: s.isRegional,
+        shadowEligible: s.shadowEligible,
+        isMega: s.isMega,
+        megaChargedMoveId: s.megaChargedMoveId,
+        fastMoveIds: [...s.fastMoveIds],
+        chargedMoveIds: [...s.chargedMoveIds],
+        spriteUrl: s.spriteUrl,
+      }))
+      .sort((a, b) => a.dex - b.dex || a.name.localeCompare(b.name));
+
+    const moves: Record<
+      string,
+      { id: string; name: string; type: string; category: string }
+    > = {};
+
+    for (const m of moveRows) {
+      moves[m.id] = {
+        id: m.id,
+        name: m.name,
+        type: m.type,
+        category: m.category,
+      };
+    }
+
+    return NextResponse.json(
+      { species, moves },
+      {
+        headers: {
+          "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+        },
+      }
+    );
+  } catch (err) {
+    console.error("Erro em /api/catalog:", err);
+    return NextResponse.json(
+      { error: "Erro ao carregar catÃ¡logo de PokÃ©mon GO." },
+      { status: 500 }
+    );
+  }
+}
+
+==================== FILE: src\app\api\saved-teams\[id]\route.ts ====================
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/prisma/db";
+import { getCurrentUser } from "@/lib/auth/session";
+import { validateShowSixTeam } from "@/lib/show-six";
+import { getSavedTeamLockInfo } from "@/lib/saved-teams";
+
+const createSavedTeamSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "DÃª um nome com pelo menos 2 caracteres ao time.")
+    .max(60, "O nome do time pode ter no mÃ¡ximo 60 caracteres."),
+  battleFormat: z
+    .enum(["GREAT", "ULTRA", "MASTER", "LIMITED_CUP"])
+    .default("GREAT"),
+  team: z.unknown(),
+});
+
+export async function GET() {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json(
+        { error: "FaÃ§a login para acessar seus times salvos." },
+        { status: 401 }
+      );
+    }
+
+    const teams = await db.orm.public.SavedShowSix
+      .where({ playerId: session.player.id })
+      .all();
+
+    if (teams.length === 0) {
+      return NextResponse.json({ teams: [] });
+    }
+
+    const teamIds = teams.map((t) => t.id);
+    const allSlots = await db.orm.public.SavedShowSixPokemon
+      .where((p) => p.savedShowSixId.in(teamIds))
+      .all();
+
+    const slotsByTeam = new Map<string, typeof allSlots>();
+    for (const slot of allSlots) {
+      const list = slotsByTeam.get(slot.savedShowSixId) ?? [];
+      list.push(slot);
+      slotsByTeam.set(slot.savedShowSixId, list);
+    }
+
+    const lockResults = await Promise.all(
+      teams.map(async (t) => [t.id, await getSavedTeamLockInfo(t.id)] as const)
+    );
+    const lockMap = new Map(lockResults);
+
+    const payload = teams
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+      .map((t) => {
+        const lock = lockMap.get(t.id);
+        const pokemon = (slotsByTeam.get(t.id) ?? [])
+          .sort((a, b) => a.slot - b.slot)
+          .map((p) => ({
+            slot: p.slot,
+            speciesId: p.speciesId,
+            isShadow: p.isShadow,
+            fastMoveId: p.fastMoveId,
+            chargedMove1Id: p.chargedMove1Id,
+            chargedMove2Id: p.chargedMove2Id,
+            chargedMove3Id: p.chargedMove3Id,
+            movesetKey: p.movesetKey,
+          }));
+
+        return {
+          id: t.id,
+          name: t.name,
+          battleFormat: t.battleFormat,
+          createdAt: t.createdAt,
+          updatedAt: t.updatedAt,
+          isLocked: lock?.isLocked ?? false,
+          lockedByTournaments: lock?.lockedByTournaments ?? [],
+          pokemon,
+        };
+      });
+
+    return NextResponse.json({ teams: payload });
+  } catch (err) {
+    console.error("Erro em GET /api/saved-teams:", err);
+    return NextResponse.json(
+      { error: "Erro ao listar times salvos." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json(
+        { error: "FaÃ§a login para salvar um time." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json();
+    const parsed = createSavedTeamSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { errors: [parsed.error.issues[0]?.message ?? "Dados invÃ¡lidos."] },
+        { status: 400 }
+      );
+    }
+
+    // Na biblioteca pessoal permitimos atÃ© 1 Mega (o torneio valida se Megas sÃ£o permitidas na inscriÃ§Ã£o)
+    const validation = await validateShowSixTeam(parsed.data.team, {
+      enforceSpeciesClause: true,
+      allowMegas: true,
+      maxMegasPerTeam: 1,
+    });
+
+    if (!validation.ok) {
+      return NextResponse.json(
+        { errors: validation.errors },
+        { status: 422 }
+      );
+    }
+
+    const created = await db.orm.public.SavedShowSix.create({
+      playerId: session.player.id,
+      name: parsed.data.name,
+      battleFormat: parsed.data.battleFormat,
+    });
+
+    await db.orm.public.SavedShowSixPokemon.createAll(
+      validation.data.map((s) => ({
+        savedShowSixId: created.id,
+        slot: s.slot,
+        speciesId: s.speciesId,
+        isShadow: s.isShadow,
+        fastMoveId: s.fastMoveId,
+        chargedMove1Id: s.chargedMove1Id,
+        chargedMove2Id: s.chargedMove2Id,
+        chargedMove3Id: s.chargedMove3Id,
+        movesetKey: s.movesetKey,
+      }))
+    );
+
+    return NextResponse.json(
+      {
+        team: {
+          id: created.id,
+          name: created.name,
+          battleFormat: created.battleFormat,
+          pokemon: validation.data,
+        },
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error("Erro em POST /api/saved-teams:", err);
+    return NextResponse.json(
+      { errors: ["Erro interno ao salvar o time."] },
+      { status: 500 }
+    );
+  }
+}
+
+==================== FILE: src\app\api\show-six\validate\route.ts ====================
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { validateShowSixTeam } from "@/lib/show-six";
+
+const requestSchema = z.object({
+  team: z.unknown(),
+  allowMegas: z.boolean().default(false),
+  maxMegasPerTeam: z.number().int().min(0).max(6).default(0),
+  enforceSpeciesClause: z.boolean().default(true),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = requestSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { ok: false, errors: ["Formato de requisiÃ§Ã£o invÃ¡lido."] },
+        { status: 400 }
+      );
+    }
+
+    const result = await validateShowSixTeam(parsed.data.team, {
+      allowMegas: parsed.data.allowMegas,
+      maxMegasPerTeam: parsed.data.maxMegasPerTeam,
+      enforceSpeciesClause: parsed.data.enforceSpeciesClause,
+    });
+
+    if (!result.ok) {
+      return NextResponse.json(result, { status: 422 });
+    }
+
+    return NextResponse.json(result);
+  } catch (err) {
+    console.error("Erro em /api/show-six/validate:", err);
+    return NextResponse.json(
+      { ok: false, errors: ["Erro interno ao validar o time Show 6."] },
+      { status: 500 }
+    );
+  }
+}
+
+==================== FILE: src\app\api\tournaments\[slug]\participants\route.ts ====================
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/prisma/db";
+import { getCurrentUser } from "@/lib/auth/session";
+import { normalizeNick } from "@/lib/auth/nick";
+import { validateShowSixTeam } from "@/lib/show-six";
+import { getTournamentAdminRole } from "@/lib/tournaments";
+
+const selfSignupSchema = z.object({
+  action: z.literal("self_signup"),
+  savedShowSixId: z.string().uuid().optional(),
+});
+
+const manualAddSchema = z.object({
+  action: z.literal("manual_add"),
+  nicks: z.array(z.string().trim().min(3).max(15)).min(1).max(64),
+});
+
+const postSchema = z.discriminatedUnion("action", [
+  selfSignupSchema,
+  manualAddSchema,
+]);
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json(
+        { error: "FaÃ§a login para participar ou gerenciar inscriÃ§Ãµes." },
+        { status: 401 }
+      );
+    }
+
+    const { slug } = await context.params;
+    const tournament = await db.orm.public.Tournament.where({ slug }).first();
+    if (!tournament || tournament.deletedAt) {
+      return NextResponse.json(
+        { error: "Torneio nÃ£o encontrado." },
+        { status: 404 }
+      );
+    }
+
+    const body = await request.json();
+    const parsed = postSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Dados invÃ¡lidos." },
+        { status: 400 }
+      );
+    }
+
+    const existingParticipants = await db.orm.public.Participant
+      .where({ tournamentId: tournament.id })
+      .all();
+
+    // =====================================================
+    // FLUXO 1: INSCRIÃ‡ÃƒO ABERTA PELO PRÃ“PRIO JOGADOR
+    // =====================================================
+    if (parsed.data.action === "self_signup") {
+      if (tournament.registrationMode !== "OPEN_SIGNUP") {
+        return NextResponse.json(
+          { error: "Este torneio aceita apenas inscriÃ§Ãµes manuais pelo admin." },
+          { status: 403 }
+        );
+      }
+
+      if (tournament.status !== "REGISTRATION_OPEN") {
+        return NextResponse.json(
+          { error: "As inscriÃ§Ãµes deste torneio nÃ£o estÃ£o abertas." },
+          { status: 409 }
+        );
+      }
+
+      const alreadyIn = existingParticipants.some(
+        (p) => p.playerId === session.player.id
+      );
+      if (alreadyIn) {
+        return NextResponse.json(
+          { error: "VocÃª jÃ¡ estÃ¡ inscrito neste torneio." },
+          { status: 409 }
+        );
+      }
+
+      if (
+        tournament.maxParticipants &&
+        existingParticipants.length >= tournament.maxParticipants
+      ) {
+        return NextResponse.json(
+          { error: "Este torneio jÃ¡ atingiu o limite mÃ¡ximo de participantes." },
+          { status: 409 }
+        );
+      }
+
+      // Se exige Show 6, valida o time salvo contra as regras deste torneio
+      let validatedSlots = null;
+      let savedTeamId: string | null = null;
+
+      if (tournament.requireShowSix) {
+        if (!parsed.data.savedShowSixId) {
+          return NextResponse.json(
+            {
+              error:
+                "Selecione um Time Show 6 salvo para concluir sua inscriÃ§Ã£o.",
+            },
+            { status: 400 }
+          );
+        }
+
+        const savedTeam = await db.orm.public.SavedShowSix
+          .where({
+            id: parsed.data.savedShowSixId,
+            playerId: session.player.id,
+          })
+          .first();
+
+        if (!savedTeam) {
+          return NextResponse.json(
+            { error: "Time salvo nÃ£o encontrado na sua biblioteca." },
+            { status: 404 }
+          );
+        }
+
+        const savedPokemon = await db.orm.public.SavedShowSixPokemon
+          .where({ savedShowSixId: savedTeam.id })
+          .all();
+
+        const validation = await validateShowSixTeam(
+          savedPokemon
+            .sort((a, b) => a.slot - b.slot)
+            .map((p) => ({
+              slot: p.slot,
+              speciesId: p.speciesId,
+              isShadow: p.isShadow,
+              fastMoveId: p.fastMoveId,
+              chargedMove1Id: p.chargedMove1Id,
+              chargedMove2Id: p.chargedMove2Id,
+            })),
+          {
+            enforceSpeciesClause: true,
+            allowMegas: tournament.allowMegas,
+            maxMegasPerTeam: tournament.maxMegasPerTeam,
+          }
+        );
+
+        if (!validation.ok) {
+          return NextResponse.json(
+            {
+              error: `Seu time "${savedTeam.name}" nÃ£o atende Ã s regras deste torneio: ${validation.errors[0]}`,
+              errors: validation.errors,
+            },
+            { status: 422 }
+          );
+        }
+
+        validatedSlots = validation.data;
+        savedTeamId = savedTeam.id;
+      }
+
+      await db.orm.public.Participant.create({
+        tournamentId: tournament.id,
+        playerId: session.player.id,
+      });
+
+      if (validatedSlots) {
+        const entry = await db.orm.public.ShowSixEntry.create({
+          tournamentId: tournament.id,
+          playerId: session.player.id,
+          battleFormat: tournament.battleFormat,
+          stageOrder: 0,
+          roundNumber: 0,
+          savedShowSixId: savedTeamId,
+        });
+
+        await db.orm.public.ShowSixPokemon.createAll(
+          validatedSlots.map((s) => ({
+            showSixEntryId: entry.id,
+            slot: s.slot,
+            speciesId: s.speciesId,
+            isShadow: s.isShadow,
+            fastMoveId: s.fastMoveId,
+            chargedMove1Id: s.chargedMove1Id,
+            chargedMove2Id: s.chargedMove2Id,
+            chargedMove3Id: s.chargedMove3Id,
+            movesetKey: s.movesetKey,
+          }))
+        );
+      }
+
+      return NextResponse.json({ ok: true }, { status: 201 });
+    }
+
+    // =====================================================
+    // FLUXO 2: INSCRIÃ‡ÃƒO MANUAL PELO ADMIN (COM OU SEM CONTA)
+    // =====================================================
+    const role = await getTournamentAdminRole(tournament.id, session.user.id);
+    if (!role) {
+      return NextResponse.json(
+        { error: "Apenas admins podem adicionar jogadores manualmente." },
+        { status: 403 }
+      );
+    }
+
+    if (tournament.status !== "DRAFT" && tournament.status !== "REGISTRATION_OPEN") {
+      return NextResponse.json(
+        { error: "NÃ£o Ã© possÃ­vel adicionar participantes apÃ³s o inÃ­cio do torneio." },
+        { status: 409 }
+      );
+    }
+
+    const existingPlayerIds = new Set(
+      existingParticipants
+        .map((p) => p.playerId)
+        .filter((id): id is string => Boolean(id))
+    );
+
+    const added: string[] = [];
+    const skipped: string[] = [];
+
+    for (const rawNick of parsed.data.nicks) {
+      const displayNick = rawNick.trim();
+      if (!/^[a-zA-Z0-9]{3,15}$/.test(displayNick)) {
+        skipped.push(`${displayNick} (nick invÃ¡lido)`);
+        continue;
+      }
+
+      if (
+        tournament.maxParticipants &&
+        existingPlayerIds.size >= tournament.maxParticipants
+      ) {
+        skipped.push(`${displayNick} (torneio lotado)`);
+        continue;
+      }
+
+      const normalizedNick = normalizeNick(displayNick);
+      let player = await db.orm.public.Player
+        .where({ normalizedNick })
+        .first();
+
+      if (tournament.isAtomic && (!player || !player.userId)) {
+        skipped.push(`${displayNick} (torneio atÃ´mico exige conta criada)`);
+        continue;
+      }
+
+      if (!player) {
+        // Cria Player sem conta (pronto para vÃ­nculo automÃ¡tico / claim no futuro)
+        player = await db.orm.public.Player.create({
+          displayNick,
+          normalizedNick,
+          userId: null,
+        });
+      }
+
+      if (existingPlayerIds.has(player.id)) {
+        skipped.push(`${displayNick} (jÃ¡ inscrito)`);
+        continue;
+      }
+
+      await db.orm.public.Participant.create({
+        tournamentId: tournament.id,
+        playerId: player.id,
+      });
+
+      existingPlayerIds.add(player.id);
+      added.push(player.displayNick);
+    }
+
+    return NextResponse.json({ ok: true, added, skipped }, { status: 201 });
+  } catch (err) {
+    console.error("Erro em POST /api/tournaments/[slug]/participants:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao processar inscriÃ§Ã£o." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json({ error: "NÃ£o autenticado." }, { status: 401 });
+    }
+
+    const { slug } = await context.params;
+    const tournament = await db.orm.public.Tournament.where({ slug }).first();
+    if (!tournament || tournament.deletedAt) {
+      return NextResponse.json(
+        { error: "Torneio nÃ£o encontrado." },
+        { status: 404 }
+      );
+    }
+
+    if (tournament.status !== "DRAFT" && tournament.status !== "REGISTRATION_OPEN") {
+      return NextResponse.json(
+        { error: "NÃ£o Ã© possÃ­vel remover inscriÃ§Ãµes apÃ³s o inÃ­cio do torneio." },
+        { status: 409 }
+      );
+    }
+
+    const url = new URL(request.url);
+    const targetParticipantId = url.searchParams.get("participantId");
+
+    let participant = null;
+    if (targetParticipantId) {
+      const role = await getTournamentAdminRole(tournament.id, session.user.id);
+      if (!role) {
+        return NextResponse.json({ error: "Sem permissÃ£o." }, { status: 403 });
+      }
+      participant = await db.orm.public.Participant
+        .where({ id: targetParticipantId, tournamentId: tournament.id })
+        .first();
+    } else {
+      participant = await db.orm.public.Participant
+        .where({ tournamentId: tournament.id, playerId: session.player.id })
+        .first();
+    }
+
+    if (!participant) {
+      return NextResponse.json(
+        { error: "InscriÃ§Ã£o nÃ£o encontrada." },
+        { status: 404 }
+      );
+    }
+
+    if (participant.playerId) {
+      await db.orm.public.ShowSixEntry
+        .where({ tournamentId: tournament.id, playerId: participant.playerId })
+        .deleteAll();
+    }
+
+    await db.orm.public.Participant.where({ id: participant.id }).deleteFirst();
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Erro em DELETE /api/tournaments/[slug]/participants:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao remover inscriÃ§Ã£o." },
+      { status: 500 }
+    );
+  }
+}
+
+==================== FILE: src\app\api\tournaments\[slug]\route.ts ====================
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/prisma/db";
+import { getCurrentUser } from "@/lib/auth/session";
+import { getTournamentAdminRole } from "@/lib/tournaments";
+
+const patchTournamentSchema = z.object({
+  status: z
+    .enum([
+      "DRAFT",
+      "REGISTRATION_OPEN",
+      "IN_PROGRESS",
+      "COMPLETED",
+      "CANCELLED",
+    ])
+    .optional(),
+  startsAt: z.string().datetime().nullable().optional(),
+  endsAt: z.string().datetime().nullable().optional(),
+  registrationClosesAt: z.string().datetime().nullable().optional(),
+  chatEnabled: z.boolean().optional(),
+});
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const { slug } = await context.params;
+    const tournament = await db.orm.public.Tournament.where({ slug }).first();
+
+    if (!tournament || tournament.deletedAt) {
+      return NextResponse.json(
+        { error: "Torneio nÃ£o encontrado." },
+        { status: 404 }
+      );
+    }
+
+    const session = await getCurrentUser();
+    const adminRole = session
+      ? await getTournamentAdminRole(tournament.id, session.user.id)
+      : null;
+
+    const [stages, boardConfigs, participants, showSixEntries] =
+      await Promise.all([
+        db.orm.public.TournamentStage
+          .where({ tournamentId: tournament.id })
+          .all(),
+        db.orm.public.TournamentBoardConfig
+          .where({ tournamentId: tournament.id })
+          .all(),
+        db.orm.public.Participant.where({ tournamentId: tournament.id }).all(),
+        db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
+      ]);
+
+    const playerIds = participants
+      .map((p) => p.playerId)
+      .filter((id): id is string => Boolean(id));
+
+    const players =
+      playerIds.length > 0
+        ? await db.orm.public.Player
+            .where((p) => p.id.in(playerIds))
+            .all()
+        : [];
+
+    const playerMap = new Map(players.map((p) => [p.id, p]));
+    const showSixByPlayer = new Map(showSixEntries.map((e) => [e.playerId, e]));
+
+    const participantList = participants
+      .sort((a, b) => (a.seed ?? 9999) - (b.seed ?? 9999) || a.createdAt.getTime() - b.createdAt.getTime())
+      .map((p) => {
+        const player = p.playerId ? playerMap.get(p.playerId) : null;
+        const entry = p.playerId ? showSixByPlayer.get(p.playerId) : null;
+        return {
+          id: p.id,
+          playerId: p.playerId,
+          displayNick: player?.displayNick ?? "Desconhecido",
+          hasAccount: Boolean(player?.userId),
+          seed: p.seed,
+          checkedIn: p.checkedIn,
+          dropped: p.dropped,
+          hasShowSix: Boolean(entry),
+          showSixLocked: Boolean(entry?.lockedAt),
+        };
+      });
+
+    // Verifica se o jogador logado jÃ¡ estÃ¡ inscrito e carrega seu Show 6 (se existir)
+    const myParticipant = session
+      ? participants.find((p) => p.playerId === session.player.id) ?? null
+      : null;
+
+    let myShowSix = null;
+    if (session && myParticipant) {
+      const myEntry = showSixByPlayer.get(session.player.id);
+      if (myEntry) {
+        const myPokemon = await db.orm.public.ShowSixPokemon
+          .where({ showSixEntryId: myEntry.id })
+          .all();
+
+        myShowSix = {
+          entryId: myEntry.id,
+          savedShowSixId: myEntry.savedShowSixId,
+          lockedAt: myEntry.lockedAt,
+          pokemon: myPokemon
+            .sort((a, b) => a.slot - b.slot)
+            .map((pk) => ({
+              slot: pk.slot,
+              speciesId: pk.speciesId,
+              isShadow: pk.isShadow,
+              fastMoveId: pk.fastMoveId,
+              chargedMove1Id: pk.chargedMove1Id,
+              chargedMove2Id: pk.chargedMove2Id,
+              chargedMove3Id: pk.chargedMove3Id,
+            })),
+        };
+      }
+    }
+
+    return NextResponse.json({
+      tournament: {
+        id: tournament.id,
+        name: tournament.name,
+        slug: tournament.slug,
+        status: tournament.status,
+        mode: tournament.mode,
+        registrationMode: tournament.registrationMode,
+        seedingMode: tournament.seedingMode,
+        maxParticipants: tournament.maxParticipants,
+        bestOf: tournament.bestOf,
+        battleFormat: tournament.battleFormat,
+        isHybridFormat: tournament.isHybridFormat,
+        allowMegas: tournament.allowMegas,
+        maxMegasPerTeam: tournament.maxMegasPerTeam,
+        requireShowSix: tournament.requireShowSix,
+        showSixVisibility: tournament.showSixVisibility,
+        showSixLockPolicy: tournament.showSixLockPolicy,
+        isAtomic: tournament.isAtomic,
+        roundDurationMinutes: tournament.roundDurationMinutes,
+        autoAdvanceRound: tournament.autoAdvanceRound,
+        autoAdvanceDelayMinutes: tournament.autoAdvanceDelayMinutes,
+        chatEnabled: tournament.chatEnabled,
+        teamMatchSize: tournament.teamMatchSize,
+        teamMaxRosterSize: tournament.teamMaxRosterSize,
+        teamLineupMode: tournament.teamLineupMode,
+        startsAt: tournament.startsAt,
+        endsAt: tournament.endsAt,
+        registrationClosesAt: tournament.registrationClosesAt,
+      },
+      stages: stages.sort((a, b) => a.order - b.order),
+      boardConfigs: boardConfigs.sort((a, b) => a.boardNumber - b.boardNumber),
+      participants: participantList,
+      viewer: {
+        authenticated: Boolean(session),
+        playerId: session?.player.id ?? null,
+        adminRole,
+        isRegistered: Boolean(myParticipant),
+        myShowSix,
+      },
+    });
+  } catch (err) {
+    console.error("Erro em GET /api/tournaments/[slug]:", err);
+    return NextResponse.json(
+      { error: "Erro ao carregar torneio." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json({ error: "NÃ£o autenticado." }, { status: 401 });
+    }
+
+    const { slug } = await context.params;
+    const tournament = await db.orm.public.Tournament.where({ slug }).first();
+    if (!tournament || tournament.deletedAt) {
+      return NextResponse.json(
+        { error: "Torneio nÃ£o encontrado." },
+        { status: 404 }
+      );
+    }
+
+    const role = await getTournamentAdminRole(tournament.id, session.user.id);
+    if (!role) {
+      return NextResponse.json(
+        { error: "Apenas administradores do torneio podem alterÃ¡-lo." },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json();
+    const parsed = patchTournamentSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Dados invÃ¡lidos." }, { status: 400 });
+    }
+
+    const updateData: Record<string, unknown> = {};
+    const now = new Date();
+
+    if (parsed.data.status) {
+      updateData.status = parsed.data.status;
+
+      if (parsed.data.status === "IN_PROGRESS") {
+        if (!tournament.startsAt) updateData.startsAt = now;
+
+        // Trava automaticamente todos os Show 6 inscritos quando o torneio exige time fixo
+        if (
+          tournament.requireShowSix &&
+          tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
+        ) {
+          await db.orm.public.ShowSixEntry
+            .where({ tournamentId: tournament.id })
+            .updateAll({ lockedAt: now });
+        }
+      }
+
+      if (parsed.data.status === "COMPLETED") {
+        updateData.completedAt = now;
+        if (tournament.chatEnabled) {
+          updateData.chatExpiresAt = new Date(
+            now.getTime() + 7 * 24 * 60 * 60 * 1000
+          );
+        }
+      }
+    }
+
+    if (parsed.data.startsAt !== undefined) {
+      updateData.startsAt = parsed.data.startsAt
+        ? new Date(parsed.data.startsAt)
+        : null;
+    }
+    if (parsed.data.endsAt !== undefined) {
+      updateData.endsAt = parsed.data.endsAt
+        ? new Date(parsed.data.endsAt)
+        : null;
+    }
+    if (parsed.data.registrationClosesAt !== undefined) {
+      updateData.registrationClosesAt = parsed.data.registrationClosesAt
+        ? new Date(parsed.data.registrationClosesAt)
+        : null;
+    }
+    if (parsed.data.chatEnabled !== undefined) {
+      updateData.chatEnabled = parsed.data.chatEnabled;
+    }
+
+    await db.orm.public.Tournament
+      .where({ id: tournament.id })
+      .updateFirst(updateData);
+
+    await db.orm.public.AuditLog.create({
+      actorUserId: session.user.id,
+      entityType: "TOURNAMENT",
+      entityId: tournament.id,
+      action: "UPDATE_TOURNAMENT",
+      payload: parsed.data,
+    });
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Erro em PATCH /api/tournaments/[slug]:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao atualizar torneio." },
+      { status: 500 }
+    );
+  }
+}
+
+==================== FILE: src\app\api\tournaments\route.ts ====================
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/prisma/db";
+import { getCurrentUser } from "@/lib/auth/session";
+import { DEFAULT_TIEBREAKERS, slugifyName } from "@/lib/tournaments";
+
+const boardConfigSchema = z.object({
+  boardNumber: z.number().int().min(1).max(15),
+  battleFormat: z.enum(["GREAT", "ULTRA", "MASTER", "LIMITED_CUP"]),
+  allowMegas: z.boolean().default(false),
+  maxMegasPerTeam: z.number().int().min(0).max(6).default(0),
+});
+
+const createTournamentSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(3, "O nome do torneio deve ter pelo menos 3 caracteres.")
+    .max(80, "O nome do torneio pode ter no mÃ¡ximo 80 caracteres."),
+  mode: z.enum(["SOLO", "TEAM"]).default("SOLO"),
+  registrationMode: z.enum(["MANUAL_ONLY", "OPEN_SIGNUP"]).default("OPEN_SIGNUP"),
+  seedingMode: z.enum(["RANDOM", "MANUAL", "LEAGUE_RANK"]).default("RANDOM"),
+  maxParticipants: z.number().int().min(2).max(512).nullable().optional(),
+  bestOf: z.number().int().min(1).max(7).default(3),
+
+  battleFormat: z.enum(["GREAT", "ULTRA", "MASTER", "LIMITED_CUP"]).default("GREAT"),
+  isHybridFormat: z.boolean().default(false),
+  allowMegas: z.boolean().default(false),
+  maxMegasPerTeam: z.number().int().min(0).max(6).default(0),
+
+  requireShowSix: z.boolean().default(true),
+  showSixVisibility: z.enum(["PUBLIC", "OPPONENT_ONLY"]).default("OPPONENT_ONLY"),
+  showSixLockPolicy: z
+    .enum(["FIXED_TOURNAMENT", "PER_ROUND"])
+    .default("FIXED_TOURNAMENT"),
+
+  isAtomic: z.boolean().default(false),
+  roundDurationMinutes: z.number().int().min(10).max(20160).default(1440),
+  autoAdvanceRound: z.boolean().default(false),
+  autoAdvanceDelayMinutes: z.number().int().min(1).max(30).default(2),
+  chatEnabled: z.boolean().default(false),
+
+  startsAt: z.string().datetime().nullable().optional(),
+  registrationClosesAt: z.string().datetime().nullable().optional(),
+  endsAt: z.string().datetime().nullable().optional(),
+
+  stageFormat: z
+    .enum([
+      "SWISS",
+      "SINGLE_ELIMINATION",
+      "DOUBLE_ELIMINATION",
+      "ROUND_ROBIN",
+      "DOUBLE_ELIM_GROUPS",
+    ])
+    .default("SWISS"),
+  maxRounds: z.number().int().min(1).max(20).nullable().optional(),
+  groupCount: z.number().int().min(1).max(32).nullable().optional(),
+
+  teamMatchSize: z.number().int().min(1).max(15).nullable().optional(),
+  teamMaxRosterSize: z.number().int().min(1).max(30).nullable().optional(),
+  teamLineupMode: z.enum(["CAPTAIN", "AUTO"]).nullable().optional(),
+  boardConfigs: z.array(boardConfigSchema).optional(),
+
+  openImmediately: z.boolean().default(true),
+});
+
+export async function GET() {
+  try {
+    const allTournaments = await db.orm.public.Tournament.all();
+    const active = allTournaments
+      .filter((t) => !t.deletedAt)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+    if (active.length === 0) {
+      return NextResponse.json({ tournaments: [] });
+    }
+
+    const ids = active.map((t) => t.id);
+    const [participants, stages] = await Promise.all([
+      db.orm.public.Participant.where((p) => p.tournamentId.in(ids)).all(),
+      db.orm.public.TournamentStage.where((s) => s.tournamentId.in(ids)).all(),
+    ]);
+
+    const countByTournament = new Map<string, number>();
+    for (const p of participants) {
+      countByTournament.set(
+        p.tournamentId,
+        (countByTournament.get(p.tournamentId) ?? 0) + 1
+      );
+    }
+
+    const firstStageByTournament = new Map<string, (typeof stages)[number]>();
+    for (const s of stages) {
+      const current = firstStageByTournament.get(s.tournamentId);
+      if (!current || s.order < current.order) {
+        firstStageByTournament.set(s.tournamentId, s);
+      }
+    }
+
+    const result = active.map((t) => {
+      const primaryStage = firstStageByTournament.get(t.id);
+      return {
+        id: t.id,
+        name: t.name,
+        slug: t.slug,
+        status: t.status,
+        mode: t.mode,
+        registrationMode: t.registrationMode,
+        battleFormat: t.battleFormat,
+        isHybridFormat: t.isHybridFormat,
+        allowMegas: t.allowMegas,
+        requireShowSix: t.requireShowSix,
+        isAtomic: t.isAtomic,
+        roundDurationMinutes: t.roundDurationMinutes,
+        maxParticipants: t.maxParticipants,
+        participantCount: countByTournament.get(t.id) ?? 0,
+        primaryStageFormat: primaryStage?.format ?? null,
+        startsAt: t.startsAt,
+        createdAt: t.createdAt,
+      };
+    });
+
+    return NextResponse.json({ tournaments: result });
+  } catch (err) {
+    console.error("Erro em GET /api/tournaments:", err);
+    return NextResponse.json(
+      { error: "Erro ao listar torneios." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json(
+        { error: "FaÃ§a login para criar um torneio." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json();
+    const parsed = createTournamentSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "ConfiguraÃ§Ã£o invÃ¡lida." },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
+
+    // Regras de consistÃªncia do domÃ­nio
+    const registrationMode = d.isAtomic ? "OPEN_SIGNUP" : d.registrationMode;
+    const isHybridFormat = d.mode === "TEAM" ? d.isHybridFormat : false;
+    const allowMegas = d.allowMegas;
+    const maxMegasPerTeam = allowMegas ? Math.max(1, d.maxMegasPerTeam) : 0;
+
+    if (d.mode === "TEAM" && isHybridFormat) {
+      const expectedBoards = d.teamMatchSize ?? 6;
+      if (!d.boardConfigs || d.boardConfigs.length !== expectedBoards) {
+        return NextResponse.json(
+          {
+            error: `Torneios hÃ­bridos exigem a configuraÃ§Ã£o de todas as ${expectedBoards} mesas.`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const slug = slugifyName(d.name);
+
+    const created = await db.orm.public.Tournament.create({
+      name: d.name,
+      slug,
+      status: d.openImmediately ? "REGISTRATION_OPEN" : "DRAFT",
+      mode: d.mode,
+      registrationMode,
+      seedingMode: d.seedingMode,
+      maxParticipants: d.maxParticipants ?? null,
+      bestOf: d.bestOf,
+      battleFormat: d.battleFormat,
+      isHybridFormat,
+      allowMegas,
+      maxMegasPerTeam,
+      requireShowSix: d.requireShowSix,
+      showSixVisibility: d.showSixVisibility,
+      showSixLockPolicy: d.showSixLockPolicy,
+      tiebreakerRules: DEFAULT_TIEBREAKERS,
+      teamMatchSize: d.mode === "TEAM" ? (d.teamMatchSize ?? 6) : null,
+      teamMaxRosterSize: d.mode === "TEAM" ? (d.teamMaxRosterSize ?? 10) : null,
+      teamLineupMode: d.mode === "TEAM" ? (d.teamLineupMode ?? "CAPTAIN") : null,
+      isAtomic: d.isAtomic,
+      roundDurationMinutes: d.roundDurationMinutes,
+      autoAdvanceRound: d.isAtomic ? true : d.autoAdvanceRound,
+      autoAdvanceDelayMinutes: d.autoAdvanceDelayMinutes,
+      chatEnabled: d.chatEnabled,
+      startsAt: d.startsAt ? new Date(d.startsAt) : null,
+      registrationClosesAt: d.registrationClosesAt
+        ? new Date(d.registrationClosesAt)
+        : null,
+      endsAt: d.endsAt ? new Date(d.endsAt) : null,
+    });
+
+    await db.orm.public.TournamentAdmin.create({
+      tournamentId: created.id,
+      userId: session.user.id,
+      role: "MASTER",
+    });
+
+    await db.orm.public.TournamentStage.create({
+      tournamentId: created.id,
+      order: 1,
+      name: "Fase Principal",
+      format: d.stageFormat,
+      maxRounds: d.stageFormat === "SWISS" ? (d.maxRounds ?? 4) : null,
+      groupCount:
+        d.stageFormat === "ROUND_ROBIN" || d.stageFormat === "DOUBLE_ELIM_GROUPS"
+          ? (d.groupCount ?? 1)
+          : null,
+      advanceCount: null,
+    });
+
+    if (isHybridFormat && d.boardConfigs && d.boardConfigs.length > 0) {
+      await db.orm.public.TournamentBoardConfig.createAll(
+        d.boardConfigs.map((b) => ({
+          tournamentId: created.id,
+          boardNumber: b.boardNumber,
+          battleFormat: b.battleFormat,
+          allowMegas: b.allowMegas,
+          maxMegasPerTeam: b.allowMegas ? Math.max(1, b.maxMegasPerTeam) : 0,
+        }))
+      );
+    }
+
+    await db.orm.public.AuditLog.create({
+      actorUserId: session.user.id,
+      entityType: "TOURNAMENT",
+      entityId: created.id,
+      action: "CREATE_TOURNAMENT",
+      payload: { name: created.name, slug: created.slug, mode: created.mode },
+    });
+
+    return NextResponse.json(
+      { tournament: { id: created.id, slug: created.slug, name: created.name } },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error("Erro em POST /api/tournaments:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao criar torneio." },
+      { status: 500 }
+    );
+  }
+}
+
+
+==================== FILE: src\lib\auth\nick.ts ====================
+/**
+ * Normaliza o nick seguindo a regra do PokÃ©mon GO (case-insensitive).
+ * "AnaSilva" e "anasilva" apontam para o mesmo Player.
+ */
+export function normalizeNick(nick: string): string {
+  return nick.trim().toLowerCase();
+}
+
+/**
+ * Remove espaÃ§os/hÃ­fens e retorna apenas os 12 dÃ­gitos do cÃ³digo de amizade, ou null.
+ */
+export function sanitizeFriendCode(raw?: string | null): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, "");
+  return digits.length === 12 ? digits : null;
+}
+
+/**
+ * Formata 12 dÃ­gitos como "1234 5678 9012" para exibiÃ§Ã£o e cÃ³pia rÃ¡pida.
+ */
+export function formatFriendCode(code?: string | null): string | null {
+  if (!code || code.length !== 12) return null;
+  return `${code.slice(0, 4)} ${code.slice(4, 8)} ${code.slice(8, 12)}`;
+}
+
+==================== FILE: src\lib\auth\password.ts ====================
+import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "crypto";
+import { promisify } from "util";
+
+const scrypt = promisify(scryptCallback);
+const KEY_LENGTH = 64;
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16).toString("hex");
+  const derivedKey = (await scrypt(password, salt, KEY_LENGTH)) as Buffer;
+  return `${salt}:${derivedKey.toString("hex")}`;
+}
+
+export async function verifyPassword(
+  password: string,
+  storedHash: string
+): Promise<boolean> {
+  const [salt, keyHex] = storedHash.split(":");
+  if (!salt || !keyHex) return false;
+
+  const keyBuffer = Buffer.from(keyHex, "hex");
+  const derivedKey = (await scrypt(password, salt, KEY_LENGTH)) as Buffer;
+
+  if (keyBuffer.length !== derivedKey.length) return false;
+  return timingSafeEqual(keyBuffer, derivedKey);
+}
+
+==================== FILE: src\lib\auth\session.ts ====================
+import { SignJWT, jwtVerify } from "jose";
+import { cookies } from "next/headers";
+import { db } from "@/prisma/db";
+
+const SESSION_COOKIE_NAME = "tableone_session";
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 dias
+
+function getSecretKey(): Uint8Array {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("AUTH_SECRET ausente ou muito curto no .env");
+  }
+  return new TextEncoder().encode(secret);
+}
+
+export interface SessionPayload {
+  userId: string;
+  playerId: string;
+}
+
+export async function createSessionCookie(payload: SessionPayload) {
+  const token = await new SignJWT({
+    playerId: payload.playerId,
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(payload.userId)
+    .setIssuedAt()
+    .setExpirationTime(`${SESSION_TTL_SECONDS}s`)
+    .sign(getSecretKey());
+
+  const cookieStore = await cookies();
+  cookieStore.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+  });
+}
+
+export async function clearSessionCookie() {
+  const cookieStore = await cookies();
+  cookieStore.delete(SESSION_COOKIE_NAME);
+}
+
+export async function getSessionPayload(): Promise<SessionPayload | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return null;
+
+  try {
+    const { payload } = await jwtVerify(token, getSecretKey());
+    if (typeof payload.sub !== "string" || typeof payload.playerId !== "string") {
+      return null;
+    }
+    return {
+      userId: payload.sub,
+      playerId: payload.playerId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function getCurrentUser() {
+  const session = await getSessionPayload();
+  if (!session) return null;
+
+  const user = await db.orm.public.User
+    .where({ id: session.userId })
+    .first();
+  if (!user) return null;
+
+  const player = await db.orm.public.Player
+    .where({ userId: user.id })
+    .first();
+  if (!player) return null;
+
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+    },
+    player: {
+      id: player.id,
+      displayNick: player.displayNick,
+      normalizedNick: player.normalizedNick,
+      friendCode: player.friendCode,
+      countryCode: player.countryCode,
+      region: player.region,
+    },
+  };
+}
+
+==================== FILE: src\lib\saved-teams.ts ====================
+import { db } from "@/prisma/db";
+import type { ResolvedShowSixSlot } from "@/lib/show-six";
+
+export interface TeamLockInfo {
+  isLocked: boolean;
+  lockedByTournaments: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    status: string;
+  }>;
+  openEntriesToSync: Array<{
+    entryId: string;
+    tournamentId: string;
+    tournamentName: string;
+    allowMegas: boolean;
+    maxMegasPerTeam: number;
+  }>;
+}
+
+export async function getSavedTeamLockInfo(
+  savedShowSixId: string
+): Promise<TeamLockInfo> {
+  const entries = await db.orm.public.ShowSixEntry
+    .where({ savedShowSixId })
+    .all();
+
+  if (entries.length === 0) {
+    return {
+      isLocked: false,
+      lockedByTournaments: [],
+      openEntriesToSync: [],
+    };
+  }
+
+  const tournamentIds = [...new Set(entries.map((e) => e.tournamentId))];
+  const tournaments = await db.orm.public.Tournament
+    .where((t) => t.id.in(tournamentIds))
+    .all();
+
+  const tournamentMap = new Map(tournaments.map((t) => [t.id, t]));
+
+  const lockedByMap = new Map<
+    string,
+    { id: string; name: string; slug: string; status: string }
+  >();
+  const openEntriesToSync: TeamLockInfo["openEntriesToSync"] = [];
+
+  for (const entry of entries) {
+    const t = tournamentMap.get(entry.tournamentId);
+    if (!t || t.deletedAt) continue;
+
+    // Torneio encerrado ou cancelado nunca trava o time salvo (histÃ³rico fica preservado no snapshot)
+    if (t.status === "COMPLETED" || t.status === "CANCELLED") {
+      continue;
+    }
+
+    const isFixedAndActive =
+      t.status === "IN_PROGRESS" && t.showSixLockPolicy === "FIXED_TOURNAMENT";
+    const isExplicitlyLocked = entry.lockedAt !== null;
+
+    if (isFixedAndActive || isExplicitlyLocked) {
+      lockedByMap.set(t.id, {
+        id: t.id,
+        name: t.name,
+        slug: t.slug,
+        status: t.status,
+      });
+    } else if (t.status === "DRAFT" || t.status === "REGISTRATION_OPEN") {
+      openEntriesToSync.push({
+        entryId: entry.id,
+        tournamentId: t.id,
+        tournamentName: t.name,
+        allowMegas: t.allowMegas,
+        maxMegasPerTeam: t.maxMegasPerTeam,
+      });
+    }
+  }
+
+  const lockedByTournaments = Array.from(lockedByMap.values());
+
+  return {
+    isLocked: lockedByTournaments.length > 0,
+    lockedByTournaments,
+    openEntriesToSync,
+  };
+}
+
+/**
+ * Replica os 6 PokÃ©mon validados para um ShowSixEntry de torneio ainda aberto.
+ */
+export async function replaceShowSixEntryPokemon(
+  showSixEntryId: string,
+  slots: ResolvedShowSixSlot[]
+) {
+  await db.orm.public.ShowSixPokemon.where({ showSixEntryId }).deleteAll();
+
+  await db.orm.public.ShowSixPokemon.createAll(
+    slots.map((s) => ({
+      showSixEntryId,
+      slot: s.slot,
+      speciesId: s.speciesId,
+      isShadow: s.isShadow,
+      fastMoveId: s.fastMoveId,
+      chargedMove1Id: s.chargedMove1Id,
+      chargedMove2Id: s.chargedMove2Id,
+      chargedMove3Id: s.chargedMove3Id,
+      movesetKey: s.movesetKey,
+    }))
+  );
+}
+
+==================== FILE: src\lib\show-six.ts ====================
+import { db } from "@/prisma/db";
+import { z } from "zod";
+
+export const showSixSlotSchema = z.object({
+  slot: z.number().int().min(1).max(6),
+  speciesId: z.string().min(1),
+  isShadow: z.boolean().default(false),
+  fastMoveId: z.string().min(1),
+  chargedMove1Id: z.string().min(1),
+  chargedMove2Id: z.string().min(1).nullable().optional(),
+  // chargedMove3Id NÃƒO existe no input: Ã© 100% responsabilidade do servidor
+});
+
+export const showSixSubmissionSchema = z
+  .array(showSixSlotSchema)
+  .length(6, "O time Show 6 deve conter exatamente 6 PokÃ©mon.");
+
+export type ShowSixInput = z.infer<typeof showSixSubmissionSchema>;
+
+export interface ResolvedShowSixSlot {
+  slot: number;
+  speciesId: string;
+  isShadow: boolean;
+  fastMoveId: string;
+  chargedMove1Id: string;
+  chargedMove2Id: string | null;
+  chargedMove3Id: string | null;
+  movesetKey: string;
+}
+
+export interface ShowSixValidationOptions {
+  enforceSpeciesClause?: boolean;
+  allowMegas?: boolean;
+  maxMegasPerTeam?: number;
+}
+
+export function getAllowedChargedMoves(
+  baseChargedMoveIds: readonly string[],
+  shadowEligible: boolean,
+  isShadow: boolean,
+  isMega: boolean
+): Set<string> {
+  const allowed = new Set(baseChargedMoveIds);
+
+  if (!isMega && shadowEligible) {
+    if (isShadow) {
+      allowed.add("FRUSTRATION");
+      allowed.delete("RETURN");
+    } else {
+      // Regra silenciosa de purificado: libera Return sem exibir flag na UI
+      allowed.add("RETURN");
+      allowed.delete("FRUSTRATION");
+    }
+  }
+
+  return allowed;
+}
+
+export function buildMovesetKey(
+  fastMoveId: string,
+  chargedMove1Id: string,
+  chargedMove2Id?: string | null,
+  chargedMove3Id?: string | null
+): string {
+  const charged = [chargedMove1Id, chargedMove2Id]
+    .filter((m): m is string => Boolean(m))
+    .sort();
+
+  const base = `${fastMoveId}|${charged.join("+")}`;
+  return chargedMove3Id ? `${base}|MEGA:${chargedMove3Id}` : base;
+}
+
+export async function validateShowSixTeam(
+  rawInput: unknown,
+  options: ShowSixValidationOptions = {}
+) {
+  const {
+    enforceSpeciesClause = true,
+    allowMegas = false,
+    maxMegasPerTeam = 0,
+  } = options;
+
+  const parsed = showSixSubmissionSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      errors: parsed.error.issues.map((i) => i.message),
+    };
+  }
+
+  const team = parsed.data;
+  const errors: string[] = [];
+
+  const slots = new Set(team.map((p) => p.slot));
+  if (slots.size !== 6) {
+    errors.push("Os slots devem ser numerados de 1 a 6 sem duplicidade.");
+  }
+
+  const speciesIds = [...new Set(team.map((p) => p.speciesId))];
+  const speciesList = await db.orm.public.PokemonSpecies
+    .where((s) => s.id.in(speciesIds))
+    .where({ isActive: true })
+    .all();
+
+  const speciesMap = new Map(speciesList.map((s) => [s.id, s]));
+  const seenDexNumbers = new Set<number>();
+  const resolved: ResolvedShowSixSlot[] = [];
+  let megaCount = 0;
+
+  for (const entry of team) {
+    const species = speciesMap.get(entry.speciesId);
+    if (!species) {
+      errors.push(`Slot ${entry.slot}: PokÃ©mon "${entry.speciesId}" invÃ¡lido.`);
+      continue;
+    }
+
+    if (enforceSpeciesClause) {
+      if (seenDexNumbers.has(species.dex)) {
+        errors.push(
+          `Slot ${entry.slot}: ${species.name} repete espÃ©cie jÃ¡ escolhida.`
+        );
+      }
+      seenDexNumbers.add(species.dex);
+    }
+
+    if (species.isMega) {
+      megaCount++;
+      if (!allowMegas) {
+        errors.push(
+          `Slot ${entry.slot}: ${species.name} nÃ£o Ã© permitido (Megas desativadas neste torneio).`
+        );
+      }
+      if (entry.isShadow) {
+        errors.push(
+          `Slot ${entry.slot}: PokÃ©mon MegaevoluÃ­dos nÃ£o podem ser Shadow.`
+        );
+      }
+    } else if (entry.isShadow && !species.shadowEligible) {
+      errors.push(
+        `Slot ${entry.slot}: ${species.name} nÃ£o possui forma Shadow liberada.`
+      );
+    }
+
+    if (!species.fastMoveIds.includes(entry.fastMoveId)) {
+      errors.push(
+        `Slot ${entry.slot}: Fast Move "${entry.fastMoveId}" invÃ¡lido para ${species.name}.`
+      );
+    }
+
+    const allowedCharged = getAllowedChargedMoves(
+      species.chargedMoveIds,
+      species.shadowEligible,
+      entry.isShadow,
+      species.isMega
+    );
+
+    if (!allowedCharged.has(entry.chargedMove1Id)) {
+      errors.push(
+        `Slot ${entry.slot}: Charged Move 1 "${entry.chargedMove1Id}" invÃ¡lido para ${species.name}.`
+      );
+    }
+
+    const chargedMove2Id = entry.chargedMove2Id ?? null;
+    if (chargedMove2Id) {
+      if (chargedMove2Id === entry.chargedMove1Id) {
+        errors.push(
+          `Slot ${entry.slot}: os dois golpes carregados nÃ£o podem ser iguais.`
+        );
+      } else if (!allowedCharged.has(chargedMove2Id)) {
+        errors.push(
+          `Slot ${entry.slot}: Charged Move 2 "${chargedMove2Id}" invÃ¡lido para ${species.name}.`
+        );
+      }
+    }
+
+    // 3Âº golpe atribuÃ­do 100% pelo servidor quando for Mega
+    const chargedMove3Id = species.isMega ? (species.megaChargedMoveId ?? null) : null;
+
+    resolved.push({
+      slot: entry.slot,
+      speciesId: entry.speciesId,
+      isShadow: species.isMega ? false : entry.isShadow,
+      fastMoveId: entry.fastMoveId,
+      chargedMove1Id: entry.chargedMove1Id,
+      chargedMove2Id,
+      chargedMove3Id,
+      movesetKey: buildMovesetKey(
+        entry.fastMoveId,
+        entry.chargedMove1Id,
+        chargedMove2Id,
+        chargedMove3Id
+      ),
+    });
+  }
+
+  if (allowMegas && megaCount > maxMegasPerTeam) {
+    errors.push(
+      `Limite de MegaevoluÃ§Ãµes excedido: mÃ¡ximo permitido Ã© ${maxMegasPerTeam} por time.`
+    );
+  }
+
+  if (errors.length > 0) {
+    return { ok: false as const, errors };
+  }
+
+  return { ok: true as const, data: resolved };
+}
+
+==================== FILE: src\lib\tournaments.ts ====================
+import { db } from "@/prisma/db";
+
+export const BATTLE_FORMAT_LABELS: Record<string, string> = {
+  GREAT: "Great League",
+  ULTRA: "Ultra League",
+  MASTER: "Master League",
+  LIMITED_CUP: "Copa TemÃ¡tica",
+};
+
+export const STAGE_FORMAT_LABELS: Record<string, string> = {
+  SWISS: "Sistema SuÃ­Ã§o",
+  SINGLE_ELIMINATION: "EliminaÃ§Ã£o Simples",
+  DOUBLE_ELIMINATION: "Dupla EliminaÃ§Ã£o",
+  ROUND_ROBIN: "Todos contra Todos (Round Robin)",
+  DOUBLE_ELIM_GROUPS: "Grupos em Dupla EliminaÃ§Ã£o",
+};
+
+export const TOURNAMENT_STATUS_LABELS: Record<string, string> = {
+  DRAFT: "Rascunho",
+  REGISTRATION_OPEN: "InscriÃ§Ãµes Abertas",
+  IN_PROGRESS: "Em Andamento",
+  COMPLETED: "Encerrado",
+  CANCELLED: "Cancelado",
+};
+
+export const DEFAULT_TIEBREAKERS = [
+  "HEAD_TO_HEAD",
+  "SONNEBORN_BERGER",
+  "OWP",
+  "GAME_DIFF",
+];
+
+export function slugifyName(raw: string): string {
+  const base = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+
+  const suffix = Math.random().toString(36).slice(2, 6);
+  return `${base || "torneio"}-${suffix}`;
+}
+
+export async function getTournamentAdminRole(
+  tournamentId: string,
+  userId: string
+): Promise<"MASTER" | "ADMIN" | null> {
+  const row = await db.orm.public.TournamentAdmin
+    .where({ tournamentId, userId })
+    .first();
+
+  if (!row) return null;
+  return row.role;
+}
+

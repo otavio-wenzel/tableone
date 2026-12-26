@@ -44,6 +44,14 @@
       "model": "PokemonSpecies",
       "namespace": "public"
     },
+    "SavedShowSix": {
+      "model": "SavedShowSix",
+      "namespace": "public"
+    },
+    "SavedShowSixPokemon": {
+      "model": "SavedShowSixPokemon",
+      "namespace": "public"
+    },
     "Season": {
       "model": "Season",
       "namespace": "public"
@@ -111,6 +119,19 @@
               {
                 "name": "ADMIN",
                 "value": "ADMIN"
+              }
+            ]
+          },
+          "AdvanceScope": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "OVERALL",
+                "value": "OVERALL"
+              },
+              {
+                "name": "PER_GROUP",
+                "value": "PER_GROUP"
               }
             ]
           },
@@ -297,6 +318,32 @@
               {
                 "name": "DOUBLE_ELIM_GROUPS",
                 "value": "DOUBLE_ELIM_GROUPS"
+              }
+            ]
+          },
+          "StageTimeScope": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "PER_ROUND",
+                "value": "PER_ROUND"
+              },
+              {
+                "name": "PER_STAGE",
+                "value": "PER_STAGE"
+              }
+            ]
+          },
+          "StartMode": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "MANUAL",
+                "value": "MANUAL"
+              },
+              {
+                "name": "AUTOMATIC",
+                "value": "AUTOMATIC"
               }
             ]
           },
@@ -1726,6 +1773,21 @@
                   "namespace": "public"
                 }
               },
+              "savedTeams": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "playerId"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSix",
+                  "namespace": "public"
+                }
+              },
               "showSixEntries": {
                 "cardinality": "1:N",
                 "on": {
@@ -1996,6 +2058,66 @@
                   "model": "ShowSixPokemon",
                   "namespace": "public"
                 }
+              },
+              "asSavedChargedMove1": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "chargedMove1Id"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSixPokemon",
+                  "namespace": "public"
+                }
+              },
+              "asSavedChargedMove2": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "chargedMove2Id"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSixPokemon",
+                  "namespace": "public"
+                }
+              },
+              "asSavedChargedMove3": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "chargedMove3Id"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSixPokemon",
+                  "namespace": "public"
+                }
+              },
+              "asSavedFastMove": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "fastMoveId"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSixPokemon",
+                  "namespace": "public"
+                }
               }
             },
             "storage": {
@@ -2130,6 +2252,21 @@
               }
             },
             "relations": {
+              "savedShowSixSlots": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "speciesId"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSixPokemon",
+                  "namespace": "public"
+                }
+              },
               "showSixSlots": {
                 "cardinality": "1:N",
                 "on": {
@@ -2190,6 +2327,344 @@
               },
               "namespaceId": "public",
               "table": "PokemonSpecies"
+            }
+          },
+          "SavedShowSix": {
+            "fields": {
+              "battleFormat": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "BattleFormat",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "name": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "playerId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "updatedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              }
+            },
+            "relations": {
+              "player": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "playerId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Player",
+                  "namespace": "public"
+                }
+              },
+              "pokemon": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "savedShowSixId"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSixPokemon",
+                  "namespace": "public"
+                }
+              },
+              "tournamentEntries": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "savedShowSixId"
+                  ]
+                },
+                "to": {
+                  "model": "ShowSixEntry",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "battleFormat": {
+                  "column": "battleFormat"
+                },
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "name": {
+                  "column": "name"
+                },
+                "playerId": {
+                  "column": "playerId"
+                },
+                "updatedAt": {
+                  "column": "updatedAt"
+                }
+              },
+              "namespaceId": "public",
+              "table": "SavedShowSix"
+            }
+          },
+          "SavedShowSixPokemon": {
+            "fields": {
+              "chargedMove1Id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "chargedMove2Id": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "chargedMove3Id": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "fastMoveId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "isShadow": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "movesetKey": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "savedShowSixId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "slot": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "speciesId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "chargedMove1": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "chargedMove1Id"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "PokemonMove",
+                  "namespace": "public"
+                }
+              },
+              "chargedMove2": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "chargedMove2Id"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "PokemonMove",
+                  "namespace": "public"
+                }
+              },
+              "chargedMove3": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "chargedMove3Id"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "PokemonMove",
+                  "namespace": "public"
+                }
+              },
+              "fastMove": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "fastMoveId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "PokemonMove",
+                  "namespace": "public"
+                }
+              },
+              "savedTeam": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "savedShowSixId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSix",
+                  "namespace": "public"
+                }
+              },
+              "species": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "speciesId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "PokemonSpecies",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "chargedMove1Id": {
+                  "column": "chargedMove1Id"
+                },
+                "chargedMove2Id": {
+                  "column": "chargedMove2Id"
+                },
+                "chargedMove3Id": {
+                  "column": "chargedMove3Id"
+                },
+                "fastMoveId": {
+                  "column": "fastMoveId"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "isShadow": {
+                  "column": "isShadow"
+                },
+                "movesetKey": {
+                  "column": "movesetKey"
+                },
+                "savedShowSixId": {
+                  "column": "savedShowSixId"
+                },
+                "slot": {
+                  "column": "slot"
+                },
+                "speciesId": {
+                  "column": "speciesId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "SavedShowSixPokemon"
             }
           },
           "Season": {
@@ -2334,6 +2809,13 @@
                   "kind": "scalar"
                 }
               },
+              "savedShowSixId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
               "stageOrder": {
                 "nullable": false,
                 "type": {
@@ -2391,6 +2873,22 @@
                   "namespace": "public"
                 }
               },
+              "savedShowSix": {
+                "cardinality": "N:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "savedShowSixId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "SavedShowSix",
+                  "namespace": "public"
+                }
+              },
               "tournament": {
                 "cardinality": "N:1",
                 "nullable": false,
@@ -2424,6 +2922,9 @@
                 },
                 "roundNumber": {
                   "column": "roundNumber"
+                },
+                "savedShowSixId": {
+                  "column": "savedShowSixId"
                 },
                 "stageOrder": {
                   "column": "stageOrder"
@@ -3350,6 +3851,16 @@
                   "plane": "domain"
                 }
               },
+              "registrationOpensAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "requireShowSix": {
                 "nullable": false,
                 "type": {
@@ -3415,6 +3926,19 @@
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
+                }
+              },
+              "startMode": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "StartMode",
+                  "namespaceId": "public",
+                  "plane": "domain"
                 }
               },
               "startsAt": {
@@ -3697,6 +4221,9 @@
                 "registrationMode": {
                   "column": "registrationMode"
                 },
+                "registrationOpensAt": {
+                  "column": "registrationOpensAt"
+                },
                 "requireShowSix": {
                   "column": "requireShowSix"
                 },
@@ -3717,6 +4244,9 @@
                 },
                 "slug": {
                   "column": "slug"
+                },
+                "startMode": {
+                  "column": "startMode"
                 },
                 "startsAt": {
                   "column": "startsAt"
@@ -4118,6 +4648,26 @@
                   "kind": "scalar"
                 }
               },
+              "advanceScope": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "AdvanceScope",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "durationMinutes": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "format": {
                 "nullable": false,
                 "type": {
@@ -4166,6 +4716,33 @@
                   "kind": "scalar"
                 }
               },
+              "playersPerGroup": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "releaseAllRoundsAtOnce": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "timeControlScope": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "StageTimeScope",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
               "tournamentId": {
                 "nullable": false,
                 "type": {
@@ -4212,6 +4789,12 @@
                 "advanceCount": {
                   "column": "advanceCount"
                 },
+                "advanceScope": {
+                  "column": "advanceScope"
+                },
+                "durationMinutes": {
+                  "column": "durationMinutes"
+                },
                 "format": {
                   "column": "format"
                 },
@@ -4229,6 +4812,15 @@
                 },
                 "order": {
                   "column": "order"
+                },
+                "playersPerGroup": {
+                  "column": "playersPerGroup"
+                },
+                "releaseAllRoundsAtOnce": {
+                  "column": "releaseAllRoundsAtOnce"
+                },
+                "timeControlScope": {
+                  "column": "timeControlScope"
                 },
                 "tournamentId": {
                   "column": "tournamentId"
@@ -5835,6 +6427,352 @@
               },
               "uniques": []
             },
+            "SavedShowSix": {
+              "checks": [
+                {
+                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
+                  "name": "SavedShowSix_battleFormat_check_ef0b18d6",
+                  "prefix": "SavedShowSix_battleFormat_check"
+                }
+              ],
+              "columns": {
+                "battleFormat": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "GREAT"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "BattleFormat",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "createdAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "name": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "playerId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "updatedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "SavedShowSix_playerId_idx_710cf1aa"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "playerId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSix"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Player"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "playerId",
+                    "battleFormat"
+                  ],
+                  "name": "SavedShowSix_playerId_battleFormat_idx_cb1f45cc",
+                  "prefix": "SavedShowSix_playerId_battleFormat_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "playerId"
+                  ],
+                  "name": "SavedShowSix_playerId_idx_710cf1aa",
+                  "prefix": "SavedShowSix_playerId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
+            "SavedShowSixPokemon": {
+              "columns": {
+                "chargedMove1Id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "chargedMove2Id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "chargedMove3Id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "fastMoveId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "isShadow": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "movesetKey": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "savedShowSixId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "slot": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": false
+                },
+                "speciesId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "SavedShowSixPokemon_chargedMove1Id_idx_51654b70"
+                  },
+                  "source": {
+                    "columns": [
+                      "chargedMove1Id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSixPokemon"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PokemonMove"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "SavedShowSixPokemon_chargedMove2Id_idx_e9224538"
+                  },
+                  "source": {
+                    "columns": [
+                      "chargedMove2Id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSixPokemon"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PokemonMove"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "SavedShowSixPokemon_chargedMove3Id_idx_3073ddb5"
+                  },
+                  "source": {
+                    "columns": [
+                      "chargedMove3Id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSixPokemon"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PokemonMove"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "SavedShowSixPokemon_fastMoveId_idx_f00daeb1"
+                  },
+                  "source": {
+                    "columns": [
+                      "fastMoveId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSixPokemon"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PokemonMove"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "SavedShowSixPokemon_savedShowSixId_idx_dc960f4d"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "savedShowSixId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSixPokemon"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSix"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "SavedShowSixPokemon_speciesId_idx_0eb671e7"
+                  },
+                  "source": {
+                    "columns": [
+                      "speciesId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSixPokemon"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "PokemonSpecies"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "chargedMove1Id"
+                  ],
+                  "name": "SavedShowSixPokemon_chargedMove1Id_idx_51654b70",
+                  "prefix": "SavedShowSixPokemon_chargedMove1Id_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "chargedMove2Id"
+                  ],
+                  "name": "SavedShowSixPokemon_chargedMove2Id_idx_e9224538",
+                  "prefix": "SavedShowSixPokemon_chargedMove2Id_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "chargedMove3Id"
+                  ],
+                  "name": "SavedShowSixPokemon_chargedMove3Id_idx_3073ddb5",
+                  "prefix": "SavedShowSixPokemon_chargedMove3Id_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "fastMoveId"
+                  ],
+                  "name": "SavedShowSixPokemon_fastMoveId_idx_f00daeb1",
+                  "prefix": "SavedShowSixPokemon_fastMoveId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "savedShowSixId"
+                  ],
+                  "name": "SavedShowSixPokemon_savedShowSixId_idx_dc960f4d",
+                  "prefix": "SavedShowSixPokemon_savedShowSixId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "speciesId"
+                  ],
+                  "name": "SavedShowSixPokemon_speciesId_idx_0eb671e7",
+                  "prefix": "SavedShowSixPokemon_speciesId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "savedShowSixId",
+                    "slot"
+                  ]
+                }
+              ]
+            },
             "Season": {
               "columns": {
                 "createdAt": {
@@ -5947,6 +6885,11 @@
                   },
                   "nullable": false
                 },
+                "savedShowSixId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
                 "stageOrder": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -5992,6 +6935,26 @@
                 },
                 {
                   "index": {
+                    "name": "ShowSixEntry_savedShowSixId_idx_dc960f4d"
+                  },
+                  "onDelete": "setNull",
+                  "source": {
+                    "columns": [
+                      "savedShowSixId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "ShowSixEntry"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "SavedShowSix"
+                  }
+                },
+                {
+                  "index": {
                     "name": "ShowSixEntry_tournamentId_idx_d0bd97a6"
                   },
                   "source": {
@@ -6017,6 +6980,14 @@
                   ],
                   "name": "ShowSixEntry_playerId_idx_710cf1aa",
                   "prefix": "ShowSixEntry_playerId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "savedShowSixId"
+                  ],
+                  "name": "ShowSixEntry_savedShowSixId_idx_dc960f4d",
+                  "prefix": "ShowSixEntry_savedShowSixId_idx",
                   "unique": false
                 },
                 {
@@ -6811,6 +7782,11 @@
                   "prefix": "Tournament_showSixVisibility_check"
                 },
                 {
+                  "expression": "\"startMode\" IN ('MANUAL', 'AUTOMATIC')",
+                  "name": "Tournament_startMode_check_86ff1db8",
+                  "prefix": "Tournament_startMode_check"
+                },
+                {
                   "expression": "\"status\" IN ('DRAFT', 'REGISTRATION_OPEN', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED')",
                   "name": "Tournament_status_check_602c9eb9",
                   "prefix": "Tournament_status_check"
@@ -7016,6 +7992,14 @@
                     "plane": "storage"
                   }
                 },
+                "registrationOpensAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "requireShowSix": {
                   "codecId": "pg/bool@1",
                   "dataType": "pg/bool",
@@ -7088,6 +8072,21 @@
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": false
+                },
+                "startMode": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "MANUAL"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "StartMode",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
                 },
                 "startsAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -7669,9 +8668,19 @@
             "TournamentStage": {
               "checks": [
                 {
+                  "expression": "\"advanceScope\" IN ('OVERALL', 'PER_GROUP')",
+                  "name": "TournamentStage_advanceScope_check_521215c0",
+                  "prefix": "TournamentStage_advanceScope_check"
+                },
+                {
                   "expression": "\"format\" IN ('SINGLE_ELIMINATION', 'DOUBLE_ELIMINATION', 'SWISS', 'ROUND_ROBIN', 'DOUBLE_ELIM_GROUPS')",
                   "name": "TournamentStage_format_check_03a4c2fa",
                   "prefix": "TournamentStage_format_check"
+                },
+                {
+                  "expression": "\"timeControlScope\" IN ('PER_ROUND', 'PER_STAGE')",
+                  "name": "TournamentStage_timeControlScope_check_7035752e",
+                  "prefix": "TournamentStage_timeControlScope_check"
                 }
               ],
               "columns": {
@@ -7679,6 +8688,30 @@
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
                   "nullable": true
+                },
+                "advanceScope": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "OVERALL"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "AdvanceScope",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
+                "durationMinutes": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 1440
+                  },
+                  "nullable": false
                 },
                 "format": {
                   "codecId": "pg/text@1",
@@ -7715,6 +8748,35 @@
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
                   "nullable": false
+                },
+                "playersPerGroup": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "nullable": true
+                },
+                "releaseAllRoundsAtOnce": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "timeControlScope": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "PER_ROUND"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "StageTimeScope",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
                 },
                 "tournamentId": {
                   "codecId": "pg/uuid@1",
@@ -7829,6 +8891,13 @@
                 "ADMIN"
               ]
             },
+            "AdvanceScope": {
+              "kind": "valueSet",
+              "values": [
+                "OVERALL",
+                "PER_GROUP"
+              ]
+            },
             "BattleFormat": {
               "kind": "valueSet",
               "values": [
@@ -7913,6 +8982,20 @@
                 "DOUBLE_ELIM_GROUPS"
               ]
             },
+            "StageTimeScope": {
+              "kind": "valueSet",
+              "values": [
+                "PER_ROUND",
+                "PER_STAGE"
+              ]
+            },
+            "StartMode": {
+              "kind": "valueSet",
+              "values": [
+                "MANUAL",
+                "AUTOMATIC"
+              ]
+            },
             "TeamLineupMode": {
               "kind": "valueSet",
               "values": [
@@ -7950,10 +9033,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "bb7825f9cd35872348dd7bdeb5ef11ecd79fcf2032b153b6c67c8569192cd13c"
+    "storageHash": "2f34fc61599c16c210ba84d66d0247169692a6cd66819581ede73017bfe7e0ad"
   },
   "execution": {
-    "executionHash": "5eb105b9ef308679e5ed6005a1364f6bfd7004995eb96991ae033ca06212fe30",
+    "executionHash": "8951f199cdbe706547c8dcd028b7f301d3d77bf055fcac477d877959ce955402",
     "mutations": {
       "defaults": [
         {
@@ -8216,6 +9299,63 @@
           "ref": {
             "entry": "PokemonSpecies",
             "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "SavedShowSix",
+            "field": "createdAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "SavedShowSix",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "onUpdate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "SavedShowSix",
+            "field": "updatedAt",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "SavedShowSixPokemon",
+            "field": "id",
             "namespace": "public"
           }
         },

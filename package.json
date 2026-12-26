@@ -10,7 +10,6 @@
     "contract:emit": "prisma contract emit"
   },
   "dependencies": {
-    "@prisma/client": "^7.10.1",
     "@prisma/orm-family-sql": "^8.0.1",
     "@prisma/orm-framework": "^8.0.1",
     "@prisma/orm-postgres": "^8.0.1",
@@ -18,6 +17,7 @@
     "@prisma/orm-toolchain": "^8.0.1",
     "@types/pg": "^8.23.1",
     "dotenv": "^18.0.10",
+    "jose": "^6.3.1",
     "next": "16.5.3",
     "pg": "^8.23.1",
     "react": "19.3.1",

@@ -1,0 +1,399 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/prisma/db";
+import { getCurrentUser } from "@/lib/auth/session";
+import { normalizeNick } from "@/lib/auth/nick";
+import { validateShowSixTeam } from "@/lib/show-six";
+import { getTournamentAdminRole } from "@/lib/tournaments";
+
+const selfSignupSchema = z.object({
+  action: z.literal("self_signup"),
+  savedShowSixId: z.string().uuid().optional(),
+});
+
+const selfSignupNewTeamSchema = z.object({
+  action: z.literal("self_signup_new_team"),
+  teamName: z
+    .string()
+    .trim()
+    .min(2, "Dê um nome com pelo menos 2 caracteres ao time.")
+    .max(60, "O nome do time pode ter no máximo 60 caracteres."),
+  team: z.unknown(),
+});
+
+const manualAddSchema = z.object({
+  action: z.literal("manual_add"),
+  nicks: z.array(z.string().trim().min(3).max(15)).min(1).max(64),
+});
+
+const postSchema = z.discriminatedUnion("action", [
+  selfSignupSchema,
+  selfSignupNewTeamSchema,
+  manualAddSchema,
+]);
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Faça login para participar ou gerenciar inscrições." },
+        { status: 401 }
+      );
+    }
+
+    const { slug } = await context.params;
+    const tournament = await db.orm.public.Tournament.where({ slug }).first();
+    if (!tournament || tournament.deletedAt) {
+      return NextResponse.json(
+        { error: "Torneio não encontrado." },
+        { status: 404 }
+      );
+    }
+
+    const body = await request.json();
+    const parsed = postSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Dados inválidos." },
+        { status: 400 }
+      );
+    }
+
+    const existingParticipants = await db.orm.public.Participant
+      .where({ tournamentId: tournament.id })
+      .all();
+
+    // =====================================================
+    // FLUXO 1: INSCRIÇÃO ABERTA PELO PRÓPRIO JOGADOR
+    // =====================================================
+    if (
+      parsed.data.action === "self_signup" ||
+      parsed.data.action === "self_signup_new_team"
+    ) {
+      if (tournament.registrationMode !== "OPEN_SIGNUP") {
+        return NextResponse.json(
+          { error: "Este torneio aceita apenas inscrições manuais pelo admin." },
+          { status: 403 }
+        );
+      }
+
+      if (tournament.status !== "REGISTRATION_OPEN") {
+        return NextResponse.json(
+          { error: "As inscrições deste torneio não estão abertas." },
+          { status: 409 }
+        );
+      }
+
+      const alreadyIn = existingParticipants.some(
+        (p) => p.playerId === session.player.id
+      );
+      if (alreadyIn) {
+        return NextResponse.json(
+          { error: "Você já está inscrito neste torneio." },
+          { status: 409 }
+        );
+      }
+
+      if (
+        tournament.maxParticipants &&
+        existingParticipants.length >= tournament.maxParticipants
+      ) {
+        return NextResponse.json(
+          { error: "Este torneio já atingiu o limite máximo de participantes." },
+          { status: 409 }
+        );
+      }
+
+      let validatedSlots = null;
+      let savedTeamId: string | null = null;
+
+      if (tournament.requireShowSix) {
+        if (parsed.data.action === "self_signup_new_team") {
+          const validation = await validateShowSixTeam(parsed.data.team, {
+            enforceSpeciesClause: true,
+            allowMegas: tournament.allowMegas,
+            maxMegasPerTeam: tournament.maxMegasPerTeam,
+          });
+
+          if (!validation.ok) {
+            return NextResponse.json(
+              { error: validation.errors[0], errors: validation.errors },
+              { status: 422 }
+            );
+          }
+
+          // Salva automaticamente na biblioteca do jogador
+          const createdSaved = await db.orm.public.SavedShowSix.create({
+            playerId: session.player.id,
+            name: parsed.data.teamName,
+            battleFormat: tournament.battleFormat,
+          });
+
+          await db.orm.public.SavedShowSixPokemon.createAll(
+            validation.data.map((s) => ({
+              savedShowSixId: createdSaved.id,
+              slot: s.slot,
+              speciesId: s.speciesId,
+              isShadow: s.isShadow,
+              fastMoveId: s.fastMoveId,
+              chargedMove1Id: s.chargedMove1Id,
+              chargedMove2Id: s.chargedMove2Id,
+              chargedMove3Id: s.chargedMove3Id,
+              movesetKey: s.movesetKey,
+            }))
+          );
+
+          validatedSlots = validation.data;
+          savedTeamId = createdSaved.id;
+        } else {
+          if (!parsed.data.savedShowSixId) {
+            return NextResponse.json(
+              {
+                error:
+                  "Selecione um Time Show 6 salvo para concluir sua inscrição.",
+              },
+              { status: 400 }
+            );
+          }
+
+          const savedTeam = await db.orm.public.SavedShowSix
+            .where({
+              id: parsed.data.savedShowSixId,
+              playerId: session.player.id,
+            })
+            .first();
+
+          if (!savedTeam) {
+            return NextResponse.json(
+              { error: "Time salvo não encontrado na sua biblioteca." },
+              { status: 404 }
+            );
+          }
+
+          const savedPokemon = await db.orm.public.SavedShowSixPokemon
+            .where({ savedShowSixId: savedTeam.id })
+            .all();
+
+          const validation = await validateShowSixTeam(
+            savedPokemon
+              .sort((a, b) => a.slot - b.slot)
+              .map((p) => ({
+                slot: p.slot,
+                speciesId: p.speciesId,
+                isShadow: p.isShadow,
+                fastMoveId: p.fastMoveId,
+                chargedMove1Id: p.chargedMove1Id,
+                chargedMove2Id: p.chargedMove2Id,
+              })),
+            {
+              enforceSpeciesClause: true,
+              allowMegas: tournament.allowMegas,
+              maxMegasPerTeam: tournament.maxMegasPerTeam,
+            }
+          );
+
+          if (!validation.ok) {
+            return NextResponse.json(
+              {
+                error: `Seu time "${savedTeam.name}" não atende às regras deste torneio: ${validation.errors[0]}`,
+                errors: validation.errors,
+              },
+              { status: 422 }
+            );
+          }
+
+          validatedSlots = validation.data;
+          savedTeamId = savedTeam.id;
+        }
+      }
+
+      await db.orm.public.Participant.create({
+        tournamentId: tournament.id,
+        playerId: session.player.id,
+      });
+
+      if (validatedSlots) {
+        const entry = await db.orm.public.ShowSixEntry.create({
+          tournamentId: tournament.id,
+          playerId: session.player.id,
+          battleFormat: tournament.battleFormat,
+          stageOrder: 0,
+          roundNumber: 0,
+          savedShowSixId: savedTeamId,
+        });
+
+        await db.orm.public.ShowSixPokemon.createAll(
+          validatedSlots.map((s) => ({
+            showSixEntryId: entry.id,
+            slot: s.slot,
+            speciesId: s.speciesId,
+            isShadow: s.isShadow,
+            fastMoveId: s.fastMoveId,
+            chargedMove1Id: s.chargedMove1Id,
+            chargedMove2Id: s.chargedMove2Id,
+            chargedMove3Id: s.chargedMove3Id,
+            movesetKey: s.movesetKey,
+          }))
+        );
+      }
+
+      return NextResponse.json({ ok: true }, { status: 201 });
+    }
+
+    // =====================================================
+    // FLUXO 2: INSCRIÇÃO MANUAL PELO ADMIN (COM OU SEM CONTA)
+    // =====================================================
+    const role = await getTournamentAdminRole(tournament.id, session.user.id);
+    if (!role) {
+      return NextResponse.json(
+        { error: "Apenas admins podem adicionar jogadores manualmente." },
+        { status: 403 }
+      );
+    }
+
+    if (tournament.status !== "DRAFT" && tournament.status !== "REGISTRATION_OPEN") {
+      return NextResponse.json(
+        { error: "Não é possível adicionar participantes após o início do torneio." },
+        { status: 409 }
+      );
+    }
+
+    const existingPlayerIds = new Set(
+      existingParticipants
+        .map((p) => p.playerId)
+        .filter((id): id is string => Boolean(id))
+    );
+
+    const added: string[] = [];
+    const skipped: string[] = [];
+
+    for (const rawNick of parsed.data.nicks) {
+      const displayNick = rawNick.trim();
+      if (!/^[a-zA-Z0-9]{3,15}$/.test(displayNick)) {
+        skipped.push(`${displayNick} (nick inválido)`);
+        continue;
+      }
+
+      if (
+        tournament.maxParticipants &&
+        existingPlayerIds.size >= tournament.maxParticipants
+      ) {
+        skipped.push(`${displayNick} (torneio lotado)`);
+        continue;
+      }
+
+      const normalizedNick = normalizeNick(displayNick);
+      let player = await db.orm.public.Player
+        .where({ normalizedNick })
+        .first();
+
+      if (tournament.isAtomic && (!player || !player.userId)) {
+        skipped.push(`${displayNick} (torneio atômico exige conta criada)`);
+        continue;
+      }
+
+      if (!player) {
+        // Cria Player sem conta (pronto para vínculo automático / claim no futuro)
+        player = await db.orm.public.Player.create({
+          displayNick,
+          normalizedNick,
+          userId: null,
+        });
+      }
+
+      if (existingPlayerIds.has(player.id)) {
+        skipped.push(`${displayNick} (já inscrito)`);
+        continue;
+      }
+
+      await db.orm.public.Participant.create({
+        tournamentId: tournament.id,
+        playerId: player.id,
+      });
+
+      existingPlayerIds.add(player.id);
+      added.push(player.displayNick);
+    }
+
+    return NextResponse.json({ ok: true, added, skipped }, { status: 201 });
+  } catch (err) {
+    console.error("Erro em POST /api/tournaments/[slug]/participants:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao processar inscrição." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+    }
+
+    const { slug } = await context.params;
+    const tournament = await db.orm.public.Tournament.where({ slug }).first();
+    if (!tournament || tournament.deletedAt) {
+      return NextResponse.json(
+        { error: "Torneio não encontrado." },
+        { status: 404 }
+      );
+    }
+
+    if (tournament.status !== "DRAFT" && tournament.status !== "REGISTRATION_OPEN") {
+      return NextResponse.json(
+        { error: "Não é possível remover inscrições após o início do torneio." },
+        { status: 409 }
+      );
+    }
+
+    const url = new URL(request.url);
+    const targetParticipantId = url.searchParams.get("participantId");
+
+    let participant = null;
+    if (targetParticipantId) {
+      const role = await getTournamentAdminRole(tournament.id, session.user.id);
+      if (!role) {
+        return NextResponse.json({ error: "Sem permissão." }, { status: 403 });
+      }
+      participant = await db.orm.public.Participant
+        .where({ id: targetParticipantId, tournamentId: tournament.id })
+        .first();
+    } else {
+      participant = await db.orm.public.Participant
+        .where({ tournamentId: tournament.id, playerId: session.player.id })
+        .first();
+    }
+
+    if (!participant) {
+      return NextResponse.json(
+        { error: "Inscrição não encontrada." },
+        { status: 404 }
+      );
+    }
+
+    if (participant.playerId) {
+      await db.orm.public.ShowSixEntry
+        .where({ tournamentId: tournament.id, playerId: participant.playerId })
+        .deleteAll();
+    }
+
+    await db.orm.public.Participant.where({ id: participant.id }).deleteFirst();
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Erro em DELETE /api/tournaments/[slug]/participants:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao remover inscrição." },
+      { status: 500 }
+    );
+  }
+}
