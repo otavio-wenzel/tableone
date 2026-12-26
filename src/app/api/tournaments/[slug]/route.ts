@@ -146,6 +146,8 @@ export async function GET(
         startsAt: tournament.startsAt,
         endsAt: tournament.endsAt,
         registrationClosesAt: tournament.registrationClosesAt,
+        startMode: tournament.startMode,
+        registrationOpensAt: tournament.registrationOpensAt,
       },
       stages: stages.sort((a, b) => a.order - b.order),
       boardConfigs: boardConfigs.sort((a, b) => a.boardNumber - b.boardNumber),

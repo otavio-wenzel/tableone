@@ -1,12 +1,15 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
+  ADVANCE_SCOPE_LABELS,
   BATTLE_FORMAT_LABELS,
   STAGE_FORMAT_LABELS,
+  TIME_SCOPE_LABELS,
   TOURNAMENT_STATUS_LABELS,
+  formatDurationMinutes,
 } from "@/lib/tournament-constants";
 import {
   ShowSixBuilder,
@@ -34,8 +37,11 @@ interface TournamentDetailResponse {
     showSixVisibility: string;
     showSixLockPolicy: string;
     isAtomic: boolean;
+    startMode?: string;
     roundDurationMinutes: number;
     chatEnabled: boolean;
+    startsAt?: string | null;
+    endsAt?: string | null;
   };
   stages: Array<{
     id: string;
@@ -43,6 +49,12 @@ interface TournamentDetailResponse {
     name: string;
     format: string;
     maxRounds: number | null;
+    playersPerGroup: number | null;
+    advanceCount: number | null;
+    advanceScope: string;
+    timeControlScope: string;
+    durationMinutes: number;
+    releaseAllRoundsAtOnce: boolean;
   }>;
   boardConfigs: Array<{
     boardNumber: number;
@@ -100,7 +112,7 @@ async function safeJson(res: Response) {
   }
 }
 
-export default function TournamentDetailPage() {
+function TournamentDetailContent() {
   const params = useParams<{ slug: string }>();
   const slug = params.slug;
 
@@ -117,7 +129,10 @@ export default function TournamentDetailPage() {
   const [manualNicks, setManualNicks] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [message, setMessage] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -202,7 +217,9 @@ export default function TournamentDetailPage() {
     if (newTeamName.trim().length < 2) {
       return {
         ok: false,
-        errors: ["Informe um nome com pelo menos 2 caracteres para salvar o time."],
+        errors: [
+          "Informe um nome com pelo menos 2 caracteres para salvar o time.",
+        ],
       };
     }
 
@@ -220,7 +237,9 @@ export default function TournamentDetailPage() {
     if (!res.ok) {
       return {
         ok: false,
-        errors: json.errors ?? [json.error ?? "Não foi possível inscrever o time."],
+        errors: json.errors ?? [
+          json.error ?? "Não foi possível inscrever o time.",
+        ],
       };
     }
 
@@ -243,7 +262,10 @@ export default function TournamentDetailPage() {
       });
       const json = await safeJson(res);
       if (!res.ok) {
-        setMessage({ type: "err", text: json.error ?? "Erro ao remover inscrição." });
+        setMessage({
+          type: "err",
+          text: json.error ?? "Erro ao remover inscrição.",
+        });
         return;
       }
       setMessage({ type: "ok", text: "Inscrição removida." });
@@ -272,7 +294,10 @@ export default function TournamentDetailPage() {
       });
       const json = await safeJson(res);
       if (!res.ok) {
-        setMessage({ type: "err", text: json.error ?? "Erro ao adicionar jogadores." });
+        setMessage({
+          type: "err",
+          text: json.error ?? "Erro ao adicionar jogadores.",
+        });
         return;
       }
 
@@ -302,7 +327,10 @@ export default function TournamentDetailPage() {
       });
       const json = await safeJson(res);
       if (!res.ok) {
-        setMessage({ type: "err", text: json.error ?? "Erro ao alterar status." });
+        setMessage({
+          type: "err",
+          text: json.error ?? "Erro ao alterar status.",
+        });
         return;
       }
       setMessage({
@@ -366,11 +394,14 @@ export default function TournamentDetailPage() {
             {primaryStage && (
               <span className="rounded-md bg-zinc-900 border border-zinc-800 px-2.5 py-1">
                 {STAGE_FORMAT_LABELS[primaryStage.format]}
-                {primaryStage.maxRounds ? ` (${primaryStage.maxRounds} rodadas)` : ""}
+                {primaryStage.maxRounds
+                  ? ` (${primaryStage.maxRounds} rodadas)`
+                  : ""}
               </span>
             )}
             <span className="rounded-md bg-zinc-900 border border-zinc-800 px-2.5 py-1">
-              MD{tournament.bestOf} · Rodada: {tournament.roundDurationMinutes} min
+              MD{tournament.bestOf} ·{" "}
+              {formatDurationMinutes(tournament.roundDurationMinutes)}
             </span>
             <span className="rounded-md bg-zinc-900 border border-zinc-800 px-2.5 py-1">
               {tournament.allowMegas ? "Mega Permitida (1)" : "Sem Megas"}
@@ -397,6 +428,45 @@ export default function TournamentDetailPage() {
             </div>
           )}
         </header>
+
+        {/* RESUMO DAS FASES CONFIGURADAS */}
+        {stages.length > 0 && (
+          <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {stages.map((st) => (
+              <div
+                key={st.id}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                    Fase {st.order}
+                  </span>
+                  <span className="text-[11px] text-zinc-400">
+                    {formatDurationMinutes(st.durationMinutes)}{" "}
+                    {TIME_SCOPE_LABELS[st.timeControlScope] ?? ""}
+                  </span>
+                </div>
+                <p className="text-sm font-bold text-zinc-100">{st.name}</p>
+                <p className="text-xs text-zinc-400">
+                  {STAGE_FORMAT_LABELS[st.format] ?? st.format}
+                  {st.maxRounds ? ` · ${st.maxRounds} rodadas` : ""}
+                  {st.playersPerGroup ? ` · ${st.playersPerGroup}/grupo` : ""}
+                </p>
+                {st.advanceCount && (
+                  <p className="text-xs text-emerald-300">
+                    Classifica {st.advanceCount}{" "}
+                    {ADVANCE_SCOPE_LABELS[st.advanceScope] ?? ""}
+                  </p>
+                )}
+                {st.releaseAllRoundsAtOnce && (
+                  <p className="text-[11px] text-sky-300">
+                    Todas as rodadas liberadas juntas
+                  </p>
+                )}
+              </div>
+            ))}
+          </section>
+        )}
 
         {message && (
           <div
@@ -524,7 +594,9 @@ export default function TournamentDetailPage() {
                             onClick={handleSelfSignup}
                             className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
                           >
-                            {busy ? "Inscrevendo..." : "Confirmar Inscrição com Este Time"}
+                            {busy
+                              ? "Inscrevendo..."
+                              : "Confirmar Inscrição com Este Time"}
                           </button>
                         </>
                       )}
@@ -568,7 +640,9 @@ export default function TournamentDetailPage() {
           catalog && (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold">Seu Time Show 6 Registrado</h2>
+                <h2 className="text-base font-bold">
+                  Seu Time Show 6 Registrado
+                </h2>
                 {viewer.myShowSix.lockedAt && (
                   <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 text-xs text-amber-300">
                     🔒 Travado para o torneio
@@ -584,16 +658,17 @@ export default function TournamentDetailPage() {
             </section>
           )}
 
+        {/* CHAVEAMENTO, CONFRONTOS E CLASSIFICAÇÃO */}
         {(tournament.status === "IN_PROGRESS" ||
-        tournament.status === "COMPLETED") && (
-        <TournamentBracketPanel
+          tournament.status === "COMPLETED") && (
+          <TournamentBracketPanel
             slug={tournament.slug}
             bestOf={tournament.bestOf}
             tournamentStatus={tournament.status}
             isAdmin={Boolean(viewer.adminRole)}
             catalog={catalog}
             onTournamentUpdated={loadAll}
-        />
+          />
         )}
 
         {/* PAINEL DO ADMIN */}
@@ -676,7 +751,9 @@ export default function TournamentDetailPage() {
           </h2>
 
           {participants.length === 0 ? (
-            <p className="text-sm text-zinc-500">Nenhum participante inscrito ainda.</p>
+            <p className="text-sm text-zinc-500">
+              Nenhum participante inscrito ainda.
+            </p>
           ) : (
             <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
               {participants.map((p, idx) => (
@@ -698,7 +775,9 @@ export default function TournamentDetailPage() {
                     )}
                     {p.hasShowSix && (
                       <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] text-emerald-300">
-                        {p.showSixLocked ? "🔒 Show 6 travado" : "✔ Show 6 enviado"}
+                        {p.showSixLocked
+                          ? "🔒 Show 6 travado"
+                          : "✔ Show 6 enviado"}
                       </span>
                     )}
                   </div>
@@ -722,5 +801,19 @@ export default function TournamentDetailPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+export default function TournamentDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+          Carregando torneio...
+        </main>
+      }
+    >
+      <TournamentDetailContent />
+    </Suspense>
   );
 }
