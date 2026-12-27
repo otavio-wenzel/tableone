@@ -4,6 +4,7 @@ import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { generateNextRoundOrStage } from "@/lib/bracket-engine";
+import { getBestAwardByPlayerIds } from "@/lib/awards";
 
 const patchTournamentSchema = z.object({
   status: z
@@ -64,6 +65,8 @@ export async function GET(
             .all()
         : [];
 
+    const bestAwards = await getBestAwardByPlayerIds(playerIds);
+
     const playerMap = new Map(players.map((p) => [p.id, p]));
     const showSixByPlayer = new Map(showSixEntries.map((e) => [e.playerId, e]));
 
@@ -77,6 +80,7 @@ export async function GET(
           playerId: p.playerId,
           displayNick: player?.displayNick ?? "Desconhecido",
           hasAccount: Boolean(player?.userId),
+          bestAward: p.playerId ? (bestAwards[p.playerId] ?? null) : null,
           seed: p.seed,
           checkedIn: p.checkedIn,
           dropped: p.dropped,

@@ -30,17 +30,15 @@ async function SessionPanel() {
 
   return (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <p className="text-xs uppercase tracking-wider text-emerald-400 font-semibold">
-          Treinador conectado
-        </p>
-        <p className="text-xl font-bold mt-0.5">{session.player.displayNick}</p>
-        <p className="text-sm text-zinc-400">
-          {session.user.email}
-          {formattedCode ? ` · FC: ${formattedCode}` : ""}
-        </p>
+      <div className="flex items-center gap-2.5">
+        <Link
+          href={`/players/${encodeURIComponent(session.player.displayNick)}`}
+          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-sm font-medium text-emerald-200 hover:bg-emerald-500/20"
+        >
+          Meu Perfil
+        </Link>
+        <LogoutButton />
       </div>
-      <LogoutButton />
     </div>
   );
 }

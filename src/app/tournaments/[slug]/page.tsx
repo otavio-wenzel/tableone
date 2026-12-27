@@ -18,6 +18,9 @@ import {
 } from "@/components/ShowSixBuilder";
 import { ShowSixTeamCard } from "@/components/ShowSixTeamCard";
 import { TournamentBracketPanel } from "@/components/TournamentBracketPanel";
+import { AwardBadge } from "@/components/AwardBadge";
+import type { BestAwardBadge } from "@/lib/awards-constants";
+import { TournamentChatPanel } from "@/components/TournamentChatPanel";
 
 interface TournamentDetailResponse {
   tournament: {
@@ -64,6 +67,7 @@ interface TournamentDetailResponse {
     id: string;
     playerId: string | null;
     displayNick: string;
+    bestAward?: BestAwardBadge | null;
     hasAccount: boolean;
     hasShowSix: boolean;
     showSixLocked: boolean;
@@ -671,6 +675,10 @@ function TournamentDetailContent() {
           />
         )}
 
+        {tournament.chatEnabled && (
+          <TournamentChatPanel slug={tournament.slug} />
+        )}
+
         {/* PAINEL DO ADMIN */}
         {viewer.adminRole && (
           <section className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5 space-y-5">
@@ -765,9 +773,13 @@ function TournamentDetailContent() {
                     <span className="w-6 text-xs font-mono text-zinc-500">
                       #{idx + 1}
                     </span>
-                    <span className="font-semibold text-zinc-100">
-                      {p.displayNick}
-                    </span>
+                    <Link
+                        href={`/players/${encodeURIComponent(p.displayNick)}`}
+                        className="font-semibold text-zinc-100 hover:text-emerald-300"
+                        >
+                        {p.displayNick}
+                    </Link>
+                    <AwardBadge award={p.bestAward} />
                     {!p.hasAccount && (
                       <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
                         Sem conta (aguardando vínculo)

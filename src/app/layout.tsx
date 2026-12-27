@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "able One — Torneios de Pokémon GO PvP",
+  title: "Table One — Torneios de Pokémon GO PvP",
   description: "Plataforma de torneios competitivos de Pokémon GO PvP com Show 6, ligas e estatísticas de metagame.",
 };
 
