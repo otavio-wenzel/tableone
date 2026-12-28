@@ -1,9 +1,10 @@
-export const BATTLE_FORMAT_LABELS: Record<string, string> = {
-  GREAT: "Great League",
-  ULTRA: "Ultra League",
-  MASTER: "Master League",
-  LIMITED_CUP: "Copa Temática",
-};
+export {
+  BATTLE_FORMATS,
+  BATTLE_FORMAT_LABELS,
+  BATTLE_FORMAT_META,
+  getBattleFormatBadgeClass,
+  type BattleFormatCode,
+} from "./battle-formats";
 
 export const STAGE_FORMAT_LABELS: Record<string, string> = {
   SWISS: "Sistema Suíço",

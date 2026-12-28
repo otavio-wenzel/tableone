@@ -7,6 +7,7 @@ import {
   getSavedTeamLockInfo,
   replaceShowSixEntryPokemon,
 } from "@/lib/saved-teams";
+import { BATTLE_FORMATS, VALID_CUP_TAG_SET, getFormatMegaRules } from "@/lib/battle-formats";
 
 const updateSavedTeamSchema = z.object({
   name: z
@@ -14,7 +15,9 @@ const updateSavedTeamSchema = z.object({
     .trim()
     .min(2, "Dê um nome com pelo menos 2 caracteres ao time.")
     .max(60, "O nome do time pode ter no máximo 60 caracteres."),
-  battleFormat: z.enum(["GREAT", "ULTRA", "MASTER", "LIMITED_CUP"]),
+  battleFormat: z.enum(BATTLE_FORMATS).default("GREAT"),
+  allowedTags: z.array(z.string()).max(30).default([]),
+  bannedTags: z.array(z.string()).max(30).default([]),
   team: z.unknown(),
 });
 
@@ -70,10 +73,24 @@ export async function PUT(
       (e) => !e.allowMegas
     );
 
+    const allowedTags =
+      parsed.data.battleFormat === "LIMITED_CUP"
+        ? [...new Set(parsed.data.allowedTags.filter((t) => VALID_CUP_TAG_SET.has(t)))]
+        : [];
+    const bannedTags =
+      parsed.data.battleFormat === "LIMITED_CUP"
+        ? [...new Set(parsed.data.bannedTags.filter((t) => VALID_CUP_TAG_SET.has(t)))]
+        : [];
+
+    const megaRules = getFormatMegaRules(parsed.data.battleFormat, bannedTags);
+
     const validation = await validateShowSixTeam(parsed.data.team, {
       enforceSpeciesClause: true,
-      allowMegas: !anyOpenDisallowsMega,
-      maxMegasPerTeam: anyOpenDisallowsMega ? 0 : 1,
+      allowMegas: megaRules.allowMegas,
+      maxMegasPerTeam: megaRules.maxMegasPerTeam,
+      battleFormat: parsed.data.battleFormat,
+      allowedTags,
+      bannedTags,
     });
 
     if (!validation.ok) {

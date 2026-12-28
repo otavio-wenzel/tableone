@@ -4,6 +4,7 @@ import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { validateShowSixTeam } from "@/lib/show-six";
 import { getSavedTeamLockInfo } from "@/lib/saved-teams";
+import { BATTLE_FORMATS, VALID_CUP_TAG_SET, getFormatMegaRules } from "@/lib/battle-formats";
 
 const createSavedTeamSchema = z.object({
   name: z
@@ -11,9 +12,9 @@ const createSavedTeamSchema = z.object({
     .trim()
     .min(2, "Dê um nome com pelo menos 2 caracteres ao time.")
     .max(60, "O nome do time pode ter no máximo 60 caracteres."),
-  battleFormat: z
-    .enum(["GREAT", "ULTRA", "MASTER", "LIMITED_CUP"])
-    .default("GREAT"),
+  battleFormat: z.enum(BATTLE_FORMATS).default("GREAT"),
+  allowedTags: z.array(z.string()).max(30).default([]),
+  bannedTags: z.array(z.string()).max(30).default([]),
   team: z.unknown(),
 });
 
@@ -78,6 +79,8 @@ export async function GET() {
           isLocked: lock?.isLocked ?? false,
           lockedByTournaments: lock?.lockedByTournaments ?? [],
           pokemon,
+          allowedTags: [...t.allowedTags],
+          bannedTags: [...t.bannedTags],
         };
       });
 
@@ -110,10 +113,24 @@ export async function POST(request: Request) {
       );
     }
 
+    const allowedTags =
+      parsed.data.battleFormat === "LIMITED_CUP"
+        ? [...new Set(parsed.data.allowedTags.filter((t) => VALID_CUP_TAG_SET.has(t)))]
+        : [];
+    const bannedTags =
+      parsed.data.battleFormat === "LIMITED_CUP"
+        ? [...new Set(parsed.data.bannedTags.filter((t) => VALID_CUP_TAG_SET.has(t)))]
+        : [];
+
+    const megaRules = getFormatMegaRules(parsed.data.battleFormat, bannedTags);
+
     const validation = await validateShowSixTeam(parsed.data.team, {
       enforceSpeciesClause: true,
-      allowMegas: true,
-      maxMegasPerTeam: 1,
+      allowMegas: megaRules.allowMegas,
+      maxMegasPerTeam: megaRules.maxMegasPerTeam,
+      battleFormat: parsed.data.battleFormat,
+      allowedTags,
+      bannedTags,
     });
 
     if (!validation.ok) {
@@ -127,6 +144,8 @@ export async function POST(request: Request) {
       playerId: session.player.id,
       name: parsed.data.name,
       battleFormat: parsed.data.battleFormat,
+      allowedTags,
+      bannedTags,
     });
 
     await db.orm.public.SavedShowSixPokemon.createAll(

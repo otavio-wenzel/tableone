@@ -1,5 +1,9 @@
 import { db } from "@/prisma/db";
 import { z } from "zod";
+import {
+  isSpeciesEligibleForFormat,
+  type BattleFormatCode,
+} from "./battle-formats";
 
 export const showSixSlotSchema = z.object({
   slot: z.number().int().min(1).max(6),
@@ -32,6 +36,9 @@ export interface ShowSixValidationOptions {
   enforceSpeciesClause?: boolean;
   allowMegas?: boolean;
   maxMegasPerTeam?: number;
+  battleFormat?: BattleFormatCode;
+  allowedTags?: readonly string[];
+  bannedTags?: readonly string[];
 }
 
 export function getAllowedChargedMoves(
@@ -72,7 +79,10 @@ export function buildMovesetKey(
 
 export async function validateShowSixTeam(
   rawInput: unknown,
-  options: ShowSixValidationOptions = {}
+  options: ShowSixValidationOptions = {},
+  battleFormat?: BattleFormatCode,
+  allowedTags?: readonly string[],
+  bannedTags?: readonly string[]
 ) {
   const {
     enforceSpeciesClause = true,
@@ -111,6 +121,25 @@ export async function validateShowSixTeam(
     const species = speciesMap.get(entry.speciesId);
     if (!species) {
       errors.push(`Slot ${entry.slot}: Pokémon "${entry.speciesId}" inválido.`);
+      continue;
+    }
+
+    if (
+      options.battleFormat &&
+      !isSpeciesEligibleForFormat(
+        {
+          types: species.types,
+          tags: species.tags,
+          isMega: species.isMega,
+        },
+        options.battleFormat,
+        options.allowedTags ?? [],
+        options.bannedTags ?? []
+      )
+    ) {
+      errors.push(
+        `Slot ${entry.slot}: ${species.name} não é permitido nas regras do meta selecionado.`
+      );
       continue;
     }
 

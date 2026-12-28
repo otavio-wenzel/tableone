@@ -14,6 +14,7 @@ export async function GET() {
         dex: s.dex,
         name: s.name,
         types: [...s.types],
+        tags: [...s.tags],
         isRegional: s.isRegional,
         shadowEligible: s.shadowEligible,
         isMega: s.isMega,

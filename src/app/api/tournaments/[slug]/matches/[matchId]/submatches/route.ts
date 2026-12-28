@@ -4,6 +4,7 @@ import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { getTeamMemberRole } from "@/lib/teams";
+import { type BattleFormatCode } from "@/lib/battle-formats";
 
 const setLineupSchema = z.discriminatedUnion("action", [
   z.object({
@@ -250,7 +251,7 @@ export async function POST(
 
     let pairsToCreate: Array<{
       boardNumber: number;
-      battleFormat: "GREAT" | "ULTRA" | "MASTER" | "LIMITED_CUP";
+      battleFormat: BattleFormatCode;
       playerAId: string;
       playerBId: string;
     }> = [];
