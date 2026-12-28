@@ -1,5 +1,6 @@
 "use client";
 
+import { POKEMON_TYPE_STYLES } from "@/lib/battle-formats";
 import type { CatalogMove, CatalogSpecies } from "./ShowSixBuilder";
 
 export interface TeamCardSlot {
@@ -18,7 +19,16 @@ interface ShowSixTeamCardProps {
   movesMap: Record<string, CatalogMove>;
   activeSlot?: number;
   onSelectSlot?: (slot: number) => void;
+  ineligibleSlots?: Set<number>;
   compact?: boolean;
+}
+
+function getMoveChipClass(move: CatalogMove | null): string {
+  if (!move) return "border-zinc-800 bg-zinc-950/85 text-zinc-400";
+  return (
+    POKEMON_TYPE_STYLES[move.type.toLowerCase()]?.pillClass ??
+    "border-zinc-700 bg-zinc-900 text-zinc-200"
+  );
 }
 
 export function ShowSixTeamCard({
@@ -27,22 +37,36 @@ export function ShowSixTeamCard({
   movesMap,
   activeSlot,
   onSelectSlot,
+  ineligibleSlots,
   compact = false,
 }: ShowSixTeamCardProps) {
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <div className="grid grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-3">
       {slots.map((slot) => {
         const sp = slot.speciesId ? speciesMap.get(slot.speciesId) : null;
         const isSelected = activeSlot === slot.slot;
+        const isIneligible = ineligibleSlots?.has(slot.slot) ?? false;
+
         const fast = slot.fastMoveId ? movesMap[slot.fastMoveId] : null;
         const ch1 = slot.chargedMove1Id ? movesMap[slot.chargedMove1Id] : null;
         const ch2 = slot.chargedMove2Id ? movesMap[slot.chargedMove2Id] : null;
 
-        // 3º golpe fixo: prioriza o ID salvo no slot (snapshot) e cai para o catálogo da Mega
         const megaMoveId = sp?.isMega
           ? slot.chargedMove3Id ?? sp.megaChargedMoveId ?? null
           : null;
         const megaMove = megaMoveId ? movesMap[megaMoveId] : null;
+
+        const primaryTypeStyle = sp?.types[0]
+          ? POKEMON_TYPE_STYLES[sp.types[0].toLowerCase()]
+          : null;
+
+        const cardBorderClass = isIneligible
+          ? "border-red-500/70 bg-red-950/20"
+          : isSelected
+          ? `${primaryTypeStyle?.cardBorder ?? "border-emerald-400"} bg-zinc-900 ring-2 ring-emerald-400/50`
+          : sp
+          ? `${primaryTypeStyle?.cardBorder ?? "border-zinc-800"} bg-zinc-900/55`
+          : "border-zinc-800 bg-zinc-900/40";
 
         const interactive = Boolean(onSelectSlot);
         const Wrapper = interactive ? "button" : "div";
@@ -51,35 +75,42 @@ export function ShowSixTeamCard({
           <Wrapper
             key={slot.slot}
             {...(interactive
-              ? { type: "button" as const, onClick: () => onSelectSlot?.(slot.slot) }
+              ? {
+                  type: "button" as const,
+                  onClick: () => onSelectSlot?.(slot.slot),
+                }
               : {})}
-            className={`relative flex flex-col items-center rounded-2xl border p-3 text-left transition ${
-              isSelected
-                ? "border-emerald-400 bg-zinc-900 ring-2 ring-emerald-400/30"
-                : "border-zinc-800 bg-zinc-900/50"
-            } ${interactive && !isSelected ? "hover:border-zinc-700 cursor-pointer" : ""}`}
+            className={`relative flex flex-col items-center rounded-xl sm:rounded-2xl border p-1.5 sm:p-3 text-left transition min-w-0 ${cardBorderClass} ${
+              interactive && !isSelected
+                ? "hover:brightness-110 cursor-pointer"
+                : ""
+            }`}
           >
-            <span className="absolute top-2 left-2.5 text-[10px] font-bold text-zinc-500">
+            <span className="absolute top-1 left-1.5 sm:top-2 sm:left-2.5 text-[9px] sm:text-[10px] font-bold text-zinc-500">
               #{slot.slot}
             </span>
 
-            {slot.isShadow && (
-              <span className="absolute top-2 right-2 rounded-full bg-purple-600/30 border border-purple-400/50 px-1.5 py-0.5 text-[10px] font-bold text-purple-200">
+            {isIneligible ? (
+              <span className="absolute top-1 right-1 sm:top-2 sm:right-2 rounded-full bg-red-500/25 border border-red-400/60 px-1 sm:px-1.5 py-0 sm:py-0.5 text-[8px] sm:text-[9px] font-bold text-red-200">
+                Inválido
+              </span>
+            ) : slot.isShadow ? (
+              <span className="absolute top-1 right-1 sm:top-2 sm:right-2 rounded-full bg-purple-600/30 border border-purple-400/50 px-1 sm:px-1.5 py-0 sm:py-0.5 text-[8px] sm:text-[10px] font-bold text-purple-200">
                 Shadow
               </span>
-            )}
-
-            {sp?.isMega && (
-              <span className="absolute top-2 right-2 rounded-full bg-pink-600/30 border border-pink-400/50 px-1.5 py-0.5 text-[10px] font-bold text-pink-200">
+            ) : sp?.isMega ? (
+              <span className="absolute top-1 right-1 sm:top-2 sm:right-2 rounded-full bg-pink-600/30 border border-pink-400/50 px-1 sm:px-1.5 py-0 sm:py-0.5 text-[8px] sm:text-[10px] font-bold text-pink-200">
                 Mega
               </span>
-            )}
+            ) : null}
 
             {sp ? (
               <>
                 <div
-                  className={`relative mt-3 mb-2 flex items-center justify-center ${
-                    compact ? "h-14 w-14" : "h-20 w-20"
+                  className={`relative mt-3 mb-1 sm:mb-1.5 flex items-center justify-center ${
+                    compact
+                      ? "h-11 w-11 sm:h-14 sm:w-14"
+                      : "h-12 w-12 sm:h-18 sm:w-18"
                   }`}
                 >
                   {slot.isShadow && (
@@ -91,42 +122,79 @@ export function ShowSixTeamCard({
                       alt={sp.name}
                       loading="lazy"
                       className={`relative object-contain drop-shadow ${
-                        compact ? "h-14 w-14" : "h-20 w-20"
+                        compact
+                          ? "h-11 w-11 sm:h-14 sm:w-14"
+                          : "h-12 w-12 sm:h-18 sm:w-18"
                       }`}
                     />
                   )}
                 </div>
 
-                <p className="w-full truncate text-center text-xs font-bold text-zinc-100">
+                <p className="w-full truncate text-center text-[10px] sm:text-xs font-bold text-zinc-100 leading-tight">
                   {sp.name}
                 </p>
 
-                <div className="mt-2 w-full space-y-1 text-[10px] text-zinc-300">
-                  <div className="truncate rounded bg-zinc-950/80 px-1.5 py-0.5">
+                {/* TAGS DE TIPAGEM COMPACTAS */}
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-0.5 sm:gap-1">
+                  {sp.types.map((t) => {
+                    const style = POKEMON_TYPE_STYLES[t.toLowerCase()];
+                    return (
+                      <span
+                        key={t}
+                        className={`rounded-full border px-1 sm:px-1.5 py-0 sm:py-[1px] text-[8px] sm:text-[9px] font-semibold leading-tight ${
+                          style?.pillClass ??
+                          "border-zinc-700 bg-zinc-800 text-zinc-300"
+                        }`}
+                      >
+                        {style?.label ?? t}
+                      </span>
+                    );
+                  })}
+                </div>
+
+                {/* GOLPES COLORIDOS PELA TIPAGEM */}
+                <div className="mt-1.5 sm:mt-2 w-full space-y-0.5 sm:space-y-1 text-[8.5px] sm:text-[10px]">
+                  <div
+                    className={`truncate rounded border px-1 sm:px-1.5 py-0.5 font-medium ${getMoveChipClass(
+                      fast
+                    )}`}
+                  >
                     ⚡ {fast?.name ?? "—"}
                   </div>
-                  <div className="truncate rounded bg-zinc-950/80 px-1.5 py-0.5">
+                  <div
+                    className={`truncate rounded border px-1 sm:px-1.5 py-0.5 font-medium ${getMoveChipClass(
+                      ch1
+                    )}`}
+                  >
                     • {ch1?.name ?? "—"}
                   </div>
                   {ch2 && (
-                    <div className="truncate rounded bg-zinc-950/80 px-1.5 py-0.5">
+                    <div
+                      className={`truncate rounded border px-1 sm:px-1.5 py-0.5 font-medium ${getMoveChipClass(
+                        ch2
+                      )}`}
+                    >
                       • {ch2.name}
                     </div>
                   )}
                   {sp.isMega && megaMove && (
                     <div
-                        title={`3º golpe fixo da Mega: ${megaMove.name}`}
-                        className="truncate rounded border border-pink-500/40 bg-pink-500/15 px-1.5 py-0.5 text-pink-200 font-semibold"
+                      title={`3º golpe fixo da Mega: ${megaMove.name}`}
+                      className={`truncate rounded border px-1 sm:px-1.5 py-0.5 font-semibold ${getMoveChipClass(
+                        megaMove
+                      )}`}
                     >
-                        🔒 {megaMove.name}
+                      🔒 {megaMove.name}
                     </div>
                   )}
                 </div>
               </>
             ) : (
-              <div className="flex h-36 flex-col items-center justify-center text-zinc-500">
-                <span className="text-2xl font-light">+</span>
-                <span className="mt-1 text-xs">Escolher</span>
+              <div className="flex h-24 sm:h-36 flex-col items-center justify-center text-zinc-500">
+                <span className="text-xl sm:text-2xl font-light">+</span>
+                <span className="mt-0.5 sm:mt-1 text-[10px] sm:text-xs">
+                  Escolher
+                </span>
               </div>
             )}
           </Wrapper>
