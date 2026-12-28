@@ -1,31 +1,46 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { AwardBadge } from "./AwardBadge";
-import type { BestAwardBadge } from "@/lib/awards-constants";
+import { AccountModeProvider, useAccountMode } from "./AccountModeContext";
 
-interface NavSession {
-  authenticated: boolean;
-  player: {
-    id: string;
-    displayNick: string;
-    bestAward: BestAwardBadge | null;
-  } | null;
-}
-
-const NAV_ITEMS = [
+const USER_NAV_ITEMS = [
   { href: "/tournaments", label: "Torneios", icon: "trophy" },
   { href: "/leagues", label: "Ligas", icon: "crown" },
   { href: "/show-six", label: "Show 6", icon: "grid" },
-  { href: "/teams", label: "Equipes", icon: "shield" },
+  { href: "/teams", label: "Esquadrões", icon: "shield" },
   { href: "/metagame", label: "Meta", icon: "chart" },
 ] as const;
 
-function NavIcon({ name, active }: { name: string; active: boolean }) {
-  const cls = `h-5 w-5 ${active ? "text-emerald-400" : "text-zinc-400"}`;
+const ORG_NAV_ITEMS = [
+  { href: "/org", area: "all", label: "Painel", icon: "briefcase" },
+  { href: "/org?area=tournaments", area: "tournaments", label: "Torneios", icon: "trophy" },
+  { href: "/org?area=leagues", area: "leagues", label: "Ligas", icon: "crown" },
+  { href: "/org?area=squads", area: "squads", label: "Esquadrões", icon: "shield" },
+] as const;
 
+function NavIcon({
+  name,
+  active,
+  isOrg,
+}: {
+  name: string;
+  active: boolean;
+  isOrg: boolean;
+}) {
+  const activeColor = isOrg ? "text-amber-400" : "text-emerald-400";
+  const cls = `h-5 w-5 ${active ? activeColor : "text-zinc-400"}`;
+
+  if (name === "briefcase") {
+    return (
+      <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect width="20" height="14" x="2" y="7" rx="2" />
+        <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+      </svg>
+    );
+  }
   if (name === "trophy") {
     return (
       <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -75,68 +90,247 @@ function NavIcon({ name, active }: { name: string; active: boolean }) {
 
 function AppNavigationBars() {
   const pathname = usePathname();
-  const [session, setSession] = useState<NavSession | null>(null);
+  const searchParams = useSearchParams();
+  const { mode, session, requestModeSwitch, logout } = useAccountMode();
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const isOrg = session.authenticated && mode === "ORG";
+  const currentOrgArea = searchParams.get("area") ?? "all";
 
   useEffect(() => {
-    fetch("/api/auth/me")
-      .then((r) => (r.ok ? r.json() : { authenticated: false, player: null }))
-      .then((data) => setSession(data))
-      .catch(() => setSession({ authenticated: false, player: null }));
-  }, [pathname]);
+    setMenuOpen(false);
+  }, [pathname, searchParams, mode]);
 
-  function isActive(href: string) {
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === "Escape") setMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [menuOpen]);
+
+  function isUserItemActive(href: string) {
     return pathname === href || pathname.startsWith(`${href}/`);
+  }
+
+  function isOrgItemActive(area: string) {
+    if (!pathname.startsWith("/org")) return false;
+    if (pathname === "/org") return currentOrgArea === area;
+    if (area === "tournaments") return pathname.startsWith("/org/tournaments");
+    if (area === "leagues") return pathname.startsWith("/org/leagues");
+    if (area === "squads") return pathname.startsWith("/org/squads");
+    return false;
   }
 
   return (
     <>
       {/* TOP BAR (DESKTOP + HEADER COMPACTO MOBILE) */}
-      <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-md">
+      <header
+        className={`sticky top-0 z-40 border-b backdrop-blur-md transition-colors ${
+          isOrg
+            ? "border-amber-500/40 bg-zinc-950/90"
+            : "border-zinc-800/80 bg-zinc-950/85"
+        }`}
+      >
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4">
           <Link
-            href="/"
+            href={isOrg ? "/org" : "/"}
             className="flex items-center gap-2 font-extrabold tracking-tight text-zinc-100"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500 text-xs font-black text-zinc-950">
+            <span
+              className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-black text-zinc-950 ${
+                isOrg ? "bg-amber-400" : "bg-emerald-500"
+              }`}
+            >
               T1
             </span>
             <span className="text-base">
-              Table <span className="text-emerald-400">One</span>
+              Table{" "}
+              <span className={isOrg ? "text-amber-400" : "text-emerald-400"}>
+                One
+              </span>
             </span>
           </Link>
 
           {/* MENU DESKTOP */}
           <nav className="hidden md:flex items-center gap-1">
-            {NAV_ITEMS.map((item) => {
-              const active = isActive(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
-                    active
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
+            {isOrg
+              ? ORG_NAV_ITEMS.map((item) => {
+                  const active = isOrgItemActive(item.area);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                        active
+                          ? "bg-amber-500/15 text-amber-300"
+                          : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })
+              : USER_NAV_ITEMS.map((item) => {
+                  const active = isUserItemActive(item.href);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                        active
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
           </nav>
 
-          {/* AÇÃO DE CONTA / PERFIL */}
-          <div className="flex items-center gap-2">
-            {session?.authenticated && session.player ? (
-              <Link
-                href={`/players/${encodeURIComponent(session.player.displayNick)}`}
-                className="flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-900/90 px-3 py-1.5 text-xs font-semibold text-zinc-100 hover:border-emerald-500/60"
-              >
-                <span className="max-w-28 truncate">
-                  {session.player.displayNick}
-                </span>
-                <AwardBadge award={session.player.bestAward} />
-              </Link>
+          {/* BOTÃO DA CONTA / MENU DROPDOWN */}
+          <div className="relative flex items-center gap-2" ref={menuRef}>
+            {session.authenticated && session.player ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((v) => !v)}
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                    isOrg
+                      ? "border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                      : "border-zinc-700 bg-zinc-900/90 text-zinc-100 hover:border-emerald-500/60"
+                  }`}
+                >
+                  {isOrg ? (
+                    <>
+                      <span className="h-2 w-2 rounded-full bg-amber-400" />
+                      <span>Organização</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="max-w-28 truncate">
+                        {session.player.displayNick}
+                      </span>
+                      <AwardBadge award={session.player.bestAward} />
+                    </>
+                  )}
+                  <span className="text-[10px] opacity-70">▾</span>
+                </button>
+
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-full mt-2 z-50 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border border-zinc-700 bg-zinc-950 p-1.5 shadow-2xl"
+                  >
+                    {isOrg ? (
+                      <>
+                        {/* 1ª opção no Modo Organização: voltar ao nome de usuário */}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            requestModeSwitch(
+                              "USER",
+                              pathname.startsWith("/org")
+                                ? "/tournaments"
+                                : undefined
+                            );
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-emerald-300 hover:bg-zinc-900"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate">
+                              {session.player.displayNick}
+                            </p>
+                            <p className="text-[10px] font-normal text-zinc-400">
+                              Voltar ao modo usuário
+                            </p>
+                          </div>
+                          <span>🎮</span>
+                        </button>
+
+                        {/* Perfil continua independente */}
+                        <Link
+                          href={`/players/${encodeURIComponent(
+                            session.player.displayNick
+                          )}`}
+                          role="menuitem"
+                          onClick={() => setMenuOpen(false)}
+                          className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
+                        >
+                          <span>Perfil</span>
+                          <span className="text-zinc-500">→</span>
+                        </Link>
+                      </>
+                    ) : (
+                      <>
+                        {/* 1ª opção no Modo Usuário: Perfil */}
+                        <Link
+                          href={`/players/${encodeURIComponent(
+                            session.player.displayNick
+                          )}`}
+                          role="menuitem"
+                          onClick={() => setMenuOpen(false)}
+                          className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
+                        >
+                          <span>Perfil</span>
+                          <span className="text-zinc-500">→</span>
+                        </Link>
+
+                        {/* 2ª opção: Organização */}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            requestModeSwitch("ORG", "/org");
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-amber-300 hover:bg-zinc-900"
+                        >
+                          <div>
+                            <p>Organização</p>
+                            <p className="text-[10px] font-normal text-zinc-400">
+                              Ligas, torneios e esquadrões
+                            </p>
+                          </div>
+                          <span>⚙</span>
+                        </button>
+                      </>
+                    )}
+
+                    <div className="my-1 border-t border-zinc-800/90" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        logout();
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium text-red-300 hover:bg-red-500/10"
+                    >
+                      <span>Sair</span>
+                      <span>↪</span>
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
               <Link
                 href="/login"
@@ -152,24 +346,44 @@ function AppNavigationBars() {
       {/* BOTTOM TAB BAR FIXA (EXCLUSIVA MOBILE) */}
       <nav
         aria-label="Navegação principal mobile"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md md:hidden pb-[env(safe-area-inset-bottom)]"
+        className={`fixed inset-x-0 bottom-0 z-40 border-t backdrop-blur-md md:hidden pb-[env(safe-area-inset-bottom)] ${
+          isOrg
+            ? "border-amber-500/40 bg-zinc-950/95"
+            : "border-zinc-800 bg-zinc-950/95"
+        }`}
       >
-        <div className="grid grid-cols-5 h-16">
-          {NAV_ITEMS.map((item) => {
-            const active = isActive(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition active:scale-95 ${
-                  active ? "text-emerald-400" : "text-zinc-400"
-                }`}
-              >
-                <NavIcon name={item.icon} active={active} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+        <div className="flex h-16 items-stretch">
+          {isOrg
+            ? ORG_NAV_ITEMS.map((item) => {
+                const active = isOrgItemActive(item.area);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex flex-1 min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-semibold transition active:scale-95 ${
+                      active ? "text-amber-400" : "text-zinc-400"
+                    }`}
+                  >
+                    <NavIcon name={item.icon} active={active} isOrg />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })
+            : USER_NAV_ITEMS.map((item) => {
+                const active = isUserItemActive(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex flex-1 min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-semibold transition active:scale-95 ${
+                      active ? "text-emerald-400" : "text-zinc-400"
+                    }`}
+                  >
+                    <NavIcon name={item.icon} active={active} isOrg={false} />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
         </div>
       </nav>
     </>
@@ -178,24 +392,26 @@ function AppNavigationBars() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100">
-      <Suspense
-        fallback={
-          <div className="h-14 border-b border-zinc-800/80 bg-zinc-950" />
-        }
-      >
-        <AppNavigationBars />
-      </Suspense>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-zinc-950 text-zinc-100">{children}</div>
+      }
+    >
+      <AccountModeProvider>
+        <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100">
+          <AppNavigationBars />
 
-      {/* Espaço extra no fundo no mobile para nada ficar escondido atrás da Bottom Bar */}
-      <div className="flex-1 pb-24 md:pb-10">{children}</div>
+          {/* Espaço extra no fundo no mobile para nada ficar escondido atrás da Bottom Bar */}
+          <div className="flex-1 pb-24 md:pb-10">{children}</div>
 
-      <footer className="hidden md:block border-t border-zinc-900 bg-zinc-950 py-5 text-center text-[11px] text-zinc-500 px-4">
-        <p>
-          Table One · Plataforma independente de torneios competitivos de Pokémon GO.
-          Não afiliado à Niantic, Nintendo, Creatures Inc., GAME FREAK ou The Pokémon Company.
-        </p>
-      </footer>
-    </div>
+          <footer className="hidden md:block border-t border-zinc-900 bg-zinc-950 py-5 text-center text-[11px] text-zinc-500 px-4">
+            <p>
+              Table One · Plataforma independente de torneios competitivos de Pokémon GO.
+              Não afiliado à Niantic, Nintendo, Creatures Inc., GAME FREAK ou The Pokémon Company.
+            </p>
+          </footer>
+        </div>
+      </AccountModeProvider>
+    </Suspense>
   );
 }
