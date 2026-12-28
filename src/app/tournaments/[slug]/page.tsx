@@ -21,6 +21,7 @@ import { TournamentBracketPanel } from "@/components/TournamentBracketPanel";
 import { AwardBadge } from "@/components/AwardBadge";
 import type { BestAwardBadge } from "@/lib/awards-constants";
 import { TournamentChatPanel } from "@/components/TournamentChatPanel";
+import { TeamTournamentSignup } from "@/components/TeamTournamentSignup";
 
 interface TournamentDetailResponse {
   tournament: {
@@ -45,6 +46,8 @@ interface TournamentDetailResponse {
     chatEnabled: boolean;
     startsAt?: string | null;
     endsAt?: string | null;
+    teamMatchSize?: number | null;
+    teamMaxRosterSize?: number | null;
   };
   stages: Array<{
     id: string;
@@ -387,6 +390,12 @@ function TournamentDetailContent() {
             <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
               {TOURNAMENT_STATUS_LABELS[tournament.status]}
             </span>
+            <Link
+              href={`/metagame?tournamentId=${tournament.id}`}
+              className="rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
+            >
+              📊 Metagame
+            </Link>
           </div>
 
           <div className="flex flex-wrap gap-2 text-xs text-zinc-300">
@@ -497,7 +506,13 @@ function TournamentDetailContent() {
                   </Link>{" "}
                   para se inscrever neste torneio.
                 </p>
-              ) : viewer.isRegistered ? (
+              ) : tournament.mode === "TEAM" ? (
+                <TeamTournamentSignup
+                  slug={tournament.slug}
+                  minRoster={tournament.teamMatchSize ?? 6}
+                  maxRoster={tournament.teamMaxRosterSize ?? 10}
+                  onRegistered={loadAll}
+             />) : viewer.isRegistered ? (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className="text-sm text-emerald-300 font-medium">

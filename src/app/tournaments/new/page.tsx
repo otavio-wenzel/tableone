@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -93,6 +93,19 @@ function makeDefaultStage(index: number, total: number): StageDraft {
 export default function NewTournamentPage() {
   const router = useRouter();
   const [name, setName] = useState("");
+  const [leagueId, setLeagueId] = useState("");
+  const [myLeagues, setMyLeagues] = useState<Array<{ id: string; name: string }>>([]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const preselected = params.get("leagueId");
+    if (preselected) setLeagueId(preselected);
+
+    fetch("/api/leagues?mine=1")
+      .then((r) => (r.ok ? r.json() : { leagues: [] }))
+      .then((d) => setMyLeagues(d.leagues ?? []))
+      .catch(() => {});
+  }, []);
   const [mode, setMode] = useState<"SOLO" | "TEAM">("SOLO");
   const [registrationMode, setRegistrationMode] = useState<
     "OPEN_SIGNUP" | "MANUAL_ONLY"
@@ -403,6 +416,7 @@ export default function NewTournamentPage() {
           startsAt: toIsoOrNull(startsAt),
           endsAt: toIsoOrNull(endsAt),
           stages: stagesPayload,
+          leagueId: leagueId || null,
           teamMatchSize: mode === "TEAM" ? teamMatchSize : null,
           teamMaxRosterSize: mode === "TEAM" ? teamMaxRosterSize : null,
           teamLineupMode: mode === "TEAM" ? teamLineupMode : null,
@@ -509,6 +523,26 @@ export default function NewTournamentPage() {
                 className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
               />
             </div>
+
+            {myLeagues.length > 0 && (
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Vincular a uma Liga (opcional)
+                </label>
+                <select
+                  value={leagueId}
+                  onChange={(e) => setLeagueId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                >
+                  <option value="">Torneio avulso (sem liga)</option>
+                  {myLeagues.map((lg) => (
+                    <option key={lg.id} value={lg.id}>
+                      {lg.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>

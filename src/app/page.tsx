@@ -77,6 +77,24 @@ export default function HomePage() {
           >
             Meus Times Show 6 →
           </Link>
+          <Link
+            href="/leagues"
+            className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+          >
+            Ligas Recorrentes →
+          </Link>
+          <Link
+            href="/teams"
+            className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+          >
+            Equipes / Clãs →
+          </Link>
+          <Link
+            href="/metagame"
+            className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+          >
+            Estatísticas de Metagame →
+          </Link>
         </div>
       </div>
     </main>

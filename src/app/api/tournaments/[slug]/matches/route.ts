@@ -8,6 +8,7 @@ import {
   generateNextRoundOrStage,
   type StandingRow,
 } from "@/lib/bracket-engine";
+import { recalculateLeagueStandings } from "@/lib/leagues";
 
 const actionSchema = z.object({
   action: z.enum(["generate_next", "finalize_tournament"]),
@@ -51,6 +52,17 @@ export async function GET(
         ? await db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
         : [];
 
+    const teamIds = participantsRaw
+      .map((p) => p.teamId)
+      .filter((id): id is string => Boolean(id));
+
+    const teams =
+      teamIds.length > 0
+        ? await db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
+        : [];
+    const teamMap: Record<string, (typeof teams)[number]> = {};
+    for (const tm of teams) teamMap[tm.id] = tm;
+
     const playerById: Record<string, (typeof players)[number]> = {};
     for (const pl of players) playerById[pl.id] = pl;
 
@@ -58,9 +70,11 @@ export async function GET(
     const nickByParticipantId: Record<string, string> = {};
     for (const p of participantsRaw) {
       participantById[p.id] = p;
-      nickByParticipantId[p.id] = p.playerId
+      nickByParticipantId[p.id] = p.teamId
+        ? `[${teamMap[p.teamId]?.tag ?? "TEAM"}] ${teamMap[p.teamId]?.name ?? "Equipe"}`
+        : p.playerId
         ? (playerById[p.playerId]?.displayNick ?? "Desconhecido")
-        : "Equipe";
+        : "Desconhecido";
     }
 
     const myParticipant = session
@@ -175,14 +189,14 @@ export async function GET(
           participantA: pA
             ? {
                 id: pA.id,
-                displayNick: playerA?.displayNick ?? "Desconhecido",
+                displayNick: nickByParticipantId[pA.id] ?? "Desconhecido",
                 friendCode: playerA?.friendCode ?? null,
               }
             : null,
           participantB: pB
             ? {
                 id: pB.id,
-                displayNick: playerB?.displayNick ?? "Desconhecido",
+                displayNick: nickByParticipantId[pB.id] ?? "Desconhecido",
                 friendCode: playerB?.friendCode ?? null,
               }
             : null,
@@ -360,15 +374,21 @@ export async function POST(
           : null,
       });
 
+    if (tournament.leagueId) {
+      await recalculateLeagueStandings(tournament.leagueId);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      message: "Torneio encerrado e medalhas de pódio (1º ao 4º) emitidas!",
+    });
+      
+
     return NextResponse.json({
       ok: true,
       message: "Torneio encerrado e medalhas de pódio (1º ao 4º) emitidas!",
     });
   } catch (err) {
     console.error("Erro em POST /api/tournaments/[slug]/matches:", err);
-    return NextResponse.json(
-      { error: "Erro interno ao gerenciar partidas." },
-      { status: 500 }
-    );
   }
 }

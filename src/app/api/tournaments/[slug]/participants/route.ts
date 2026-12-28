@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
 import { validateShowSixTeam } from "@/lib/show-six";
 import { getTournamentAdminRole } from "@/lib/tournaments";
+import { getTeamMemberRole } from "@/lib/teams";
 
 const selfSignupSchema = z.object({
   action: z.literal("self_signup"),
@@ -26,9 +27,16 @@ const manualAddSchema = z.object({
   nicks: z.array(z.string().trim().min(3).max(15)).min(1).max(64),
 });
 
+const teamSignupSchema = z.object({
+  action: z.literal("team_signup"),
+  teamId: z.string().uuid(),
+  rosterPlayerIds: z.array(z.string().uuid()).min(1).max(30),
+});
+
 const postSchema = z.discriminatedUnion("action", [
   selfSignupSchema,
   selfSignupNewTeamSchema,
+  teamSignupSchema,
   manualAddSchema,
 ]);
 
@@ -74,6 +82,13 @@ export async function POST(
       parsed.data.action === "self_signup" ||
       parsed.data.action === "self_signup_new_team"
     ) {
+      if (tournament.mode === "TEAM") {
+        return NextResponse.json(
+          { error: "Este torneio é por equipes. Inscreva sua equipe pelo painel de capitão." },
+          { status: 400 }
+        );
+      }
+
       if (tournament.registrationMode !== "OPEN_SIGNUP") {
         return NextResponse.json(
           { error: "Este torneio aceita apenas inscrições manuais pelo admin." },
@@ -91,6 +106,7 @@ export async function POST(
       const alreadyIn = existingParticipants.some(
         (p) => p.playerId === session.player.id
       );
+      
       if (alreadyIn) {
         return NextResponse.json(
           { error: "Você já está inscrito neste torneio." },
@@ -244,6 +260,94 @@ export async function POST(
       return NextResponse.json({ ok: true }, { status: 201 });
     }
 
+    if (parsed.data.action === "team_signup") {
+      if (tournament.mode !== "TEAM") {
+        return NextResponse.json(
+          { error: "Este torneio é individual (Solo)." },
+          { status: 400 }
+        );
+      }
+      if (tournament.status !== "REGISTRATION_OPEN") {
+        return NextResponse.json(
+          { error: "As inscrições deste torneio não estão abertas." },
+          { status: 409 }
+        );
+      }
+
+      const teamId = parsed.data.teamId;
+
+      const teamRole = await getTeamMemberRole(teamId, session.player.id);
+      if (teamRole !== "CAPTAIN") {
+        return NextResponse.json(
+          { error: "Apenas o capitão pode inscrever a equipe no torneio." },
+          { status: 403 }
+        );
+      }
+
+      const alreadyIn = existingParticipants.some(
+        (p) => p.teamId === teamId
+      );
+      
+      if (alreadyIn) {
+        return NextResponse.json(
+          { error: "Esta equipe já está inscrita no torneio." },
+          { status: 409 }
+        );
+      }
+
+      if (
+        tournament.maxParticipants &&
+        existingParticipants.length >= tournament.maxParticipants
+      ) {
+        return NextResponse.json(
+          { error: "Este torneio já atingiu o limite máximo de equipes." },
+          { status: 409 }
+        );
+      }
+
+      const minRoster = tournament.teamMatchSize ?? 1;
+      const maxRoster = tournament.teamMaxRosterSize ?? 30;
+      const uniqueRoster = [...new Set(parsed.data.rosterPlayerIds)];
+
+      if (uniqueRoster.length < minRoster || uniqueRoster.length > maxRoster) {
+        return NextResponse.json(
+          {
+            error: `Selecione entre ${minRoster} e ${maxRoster} jogadores do elenco para este torneio.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const acceptedMembers = await db.orm.public.TeamMember
+        .where({ teamId: parsed.data.teamId, status: "ACCEPTED" })
+        .all();
+      const acceptedSet = new Set(acceptedMembers.map((m) => m.playerId));
+
+      for (const pid of uniqueRoster) {
+        if (!acceptedSet.has(pid)) {
+          return NextResponse.json(
+            { error: "Todos os jogadores escalados precisam ser membros ativos da equipe." },
+            { status: 400 }
+          );
+        }
+      }
+
+      const createdPart = await db.orm.public.Participant.create({
+        tournamentId: tournament.id,
+        teamId: parsed.data.teamId,
+        playerId: null,
+      });
+
+      await db.orm.public.TournamentRoster.createAll(
+        uniqueRoster.map((playerId) => ({
+          participantId: createdPart.id,
+          playerId,
+        }))
+      );
+
+      return NextResponse.json({ ok: true }, { status: 201 });
+    }
+
     // =====================================================
     // FLUXO 2: INSCRIÇÃO MANUAL PELO ADMIN (COM OU SEM CONTA)
     // =====================================================
@@ -385,6 +489,10 @@ export async function DELETE(
         .where({ tournamentId: tournament.id, playerId: participant.playerId })
         .deleteAll();
     }
+
+    await db.orm.public.TournamentRoster
+      .where({ participantId: participant.id })
+      .deleteAll();
 
     await db.orm.public.Participant.where({ id: participant.id }).deleteFirst();
 

@@ -26,10 +26,13 @@ export async function GET(
     const session = await getCurrentUser();
     const isOwner = Boolean(session && session.player.id === player.id);
 
-    const [participations, awardsRaw] = await Promise.all([
-      db.orm.public.Participant.where({ playerId: player.id }).all(),
-      db.orm.public.Award.where({ playerId: player.id }).all(),
-    ]);
+    const [participations, awardsRaw, subMatchesAsA, subMatchesAsB] =
+      await Promise.all([
+        db.orm.public.Participant.where({ playerId: player.id }).all(),
+        db.orm.public.Award.where({ playerId: player.id }).all(),
+        db.orm.public.SubMatch.where({ playerAId: player.id }).all(),
+        db.orm.public.SubMatch.where({ playerBId: player.id }).all(),
+      ]);
 
     const tournamentIds = [
       ...new Set(
@@ -88,6 +91,15 @@ export async function GET(
       if (m.status !== "COMPLETED" || !m.winnerId) continue;
 
       if (myParticipantIdSet.has(m.winnerId)) wins++;
+      else losses++;
+    }
+
+    const seenSubMatches = new Set<string>();
+    for (const sm of [...subMatchesAsA, ...subMatchesAsB]) {
+      if (seenSubMatches.has(sm.id)) continue;
+      seenSubMatches.add(sm.id);
+      if (sm.status !== "COMPLETED" || !sm.winnerPlayerId) continue;
+      if (sm.winnerPlayerId === player.id) wins++;
       else losses++;
     }
 

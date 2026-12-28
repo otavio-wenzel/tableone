@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { DEFAULT_TIEBREAKERS, slugifyName } from "@/lib/tournament-constants";
+import { getLeagueAdminRole } from "@/lib/leagues";
 
 const ALLOWED_TIEBREAKERS = [
   "HEAD_TO_HEAD",
@@ -49,6 +50,8 @@ const createTournamentSchema = z.object({
   seedingMode: z.enum(["RANDOM", "MANUAL", "LEAGUE_RANK"]).default("RANDOM"),
   maxParticipants: z.number().int().min(2).max(512).nullable().optional(),
   bestOf: z.number().int().min(1).max(7).default(3),
+
+  leagueId: z.string().uuid().nullable().optional(),
 
   battleFormat: z
     .enum(["GREAT", "ULTRA", "MASTER", "LIMITED_CUP"])
@@ -265,6 +268,16 @@ export async function POST(request: Request) {
         ? [...new Set(d.tiebreakerRules)]
         : DEFAULT_TIEBREAKERS;
 
+    if (d.leagueId) {
+    const leagueRole = await getLeagueAdminRole(d.leagueId, session.user.id);
+    if (!leagueRole) {
+        return NextResponse.json(
+        { error: "Apenas administradores da liga podem criar edições vinculadas a ela." },
+        { status: 403 }
+        );
+    }
+    }
+
     const created = await db.orm.public.Tournament.create({
       name: d.name,
       slug,
@@ -291,6 +304,7 @@ export async function POST(request: Request) {
       autoAdvanceRound: d.isAtomic ? true : d.autoAdvanceRound,
       autoAdvanceDelayMinutes: d.autoAdvanceDelayMinutes,
       chatEnabled: d.chatEnabled,
+      leagueId: d.leagueId ?? null,
       registrationOpensAt: d.registrationOpensAt
         ? new Date(d.registrationOpensAt)
         : null,

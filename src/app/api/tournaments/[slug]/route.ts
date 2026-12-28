@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { generateNextRoundOrStage } from "@/lib/bracket-engine";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
+import { snapshotLeagueRanksForTournament } from "@/lib/leagues";
 
 const patchTournamentSchema = z.object({
   status: z
@@ -65,6 +66,17 @@ export async function GET(
             .all()
         : [];
 
+    const teamIds = participants
+      .map((p) => p.teamId)
+      .filter((id): id is string => Boolean(id));
+
+    const teams =
+      teamIds.length > 0
+        ? await db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
+        : [];
+    const teamMap: Record<string, (typeof teams)[number]> = {};
+    for (const tm of teams) teamMap[tm.id] = tm;
+
     const bestAwards = await getBestAwardByPlayerIds(playerIds);
 
     const playerMap = new Map(players.map((p) => [p.id, p]));
@@ -78,7 +90,11 @@ export async function GET(
         return {
           id: p.id,
           playerId: p.playerId,
-          displayNick: player?.displayNick ?? "Desconhecido",
+          teamId: p.teamId,
+          teamTag: p.teamId ? (teamMap[p.teamId]?.tag ?? null) : null,
+          displayNick: p.teamId
+            ? `[${teamMap[p.teamId]?.tag ?? "TEAM"}] ${teamMap[p.teamId]?.name ?? "Equipe"}`
+            : (player?.displayNick ?? "Desconhecido"),
           hasAccount: Boolean(player?.userId),
           bestAward: p.playerId ? (bestAwards[p.playerId] ?? null) : null,
           seed: p.seed,
@@ -271,6 +287,13 @@ export async function PATCH(
     await db.orm.public.Tournament
       .where({ id: tournament.id })
       .updateFirst(updateData);
+
+    if (parsed.data.status === "IN_PROGRESS") {
+    if (tournament.leagueId) {
+        await snapshotLeagueRanksForTournament(tournament.id, tournament.leagueId);
+    }
+    await generateNextRoundOrStage(tournament.id);
+    }
 
     // Gera automaticamente os grupos/Rodada 1 ao iniciar o torneio
     if (parsed.data.status === "IN_PROGRESS") {

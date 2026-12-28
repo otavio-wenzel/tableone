@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CatalogMove, CatalogSpecies } from "./ShowSixBuilder";
 import { ShowSixTeamCard, type TeamCardSlot } from "./ShowSixTeamCard";
 import { STAGE_FORMAT_LABELS } from "@/lib/tournament-constants";
+import { TeamSubMatchPanel } from "./TeamSubMatchPanel";
 
 interface MatchParty {
   id: string;
@@ -60,6 +61,7 @@ interface TournamentBracketPanelProps {
   slug: string;
   bestOf: number;
   tournamentStatus: string;
+  tournamentMode?: string;
   isAdmin: boolean;
   catalog: {
     species: CatalogSpecies[];
@@ -84,6 +86,7 @@ export function TournamentBracketPanel({
   slug,
   bestOf,
   tournamentStatus,
+  tournamentMode = "SOLO",
   isAdmin,
   catalog,
   onTournamentUpdated,
@@ -511,6 +514,16 @@ export function TournamentBracketPanel({
                           )}
                         </div>
                       )}
+                      {tournamentMode === "TEAM" &&
+                        m.participantA &&
+                        m.participantB && (
+                          <TeamSubMatchPanel
+                            slug={slug}
+                            matchId={m.id}
+                            tournamentStatus={tournamentStatus}
+                            onUpdated={loadMatches}
+                          />
+                        )}
                     </div>
                   );
                 })}
@@ -530,7 +543,9 @@ export function TournamentBracketPanel({
             <thead className="border-b border-zinc-800 text-zinc-400 uppercase">
               <tr>
                 <th className="py-2 pr-3">#</th>
-                <th className="py-2 pr-3">Treinador</th>
+                <th className="py-2 pr-3">
+                  {tournamentMode === "TEAM" ? "Equipe" : "Treinador"}
+                </th>
                 {currentStage.groupCount && <th className="py-2 pr-3">Grupo</th>}
                 <th className="py-2 pr-3">Pts</th>
                 <th className="py-2 pr-3">V–D</th>
