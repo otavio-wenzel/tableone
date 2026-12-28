@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'2f34fc61599c16c210ba84d66d0247169692a6cd66819581ede73017bfe7e0ad'>;
+  StorageHashBase<'e0e20a992930b8e7183fd152f01c94fc3d36390b3a936cf9cb5757c81c5fce9d'>;
 export type ExecutionHash =
   ExecutionHashBase<'8951f199cdbe706547c8dcd028b7f301d3d77bf055fcac477d877959ce955402'>;
 export type ProfileHash =
@@ -326,20 +326,68 @@ type FieldTypeOverrides = {
       };
       readonly SavedShowSix: {
         readonly battleFormat: {
-          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly output:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
+          readonly input:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
         };
       };
       readonly ShowSixEntry: {
         readonly battleFormat: {
-          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly output:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
+          readonly input:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
         };
       };
       readonly SubMatch: {
         readonly battleFormat: {
-          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly output:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
+          readonly input:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
         };
         readonly status: {
           readonly output:
@@ -370,8 +418,24 @@ type FieldTypeOverrides = {
       };
       readonly Tournament: {
         readonly battleFormat: {
-          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly output:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
+          readonly input:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
         };
         readonly mode: { readonly output: 'SOLO' | 'TEAM'; readonly input: 'SOLO' | 'TEAM' };
         readonly registrationMode: {
@@ -409,8 +473,24 @@ type FieldTypeOverrides = {
       };
       readonly TournamentBoardConfig: {
         readonly battleFormat: {
-          readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-          readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+          readonly output:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
+          readonly input:
+            | 'GREAT'
+            | 'MEGA_GREAT'
+            | 'ULTRA'
+            | 'MEGA_ULTRA'
+            | 'MASTER'
+            | 'MEGA_MASTER'
+            | 'MASTER_PREMIER'
+            | 'LIMITED_CUP';
         };
       };
       readonly TournamentStage: {
@@ -481,20 +561,68 @@ type ColumnTypeOverrides = {
     };
     readonly SavedShowSix: {
       readonly battleFormat: {
-        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly output:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
+        readonly input:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
       };
     };
     readonly ShowSixEntry: {
       readonly battleFormat: {
-        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly output:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
+        readonly input:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
       };
     };
     readonly SubMatch: {
       readonly battleFormat: {
-        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly output:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
+        readonly input:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
       };
       readonly status: {
         readonly output:
@@ -515,8 +643,24 @@ type ColumnTypeOverrides = {
     };
     readonly Tournament: {
       readonly battleFormat: {
-        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly output:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
+        readonly input:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
       };
       readonly mode: { readonly output: 'SOLO' | 'TEAM'; readonly input: 'SOLO' | 'TEAM' };
       readonly registrationMode: {
@@ -553,8 +697,24 @@ type ColumnTypeOverrides = {
     };
     readonly TournamentBoardConfig: {
       readonly battleFormat: {
-        readonly output: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
-        readonly input: 'GREAT' | 'ULTRA' | 'MASTER' | 'LIMITED_CUP';
+        readonly output:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
+        readonly input:
+          | 'GREAT'
+          | 'MEGA_GREAT'
+          | 'ULTRA'
+          | 'MEGA_ULTRA'
+          | 'MASTER'
+          | 'MEGA_MASTER'
+          | 'MASTER_PREMIER'
+          | 'LIMITED_CUP';
       };
     };
     readonly TournamentStage: {
@@ -791,6 +951,7 @@ export namespace Models {
     name: FieldOutputTypes['public']['PokemonSpecies']['name'];
     shadowEligible: FieldOutputTypes['public']['PokemonSpecies']['shadowEligible'];
     spriteUrl: FieldOutputTypes['public']['PokemonSpecies']['spriteUrl'];
+    tags: FieldOutputTypes['public']['PokemonSpecies']['tags'];
     types: FieldOutputTypes['public']['PokemonSpecies']['types'];
     updatedAt: FieldOutputTypes['public']['PokemonSpecies']['updatedAt'];
     savedShowSixSlots: public_SavedShowSixPokemon[];
@@ -798,6 +959,8 @@ export namespace Models {
     readonly [RelationKeys]?: 'savedShowSixSlots' | 'showSixSlots';
   };
   export type public_SavedShowSix = {
+    allowedTags: FieldOutputTypes['public']['SavedShowSix']['allowedTags'];
+    bannedTags: FieldOutputTypes['public']['SavedShowSix']['bannedTags'];
     battleFormat: FieldOutputTypes['public']['SavedShowSix']['battleFormat'];
     createdAt: FieldOutputTypes['public']['SavedShowSix']['createdAt'];
     id: FieldOutputTypes['public']['SavedShowSix']['id'];
@@ -2232,6 +2395,16 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly tags: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', readonly []>;
+                  };
+                  readonly many: { readonly elementNullable: false };
+                };
                 readonly types: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -2266,6 +2439,26 @@ type ContractBase = Omit<
             };
             readonly SavedShowSix: {
               columns: {
+                readonly allowedTags: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', readonly []>;
+                  };
+                  readonly many: { readonly elementNullable: false };
+                };
+                readonly bannedTags: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', readonly []>;
+                  };
+                  readonly many: { readonly elementNullable: false };
+                };
                 readonly battleFormat: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -4097,7 +4290,16 @@ type ContractBase = Omit<
             };
             readonly BattleFormat: {
               readonly kind: 'valueSet';
-              readonly values: readonly ['GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP'];
+              readonly values: readonly [
+                'GREAT',
+                'MEGA_GREAT',
+                'ULTRA',
+                'MEGA_ULTRA',
+                'MASTER',
+                'MEGA_MASTER',
+                'MASTER_PREMIER',
+                'LIMITED_CUP',
+              ];
             };
             readonly BracketSide: {
               readonly kind: 'valueSet';
@@ -5409,6 +5611,11 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly tags: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+                readonly many: { readonly elementNullable: false };
+              };
               readonly types: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -5462,6 +5669,7 @@ type ContractBase = Omit<
                 readonly name: { readonly column: 'name' };
                 readonly shadowEligible: { readonly column: 'shadowEligible' };
                 readonly spriteUrl: { readonly column: 'spriteUrl' };
+                readonly tags: { readonly column: 'tags' };
                 readonly types: { readonly column: 'types' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };
@@ -5469,6 +5677,16 @@ type ContractBase = Omit<
           };
           readonly SavedShowSix: {
             readonly fields: {
+              readonly allowedTags: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+                readonly many: { readonly elementNullable: false };
+              };
+              readonly bannedTags: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+                readonly many: { readonly elementNullable: false };
+              };
               readonly battleFormat: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -5542,6 +5760,8 @@ type ContractBase = Omit<
               readonly table: 'SavedShowSix';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly allowedTags: { readonly column: 'allowedTags' };
+                readonly bannedTags: { readonly column: 'bannedTags' };
                 readonly battleFormat: { readonly column: 'battleFormat' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly id: { readonly column: 'id' };
@@ -7082,8 +7302,12 @@ type ContractBase = Omit<
             readonly codecId: 'pg/text@1';
             readonly members: readonly [
               { readonly name: 'GREAT'; readonly value: 'GREAT' },
+              { readonly name: 'MEGA_GREAT'; readonly value: 'MEGA_GREAT' },
               { readonly name: 'ULTRA'; readonly value: 'ULTRA' },
+              { readonly name: 'MEGA_ULTRA'; readonly value: 'MEGA_ULTRA' },
               { readonly name: 'MASTER'; readonly value: 'MASTER' },
+              { readonly name: 'MEGA_MASTER'; readonly value: 'MEGA_MASTER' },
+              { readonly name: 'MASTER_PREMIER'; readonly value: 'MASTER_PREMIER' },
               { readonly name: 'LIMITED_CUP'; readonly value: 'LIMITED_CUP' },
             ];
           };
@@ -7219,8 +7443,12 @@ type ContractBase = Omit<
           ];
           readonly BattleFormat: readonly [
             { readonly name: 'GREAT'; readonly value: 'GREAT' },
+            { readonly name: 'MEGA_GREAT'; readonly value: 'MEGA_GREAT' },
             { readonly name: 'ULTRA'; readonly value: 'ULTRA' },
+            { readonly name: 'MEGA_ULTRA'; readonly value: 'MEGA_ULTRA' },
             { readonly name: 'MASTER'; readonly value: 'MASTER' },
+            { readonly name: 'MEGA_MASTER'; readonly value: 'MEGA_MASTER' },
+            { readonly name: 'MASTER_PREMIER'; readonly value: 'MASTER_PREMIER' },
             { readonly name: 'LIMITED_CUP'; readonly value: 'LIMITED_CUP' },
           ];
           readonly BracketSide: readonly [

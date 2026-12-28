@@ -140,7 +140,7 @@ async function syncGameMaster() {
   const validPokemon = data.pokemon.filter((p) => {
     const tags = p.tags ?? [];
     if (tags.includes("shadow") || p.speciesId.endsWith("_shadow")) return false;
-    if (tags.includes("duplicate")) return false;
+    if (tags.includes("duplicate") || tags.includes("duplicateeuic")) return false;
     return true;
   });
 
@@ -176,6 +176,22 @@ async function syncGameMaster() {
     const spriteUrl = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${spriteId}.png`;
     const types = p.types.filter((t) => t !== "none");
 
+    const ALLOWED_SPECIES_TAGS = new Set([
+      "mega",
+      "legendary",
+      "mythical",
+      "ultrabeast",
+      "shadoweligible",
+      "regional",
+      "alolan",
+      "galarian",
+      "hisuian",
+      "paldean",
+      "starter",
+      "wildlegendary",
+    ]);
+    const cleanTags = [...new Set(tags.filter((t) => ALLOWED_SPECIES_TAGS.has(t)))];
+
     await db.orm.public.PokemonSpecies.upsert({
       create: {
         id: p.speciesId,
@@ -190,6 +206,7 @@ async function syncGameMaster() {
         chargedMoveIds,
         spriteUrl,
         isActive: true,
+        tags: cleanTags,
       },
       update: {
         dex: p.dex,
@@ -203,6 +220,7 @@ async function syncGameMaster() {
         chargedMoveIds,
         spriteUrl,
         isActive: true,
+        tags: cleanTags,
       },
       conflictOn: ["id"],
     });

@@ -143,12 +143,28 @@
                 "value": "GREAT"
               },
               {
+                "name": "MEGA_GREAT",
+                "value": "MEGA_GREAT"
+              },
+              {
                 "name": "ULTRA",
                 "value": "ULTRA"
               },
               {
+                "name": "MEGA_ULTRA",
+                "value": "MEGA_ULTRA"
+              },
+              {
                 "name": "MASTER",
                 "value": "MASTER"
+              },
+              {
+                "name": "MEGA_MASTER",
+                "value": "MEGA_MASTER"
+              },
+              {
+                "name": "MASTER_PREMIER",
+                "value": "MASTER_PREMIER"
               },
               {
                 "name": "LIMITED_CUP",
@@ -2230,6 +2246,16 @@
                   "kind": "scalar"
                 }
               },
+              "tags": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "types": {
                 "many": {
                   "elementNullable": false
@@ -2318,6 +2344,9 @@
                 "spriteUrl": {
                   "column": "spriteUrl"
                 },
+                "tags": {
+                  "column": "tags"
+                },
                 "types": {
                   "column": "types"
                 },
@@ -2331,6 +2360,26 @@
           },
           "SavedShowSix": {
             "fields": {
+              "allowedTags": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "bannedTags": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "battleFormat": {
                 "nullable": false,
                 "type": {
@@ -2436,6 +2485,12 @@
             },
             "storage": {
               "fields": {
+                "allowedTags": {
+                  "column": "allowedTags"
+                },
+                "bannedTags": {
+                  "column": "bannedTags"
+                },
                 "battleFormat": {
                   "column": "battleFormat"
                 },
@@ -6301,6 +6356,11 @@
                   "prefix": "PokemonSpecies_fastMoveIds_elem_not_null"
                 },
                 {
+                  "expression": "array_position(\"tags\", NULL) IS NULL",
+                  "name": "PokemonSpecies_tags_elem_not_null_aecbe9e2",
+                  "prefix": "PokemonSpecies_tags_elem_not_null"
+                },
+                {
                   "expression": "array_position(\"types\", NULL) IS NULL",
                   "name": "PokemonSpecies_types_elem_not_null_5125500c",
                   "prefix": "PokemonSpecies_types_elem_not_null"
@@ -6384,6 +6444,18 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "tags": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": []
+                  },
+                  "many": {
+                    "elementNullable": false
+                  },
+                  "nullable": false
+                },
                 "types": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -6430,12 +6502,46 @@
             "SavedShowSix": {
               "checks": [
                 {
-                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
-                  "name": "SavedShowSix_battleFormat_check_ef0b18d6",
+                  "expression": "array_position(\"allowedTags\", NULL) IS NULL",
+                  "name": "SavedShowSix_allowedTags_elem_not_null_1a411097",
+                  "prefix": "SavedShowSix_allowedTags_elem_not_null"
+                },
+                {
+                  "expression": "array_position(\"bannedTags\", NULL) IS NULL",
+                  "name": "SavedShowSix_bannedTags_elem_not_null_1542ff30",
+                  "prefix": "SavedShowSix_bannedTags_elem_not_null"
+                },
+                {
+                  "expression": "\"battleFormat\" IN ('GREAT', 'MEGA_GREAT', 'ULTRA', 'MEGA_ULTRA', 'MASTER', 'MEGA_MASTER', 'MASTER_PREMIER', 'LIMITED_CUP')",
+                  "name": "SavedShowSix_battleFormat_check_dfe339f5",
                   "prefix": "SavedShowSix_battleFormat_check"
                 }
               ],
               "columns": {
+                "allowedTags": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": []
+                  },
+                  "many": {
+                    "elementNullable": false
+                  },
+                  "nullable": false
+                },
+                "bannedTags": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": []
+                  },
+                  "many": {
+                    "elementNullable": false
+                  },
+                  "nullable": false
+                },
                 "battleFormat": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -6837,8 +6943,8 @@
             "ShowSixEntry": {
               "checks": [
                 {
-                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
-                  "name": "ShowSixEntry_battleFormat_check_ef0b18d6",
+                  "expression": "\"battleFormat\" IN ('GREAT', 'MEGA_GREAT', 'ULTRA', 'MEGA_ULTRA', 'MASTER', 'MEGA_MASTER', 'MASTER_PREMIER', 'LIMITED_CUP')",
+                  "name": "ShowSixEntry_battleFormat_check_dfe339f5",
                   "prefix": "ShowSixEntry_battleFormat_check"
                 }
               ],
@@ -7284,8 +7390,8 @@
             "SubMatch": {
               "checks": [
                 {
-                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
-                  "name": "SubMatch_battleFormat_check_ef0b18d6",
+                  "expression": "\"battleFormat\" IN ('GREAT', 'MEGA_GREAT', 'ULTRA', 'MEGA_ULTRA', 'MASTER', 'MEGA_MASTER', 'MASTER_PREMIER', 'LIMITED_CUP')",
+                  "name": "SubMatch_battleFormat_check_dfe339f5",
                   "prefix": "SubMatch_battleFormat_check"
                 },
                 {
@@ -7752,8 +7858,8 @@
             "Tournament": {
               "checks": [
                 {
-                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
-                  "name": "Tournament_battleFormat_check_ef0b18d6",
+                  "expression": "\"battleFormat\" IN ('GREAT', 'MEGA_GREAT', 'ULTRA', 'MEGA_ULTRA', 'MASTER', 'MEGA_MASTER', 'MASTER_PREMIER', 'LIMITED_CUP')",
+                  "name": "Tournament_battleFormat_check_dfe339f5",
                   "prefix": "Tournament_battleFormat_check"
                 },
                 {
@@ -8353,8 +8459,8 @@
             "TournamentBoardConfig": {
               "checks": [
                 {
-                  "expression": "\"battleFormat\" IN ('GREAT', 'ULTRA', 'MASTER', 'LIMITED_CUP')",
-                  "name": "TournamentBoardConfig_battleFormat_check_ef0b18d6",
+                  "expression": "\"battleFormat\" IN ('GREAT', 'MEGA_GREAT', 'ULTRA', 'MEGA_ULTRA', 'MASTER', 'MEGA_MASTER', 'MASTER_PREMIER', 'LIMITED_CUP')",
+                  "name": "TournamentBoardConfig_battleFormat_check_dfe339f5",
                   "prefix": "TournamentBoardConfig_battleFormat_check"
                 }
               ],
@@ -8902,8 +9008,12 @@
               "kind": "valueSet",
               "values": [
                 "GREAT",
+                "MEGA_GREAT",
                 "ULTRA",
+                "MEGA_ULTRA",
                 "MASTER",
+                "MEGA_MASTER",
+                "MASTER_PREMIER",
                 "LIMITED_CUP"
               ]
             },
@@ -9033,7 +9143,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "2f34fc61599c16c210ba84d66d0247169692a6cd66819581ede73017bfe7e0ad"
+    "storageHash": "e0e20a992930b8e7183fd152f01c94fc3d36390b3a936cf9cb5757c81c5fce9d"
   },
   "execution": {
     "executionHash": "8951f199cdbe706547c8dcd028b7f301d3d77bf055fcac477d877959ce955402",

@@ -64,6 +64,7 @@ model PokemonSpecies {
   dex               Int
   name              String
   types             String[]
+  tags              String[]           @default([])
   isRegional        Boolean            @default(false)
   shadowEligible    Boolean            @default(false)
   isMega            Boolean            @default(false)
@@ -153,8 +154,12 @@ enum AdminRole {
 
 enum BattleFormat {
   GREAT
+  MEGA_GREAT
   ULTRA
+  MEGA_ULTRA
   MASTER
+  MEGA_MASTER
+  MASTER_PREMIER
   LIMITED_CUP
 }
 
@@ -441,6 +446,8 @@ model SavedShowSix {
   playerId     Uuid
   name         String             // Ex: "GL Padrão", "Copa Mega"
   battleFormat BattleFormat       @default(GREAT)
+  allowedTags  String[]           @default([])
+  bannedTags   String[]           @default([])
   createdAt    DateTime           @default(now()) @onCreate(now())
   updatedAt    temporal.UpdatedAt
 
