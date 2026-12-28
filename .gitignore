@@ -19,6 +19,10 @@
 
 # production
 /build
+/dist
+
+# prisma (remover esta linha quando passar a versionar migrations para produção)
+migrations/app/refs/db.json
 
 # misc
 .DS_Store
@@ -39,6 +43,3 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
-node_modules/
-dist/
-.env

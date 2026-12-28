@@ -219,3 +219,38 @@ export async function awardLeaguePodium(leagueId: string) {
 
   return { awardedCount: top4.length };
 }
+
+/**
+ * Garante automaticamente que os jogadores participantes de um torneio vinculado
+ * a uma liga estejam registrados como participantes comunitários dessa liga.
+ */
+export async function ensureLeagueMembersForPlayers(
+  leagueId: string | null | undefined,
+  playerIds: readonly string[],
+  viaTournament = true
+) {
+  if (!leagueId || playerIds.length === 0) return;
+
+  const uniqueIds = [...new Set(playerIds)];
+  const existing = await db.orm.public.LeagueMember
+    .where({ leagueId })
+    .all();
+
+  const existingByPlayer = new Map(existing.map((m) => [m.playerId, m]));
+
+  for (const playerId of uniqueIds) {
+    const found = existingByPlayer.get(playerId);
+    if (!found) {
+      await db.orm.public.LeagueMember.create({
+        leagueId,
+        playerId,
+        viaTournament,
+      });
+    } else if (viaTournament && !found.viaTournament) {
+      // Promove conexão manual para vínculo permanente de torneio
+      await db.orm.public.LeagueMember
+        .where({ id: found.id })
+        .updateFirst({ viaTournament: true });
+    }
+  }
+}

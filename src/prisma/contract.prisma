@@ -20,6 +20,7 @@ model User {
   leagueAdmins     LeagueAdmin[]
   tournamentAdmins TournamentAdmin[]
   auditLogs        AuditLog[]
+  preferences  Json?
 }
 
 model Player {
@@ -42,6 +43,7 @@ model Player {
   chatMessages       TournamentChatMessage[]
   awards             Award[]
   savedTeams         SavedShowSix[]
+  leagueMemberships  LeagueMember[]
 
   subMatchesAsA SubMatch[] @relation("SubMatchPlayerA")
   subMatchesAsB SubMatch[] @relation("SubMatchPlayerB")
@@ -105,7 +107,8 @@ model PokemonMove {
 // ==========================================
 
 enum TeamRole {
-  CAPTAIN
+  MASTER
+  ADMIN
   MEMBER
 }
 
@@ -134,6 +137,7 @@ model TeamMember {
   teamId   Uuid
   playerId Uuid
   role     TeamRole     @default(MEMBER)
+  isCaptain Boolean      @default(false)
   status   InviteStatus @default(PENDING)
   joinedAt DateTime     @default(now()) @onCreate(now())
 
@@ -250,6 +254,7 @@ model League {
   tournaments Tournament[]
   standings   LeagueStanding[]
   awards      Award[]
+  members     LeagueMember[]
 }
 
 model LeagueAdmin {
@@ -262,6 +267,21 @@ model LeagueAdmin {
   user   User   @relation(fields: [userId], references: [id])
 
   @@unique([leagueId, userId])
+}
+
+model LeagueMember {
+  id            Uuid     @id @onCreate(uuid(7))
+  leagueId      Uuid
+  playerId      Uuid
+  viaTournament Boolean  @default(false)
+  joinedAt      DateTime @default(now()) @onCreate(now())
+
+  league League @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  player Player @relation(fields: [playerId], references: [id])
+
+  @@unique([leagueId, playerId])
+  @@index([leagueId])
+  @@index([playerId])
 }
 
 model LeagueStanding {

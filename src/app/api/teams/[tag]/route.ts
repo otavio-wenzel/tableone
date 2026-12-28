@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
-import { getTeamMemberRole } from "@/lib/teams";
+import { getSquadMembership, isSquadAdmin } from "@/lib/teams";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
 
 const teamActionSchema = z.discriminatedUnion("action", [
@@ -19,14 +19,33 @@ const teamActionSchema = z.discriminatedUnion("action", [
     action: z.literal("leave_team"),
   }),
   z.object({
+    action: z.literal("step_down_admin"),
+  }),
+  z.object({
     action: z.literal("remove_member"),
     playerId: z.string().uuid(),
+  }),
+  z.object({
+    action: z.literal("set_admin"),
+    playerId: z.string().uuid(),
+    makeAdmin: z.boolean(),
+  }),
+  z.object({
+    action: z.literal("transfer_master"),
+    newMasterPlayerId: z.string().uuid(),
   }),
   z.object({
     action: z.literal("transfer_captain"),
     newCaptainPlayerId: z.string().uuid(),
   }),
 ]);
+
+function getMemberSortPriority(m: { role: string; isCaptain: boolean }): number {
+  if (m.role === "MASTER") return 0;
+  if (m.role === "ADMIN") return 1;
+  if (m.isCaptain) return 2;
+  return 3;
+}
 
 export async function GET(
   _request: Request,
@@ -39,7 +58,7 @@ export async function GET(
     const team = await db.orm.public.Team.where({ tag: upperTag }).first();
     if (!team || team.deletedAt) {
       return NextResponse.json(
-        { error: "Equipe não encontrada." },
+        { error: "Esquadrão não encontrado." },
         { status: 404 }
       );
     }
@@ -102,25 +121,34 @@ export async function GET(
 
     const acceptedMembers = membersRaw
       .filter((m) => m.status === "ACCEPTED")
-      .sort((a, b) => (a.role === "CAPTAIN" ? -1 : b.role === "CAPTAIN" ? 1 : 0))
+      .sort((a, b) => {
+        const diff = getMemberSortPriority(a) - getMemberSortPriority(b);
+        if (diff !== 0) return diff;
+        if (a.isCaptain !== b.isCaptain) return a.isCaptain ? -1 : 1;
+        return a.joinedAt.getTime() - b.joinedAt.getTime();
+      })
       .map((m) => ({
         playerId: m.playerId,
         displayNick: playerById[m.playerId]?.displayNick ?? "Treinador",
         role: m.role,
+        isCaptain: m.isCaptain,
         joinedAt: m.joinedAt,
         bestAward: bestAwards[m.playerId] ?? null,
       }));
 
-    const pendingInvites =
-      myMembership?.role === "CAPTAIN" && myMembership.status === "ACCEPTED"
-        ? membersRaw
-            .filter((m) => m.status === "PENDING")
-            .map((m) => ({
-              playerId: m.playerId,
-              displayNick: playerById[m.playerId]?.displayNick ?? "Treinador",
-              joinedAt: m.joinedAt,
-            }))
-        : [];
+    const viewerIsAcceptedAdmin =
+      myMembership?.status === "ACCEPTED" &&
+      (myMembership.role === "MASTER" || myMembership.role === "ADMIN");
+
+    const pendingInvites = viewerIsAcceptedAdmin
+      ? membersRaw
+          .filter((m) => m.status === "PENDING")
+          .map((m) => ({
+            playerId: m.playerId,
+            displayNick: playerById[m.playerId]?.displayNick ?? "Treinador",
+            joinedAt: m.joinedAt,
+          }))
+      : [];
 
     const history = participations
       .map((p) => {
@@ -149,6 +177,8 @@ export async function GET(
       viewer: {
         authenticated: Boolean(session),
         role: myMembership?.status === "ACCEPTED" ? myMembership.role : null,
+        isCaptain:
+          myMembership?.status === "ACCEPTED" ? myMembership.isCaptain : false,
         hasPendingInvite: myMembership?.status === "PENDING",
       },
       stats: {
@@ -163,7 +193,7 @@ export async function GET(
   } catch (err) {
     console.error("Erro em GET /api/teams/[tag]:", err);
     return NextResponse.json(
-      { error: "Erro ao carregar equipe." },
+      { error: "Erro ao carregar esquadrão." },
       { status: 500 }
     );
   }
@@ -186,7 +216,7 @@ export async function POST(
 
     if (!team || team.deletedAt) {
       return NextResponse.json(
-        { error: "Equipe não encontrada." },
+        { error: "Esquadrão não encontrado." },
         { status: 404 }
       );
     }
@@ -205,7 +235,11 @@ export async function POST(
     // 1. RESPONDER CONVITE
     if (d.action === "respond_invite") {
       const invite = await db.orm.public.TeamMember
-        .where({ teamId: team.id, playerId: session.player.id, status: "PENDING" })
+        .where({
+          teamId: team.id,
+          playerId: session.player.id,
+          status: "PENDING",
+        })
         .first();
 
       if (!invite) {
@@ -222,52 +256,292 @@ export async function POST(
       return NextResponse.json({
         ok: true,
         message: d.accept
-          ? `Você agora faz parte da equipe [${team.tag}] ${team.name}!`
+          ? `Você agora faz parte do esquadrão [${team.tag}] ${team.name}!`
           : "Convite recusado.",
       });
     }
 
-    // 2. SAIR DA EQUIPE
+    // 2. SAIR DO ESQUADRÃO
     if (d.action === "leave_team") {
       const membership = await db.orm.public.TeamMember
-        .where({ teamId: team.id, playerId: session.player.id, status: "ACCEPTED" })
+        .where({
+          teamId: team.id,
+          playerId: session.player.id,
+          status: "ACCEPTED",
+        })
         .first();
 
       if (!membership) {
         return NextResponse.json(
-          { error: "Você não faz parte desta equipe." },
+          { error: "Você não faz parte deste esquadrão." },
           { status: 404 }
         );
       }
 
-      if (membership.role === "CAPTAIN") {
-        const others = await db.orm.public.TeamMember
-          .where({ teamId: team.id, status: "ACCEPTED" })
-          .all();
-        if (others.length > 1) {
-          return NextResponse.json(
-            {
-              error:
-                "Transfira a capitania para outro membro antes de sair da equipe.",
-            },
-            { status: 409 }
-          );
+      const activeMembers = await db.orm.public.TeamMember
+        .where({ teamId: team.id, status: "ACCEPTED" })
+        .all();
+
+      if (membership.role === "MASTER" && activeMembers.length > 1) {
+        return NextResponse.json(
+          {
+            error:
+              "Transfira o cargo de Master para outro membro antes de sair do esquadrão.",
+          },
+          { status: 409 }
+        );
+      }
+
+      // Se era Capitão (sem ser Master), transfere a capitania automaticamente para o Master
+      if (membership.isCaptain && membership.role !== "MASTER") {
+        const masterMember = activeMembers.find(
+          (m) => m.role === "MASTER" && m.id !== membership.id
+        );
+        if (masterMember) {
+          await db.orm.public.TeamMember
+            .where({ id: masterMember.id })
+            .updateFirst({ isCaptain: true });
         }
       }
 
       await db.orm.public.TeamMember.where({ id: membership.id }).deleteFirst();
-      return NextResponse.json({ ok: true, message: "Você saiu da equipe." });
+      return NextResponse.json({
+        ok: true,
+        message: "Você saiu do esquadrão.",
+      });
     }
 
-    // AÇÕES EXCLUSIVAS DO CAPITÃO
-    const myRole = await getTeamMemberRole(team.id, session.player.id);
-    if (myRole !== "CAPTAIN") {
+    // A partir daqui, o usuário precisa ser membro ativo do esquadrão
+    const myMembership = await getSquadMembership(team.id, session.player.id);
+    if (!myMembership) {
       return NextResponse.json(
-        { error: "Apenas o capitão da equipe pode executar esta ação." },
+        { error: "Você não tem permissão neste esquadrão." },
         { status: 403 }
       );
     }
 
+    // 3. DEIXAR DE SER ADMIN (QUALQUER ADMIN QUE NÃO SEJA MASTER)
+    if (d.action === "step_down_admin") {
+      if (myMembership.role === "MASTER") {
+        return NextResponse.json(
+          {
+            error:
+              "O Master precisa transferir o cargo antes de deixar a administração.",
+          },
+          { status: 409 }
+        );
+      }
+      if (myMembership.role !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Você não possui cargo de Admin neste esquadrão." },
+          { status: 400 }
+        );
+      }
+
+      await db.orm.public.TeamMember
+        .where({ id: myMembership.id })
+        .updateFirst({ role: "MEMBER" });
+
+      await db.orm.public.AuditLog.create({
+        actorUserId: session.user.id,
+        entityType: "TEAM",
+        entityId: team.id,
+        action: "STEP_DOWN_SQUAD_ADMIN",
+        payload: { playerId: session.player.id },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: "Você deixou o cargo de Admin deste esquadrão.",
+      });
+    }
+
+    // 4. TRANSFERIR CAPITANIA (MASTER OU ATUAL CAPITÃO)
+    if (d.action === "transfer_captain") {
+      if (myMembership.role !== "MASTER" && !myMembership.isCaptain) {
+        return NextResponse.json(
+          {
+            error:
+              "Apenas o Master ou o Capitão atual pode transferir a capitania.",
+          },
+          { status: 403 }
+        );
+      }
+
+      const targetMember = await db.orm.public.TeamMember
+        .where({
+          teamId: team.id,
+          playerId: d.newCaptainPlayerId,
+          status: "ACCEPTED",
+        })
+        .first();
+
+      if (!targetMember) {
+        return NextResponse.json(
+          { error: "O novo capitão precisa ser um membro ativo do esquadrão." },
+          { status: 404 }
+        );
+      }
+
+      if (targetMember.isCaptain) {
+        return NextResponse.json({
+          ok: true,
+          message: "Este membro já é o capitão do esquadrão.",
+        });
+      }
+
+      const currentCaptains = await db.orm.public.TeamMember
+        .where({ teamId: team.id, isCaptain: true })
+        .all();
+
+      for (const cap of currentCaptains) {
+        await db.orm.public.TeamMember
+          .where({ id: cap.id })
+          .updateFirst({ isCaptain: false });
+      }
+
+      await db.orm.public.TeamMember
+        .where({ id: targetMember.id })
+        .updateFirst({ isCaptain: true });
+
+      await db.orm.public.AuditLog.create({
+        actorUserId: session.user.id,
+        entityType: "TEAM",
+        entityId: team.id,
+        action: "TRANSFER_SQUAD_CAPTAIN",
+        payload: { newCaptainPlayerId: d.newCaptainPlayerId },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: "Capitania transferida com sucesso!",
+      });
+    }
+
+    // 5. PROMOVER / REBAIXAR ADMIN (EXCLUSIVO MASTER)
+    if (d.action === "set_admin") {
+      if (myMembership.role !== "MASTER") {
+        return NextResponse.json(
+          { error: "Apenas o Master pode gerenciar cargos de Admin." },
+          { status: 403 }
+        );
+      }
+
+      if (d.playerId === session.player.id) {
+        return NextResponse.json(
+          { error: "Não é possível alterar o próprio cargo por esta ação." },
+          { status: 400 }
+        );
+      }
+
+      const targetMember = await db.orm.public.TeamMember
+        .where({
+          teamId: team.id,
+          playerId: d.playerId,
+          status: "ACCEPTED",
+        })
+        .first();
+
+      if (!targetMember) {
+        return NextResponse.json(
+          { error: "Membro ativo não encontrado no esquadrão." },
+          { status: 404 }
+        );
+      }
+
+      if (targetMember.role === "MASTER") {
+        return NextResponse.json(
+          { error: "Não é possível alterar o cargo de outro Master." },
+          { status: 409 }
+        );
+      }
+
+      const nextRole = d.makeAdmin ? "ADMIN" : "MEMBER";
+      await db.orm.public.TeamMember
+        .where({ id: targetMember.id })
+        .updateFirst({ role: nextRole });
+
+      await db.orm.public.AuditLog.create({
+        actorUserId: session.user.id,
+        entityType: "TEAM",
+        entityId: team.id,
+        action: d.makeAdmin ? "GRANT_SQUAD_ADMIN" : "REVOKE_SQUAD_ADMIN",
+        payload: { targetPlayerId: d.playerId },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: d.makeAdmin
+          ? "Membro promovido a Admin do esquadrão."
+          : "Cargo de Admin removido do membro.",
+      });
+    }
+
+    // 6. TRANSFERIR MASTER (EXCLUSIVO MASTER)
+    if (d.action === "transfer_master") {
+      if (myMembership.role !== "MASTER") {
+        return NextResponse.json(
+          { error: "Apenas o Master atual pode transferir o cargo de Master." },
+          { status: 403 }
+        );
+      }
+
+      if (d.newMasterPlayerId === session.player.id) {
+        return NextResponse.json(
+          { error: "Você já é o Master deste esquadrão." },
+          { status: 400 }
+        );
+      }
+
+      const targetMember = await db.orm.public.TeamMember
+        .where({
+          teamId: team.id,
+          playerId: d.newMasterPlayerId,
+          status: "ACCEPTED",
+        })
+        .first();
+
+      if (!targetMember) {
+        return NextResponse.json(
+          { error: "O novo Master precisa ser um membro ativo do esquadrão." },
+          { status: 404 }
+        );
+      }
+
+      await db.orm.public.TeamMember
+        .where({ id: myMembership.id })
+        .updateFirst({ role: "ADMIN" });
+
+      await db.orm.public.TeamMember
+        .where({ id: targetMember.id })
+        .updateFirst({ role: "MASTER" });
+
+      await db.orm.public.AuditLog.create({
+        actorUserId: session.user.id,
+        entityType: "TEAM",
+        entityId: team.id,
+        action: "TRANSFER_SQUAD_MASTER",
+        payload: {
+          previousMasterPlayerId: session.player.id,
+          newMasterPlayerId: d.newMasterPlayerId,
+        },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: "Cargo de Master transferido com sucesso!",
+      });
+    }
+
+    // AÇÕES DE GESTÃO DE MEMBROS (MASTER E ADMIN)
+    if (!isSquadAdmin(myMembership)) {
+      return NextResponse.json(
+        { error: "Apenas Master ou Admin do esquadrão pode executar esta ação." },
+        { status: 403 }
+      );
+    }
+
+    // 7. CONVIDAR JOGADOR
     if (d.action === "invite_player") {
       const targetPlayer = await db.orm.public.Player
         .where({ normalizedNick: normalizeNick(d.nick) })
@@ -289,82 +563,112 @@ export async function POST(
       if (existing) {
         if (existing.status === "ACCEPTED") {
           return NextResponse.json(
-            { error: `${targetPlayer.displayNick} já faz parte da equipe.` },
+            { error: `${targetPlayer.displayNick} já faz parte do esquadrão.` },
             { status: 409 }
           );
         }
         if (existing.status === "PENDING") {
           return NextResponse.json(
-            { error: `Já existe um convite pendente para ${targetPlayer.displayNick}.` },
+            {
+              error: `Já existe um convite pendente para ${targetPlayer.displayNick}.`,
+            },
             { status: 409 }
           );
         }
 
         await db.orm.public.TeamMember
           .where({ id: existing.id })
-          .updateFirst({ status: "PENDING", role: "MEMBER" });
+          .updateFirst({ status: "PENDING", role: "MEMBER", isCaptain: false });
       } else {
         await db.orm.public.TeamMember.create({
           teamId: team.id,
           playerId: targetPlayer.id,
           role: "MEMBER",
+          isCaptain: false,
           status: "PENDING",
         });
       }
 
+      await db.orm.public.AuditLog.create({
+        actorUserId: session.user.id,
+        entityType: "TEAM",
+        entityId: team.id,
+        action: "INVITE_SQUAD_MEMBER",
+        payload: { targetPlayerId: targetPlayer.id, nick: targetPlayer.displayNick },
+      });
+
       return NextResponse.json(
-        { ok: true, message: `Convite enviado para ${targetPlayer.displayNick}!` },
+        {
+          ok: true,
+          message: `Convite enviado para ${targetPlayer.displayNick}!`,
+        },
         { status: 201 }
       );
     }
 
-    if (d.action === "remove_member") {
-      if (d.playerId === session.player.id) {
-        return NextResponse.json(
-          { error: "Use a opção 'Sair da equipe' para remover a si mesmo." },
-          { status: 400 }
-        );
-      }
-
-      await db.orm.public.TeamMember
-        .where({ teamId: team.id, playerId: d.playerId })
-        .deleteAll();
-
-      return NextResponse.json({ ok: true, message: "Membro/convite removido." });
+    // 8. REMOVER MEMBRO OU CANCELAR CONVITE
+    if (d.playerId === session.player.id) {
+      return NextResponse.json(
+        { error: "Use a opção 'Sair do esquadrão' para remover a si mesmo." },
+        { status: 400 }
+      );
     }
 
-    // transfer_captain
-    const targetMember = await db.orm.public.TeamMember
-      .where({
-        teamId: team.id,
-        playerId: d.newCaptainPlayerId,
-        status: "ACCEPTED",
-      })
+    const targetRow = await db.orm.public.TeamMember
+      .where({ teamId: team.id, playerId: d.playerId })
       .first();
 
-    if (!targetMember) {
+    if (!targetRow) {
       return NextResponse.json(
-        { error: "O novo capitão precisa ser um membro ativo da equipe." },
+        { error: "Membro ou convite não encontrado." },
         { status: 404 }
       );
     }
 
-    await db.orm.public.TeamMember
-      .where({ teamId: team.id, playerId: session.player.id })
-      .updateFirst({ role: "MEMBER" });
+    if (targetRow.role === "MASTER") {
+      return NextResponse.json(
+        { error: "O Master do esquadrão não pode ser removido." },
+        { status: 403 }
+      );
+    }
 
-    await db.orm.public.TeamMember
-      .where({ id: targetMember.id })
-      .updateFirst({ role: "CAPTAIN" });
+    if (myMembership.role === "ADMIN" && targetRow.role === "ADMIN") {
+      return NextResponse.json(
+        { error: "Apenas o Master pode remover outro Admin do esquadrão." },
+        { status: 403 }
+      );
+    }
+
+    // Se o membro removido era o Capitão, devolve a capitania ao Master
+    if (targetRow.status === "ACCEPTED" && targetRow.isCaptain) {
+      const masterRow = await db.orm.public.TeamMember
+        .where({ teamId: team.id, role: "MASTER", status: "ACCEPTED" })
+        .first();
+      if (masterRow) {
+        await db.orm.public.TeamMember
+          .where({ id: masterRow.id })
+          .updateFirst({ isCaptain: true });
+      }
+    }
+
+    await db.orm.public.TeamMember.where({ id: targetRow.id }).deleteFirst();
+
+    await db.orm.public.AuditLog.create({
+      actorUserId: session.user.id,
+      entityType: "TEAM",
+      entityId: team.id,
+      action: "REMOVE_SQUAD_MEMBER",
+      payload: { removedPlayerId: d.playerId, previousStatus: targetRow.status },
+    });
 
     return NextResponse.json({
       ok: true,
-      message: "Capitania transferida com sucesso!",
+      message: "Membro/convite removido.",
     });
   } catch (err) {
     console.error("Erro em POST /api/teams/[tag]:", err);
     return NextResponse.json(
-      { error: "Erro interno ao atualizar equipe." },
+      { error: "Erro interno ao atualizar esquadrão." },
       { status: 500 }
     );
   }

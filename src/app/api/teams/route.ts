@@ -47,8 +47,12 @@ export async function GET(request: Request) {
       if (m.status === "ACCEPTED") {
         acceptedCountByTeam[m.teamId] =
           (acceptedCountByTeam[m.teamId] ?? 0) + 1;
-        if (session && m.playerId === session.player.id && m.role === "CAPTAIN") {
-          myCaptainTeamIds.add(m.teamId);
+        if (
+            session &&
+            m.playerId === session.player.id &&
+            (m.isCaptain || m.role === "MASTER" || m.role === "ADMIN")
+            ) {
+            myCaptainTeamIds.add(m.teamId);
         }
       } else if (
         session &&
@@ -75,7 +79,12 @@ export async function GET(request: Request) {
     // Quando captain=1, inclui também a lista de membros aceitos para facilitar a inscrição no torneio
     let membersByTeam: Record<
       string,
-      Array<{ playerId: string; displayNick: string; role: string }>
+      Array<{
+        playerId: string;
+        displayNick: string;
+        role: string;
+        isCaptain: boolean;
+      }>
     > = {};
 
     if (captainOnly && filteredTeams.length > 0) {
@@ -97,6 +106,7 @@ export async function GET(request: Request) {
           playerId: m.playerId,
           displayNick: nickById[m.playerId] ?? "Treinador",
           role: m.role,
+          isCaptain: m.isCaptain,
         });
       }
     }
@@ -159,10 +169,11 @@ export async function POST(request: Request) {
     });
 
     await db.orm.public.TeamMember.create({
-      teamId: created.id,
-      playerId: session.player.id,
-      role: "CAPTAIN",
-      status: "ACCEPTED",
+        teamId: created.id,
+        playerId: session.player.id,
+        role: "MASTER",
+        isCaptain: true,
+        status: "ACCEPTED",
     });
 
     await db.orm.public.AuditLog.create({

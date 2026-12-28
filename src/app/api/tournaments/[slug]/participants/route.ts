@@ -5,7 +5,8 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
 import { validateShowSixTeam } from "@/lib/show-six";
 import { getTournamentAdminRole } from "@/lib/tournaments";
-import { getTeamMemberRole } from "@/lib/teams";
+import { getSquadMembership, canManageSquadCompetition } from "@/lib/teams";
+import { ensureLeagueMembersForPlayers } from "@/lib/leagues";
 
 const selfSignupSchema = z.object({
   action: z.literal("self_signup"),
@@ -84,7 +85,10 @@ export async function POST(
     ) {
       if (tournament.mode === "TEAM") {
         return NextResponse.json(
-          { error: "Este torneio é por equipes. Inscreva sua equipe pelo painel de capitão." },
+          {
+            error:
+              "Este torneio é por esquadrões. Inscreva seu esquadrão pelo painel de capitão/admin.",
+          },
           { status: 400 }
         );
       }
@@ -106,7 +110,7 @@ export async function POST(
       const alreadyIn = existingParticipants.some(
         (p) => p.playerId === session.player.id
       );
-      
+
       if (alreadyIn) {
         return NextResponse.json(
           { error: "Você já está inscrito neste torneio." },
@@ -257,9 +261,19 @@ export async function POST(
         );
       }
 
+      // Conecta automaticamente o jogador à liga comunitária vinculada (se houver)
+      await ensureLeagueMembersForPlayers(
+        tournament.leagueId,
+        [session.player.id],
+        true
+      );
+
       return NextResponse.json({ ok: true }, { status: 201 });
     }
 
+    // =====================================================
+    // FLUXO 2: INSCRIÇÃO DE ESQUADRÃO (CAPITÃO / ADMIN / MASTER)
+    // =====================================================
     if (parsed.data.action === "team_signup") {
       if (tournament.mode !== "TEAM") {
         return NextResponse.json(
@@ -276,21 +290,22 @@ export async function POST(
 
       const teamId = parsed.data.teamId;
 
-      const teamRole = await getTeamMemberRole(teamId, session.player.id);
-      if (teamRole !== "CAPTAIN") {
+      const membership = await getSquadMembership(teamId, session.player.id);
+      if (!canManageSquadCompetition(membership)) {
         return NextResponse.json(
-          { error: "Apenas o capitão pode inscrever a equipe no torneio." },
+          {
+            error:
+              "Apenas o capitão ou admin do esquadrão pode inscrevê-lo no torneio.",
+          },
           { status: 403 }
         );
       }
 
-      const alreadyIn = existingParticipants.some(
-        (p) => p.teamId === teamId
-      );
-      
+      const alreadyIn = existingParticipants.some((p) => p.teamId === teamId);
+
       if (alreadyIn) {
         return NextResponse.json(
-          { error: "Esta equipe já está inscrita no torneio." },
+          { error: "Este esquadrão já está inscrito no torneio." },
           { status: 409 }
         );
       }
@@ -300,7 +315,7 @@ export async function POST(
         existingParticipants.length >= tournament.maxParticipants
       ) {
         return NextResponse.json(
-          { error: "Este torneio já atingiu o limite máximo de equipes." },
+          { error: "Este torneio já atingiu o limite máximo de esquadrões." },
           { status: 409 }
         );
       }
@@ -326,7 +341,10 @@ export async function POST(
       for (const pid of uniqueRoster) {
         if (!acceptedSet.has(pid)) {
           return NextResponse.json(
-            { error: "Todos os jogadores escalados precisam ser membros ativos da equipe." },
+            {
+              error:
+                "Todos os jogadores escalados precisam ser membros ativos do esquadrão.",
+            },
             { status: 400 }
           );
         }
@@ -345,11 +363,18 @@ export async function POST(
         }))
       );
 
+      // Conecta automaticamente todos os jogadores do elenco à liga vinculada (se houver)
+      await ensureLeagueMembersForPlayers(
+        tournament.leagueId,
+        uniqueRoster,
+        true
+      );
+
       return NextResponse.json({ ok: true }, { status: 201 });
     }
 
     // =====================================================
-    // FLUXO 2: INSCRIÇÃO MANUAL PELO ADMIN (COM OU SEM CONTA)
+    // FLUXO 3: INSCRIÇÃO MANUAL PELO ADMIN (COM OU SEM CONTA)
     // =====================================================
     const role = await getTournamentAdminRole(tournament.id, session.user.id);
     if (!role) {
@@ -359,9 +384,15 @@ export async function POST(
       );
     }
 
-    if (tournament.status !== "DRAFT" && tournament.status !== "REGISTRATION_OPEN") {
+    if (
+      tournament.status !== "DRAFT" &&
+      tournament.status !== "REGISTRATION_OPEN"
+    ) {
       return NextResponse.json(
-        { error: "Não é possível adicionar participantes após o início do torneio." },
+        {
+          error:
+            "Não é possível adicionar participantes após o início do torneio.",
+        },
         { status: 409 }
       );
     }
@@ -373,6 +404,7 @@ export async function POST(
     );
 
     const added: string[] = [];
+    const addedPlayerIds: string[] = [];
     const skipped: string[] = [];
 
     for (const rawNick of parsed.data.nicks) {
@@ -421,6 +453,15 @@ export async function POST(
 
       existingPlayerIds.add(player.id);
       added.push(player.displayNick);
+      addedPlayerIds.push(player.id);
+    }
+
+    if (addedPlayerIds.length > 0) {
+      await ensureLeagueMembersForPlayers(
+        tournament.leagueId,
+        addedPlayerIds,
+        true
+      );
     }
 
     return NextResponse.json({ ok: true, added, skipped }, { status: 201 });
@@ -452,9 +493,15 @@ export async function DELETE(
       );
     }
 
-    if (tournament.status !== "DRAFT" && tournament.status !== "REGISTRATION_OPEN") {
+    if (
+      tournament.status !== "DRAFT" &&
+      tournament.status !== "REGISTRATION_OPEN"
+    ) {
       return NextResponse.json(
-        { error: "Não é possível remover inscrições após o início do torneio." },
+        {
+          error:
+            "Não é possível remover inscrições após o início do torneio.",
+        },
         { status: 409 }
       );
     }

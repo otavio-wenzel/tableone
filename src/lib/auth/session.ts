@@ -80,6 +80,7 @@ export async function getCurrentUser() {
     user: {
       id: user.id,
       email: user.email,
+      preferences: user.preferences,
     },
     player: {
       id: player.id,

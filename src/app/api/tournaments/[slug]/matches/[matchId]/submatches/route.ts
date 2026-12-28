@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
-import { getTeamMemberRole } from "@/lib/teams";
+import { getSquadMembership, canManageSquadCompetition } from "@/lib/teams";
 import { type BattleFormatCode } from "@/lib/battle-formats";
 
 const setLineupSchema = z.discriminatedUnion("action", [
@@ -85,10 +85,10 @@ export async function GET(
         ? db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
         : Promise.resolve([]),
       session && pA?.teamId
-        ? getTeamMemberRole(pA.teamId, session.player.id)
+        ? getSquadMembership(pA.teamId, session.player.id)
         : Promise.resolve(null),
       session && pB?.teamId
-        ? getTeamMemberRole(pB.teamId, session.player.id)
+        ? getSquadMembership(pB.teamId, session.player.id)
         : Promise.resolve(null),
     ]);
 
@@ -113,7 +113,7 @@ export async function GET(
       matchId: match.id,
       bestOf: tournament.bestOf,
       teamLineupMode: tournament.teamLineupMode ?? "CAPTAIN",
-      canManageLineup: Boolean(adminRole || roleA === "CAPTAIN" || roleB === "CAPTAIN"),
+      canManageLineup: Boolean(adminRole || canManageSquadCompetition(roleA) || canManageSquadCompetition(roleB)),
       isAdmin: Boolean(adminRole),
       myPlayerId: session?.player.id ?? null,
       boards,
@@ -192,14 +192,14 @@ export async function POST(
 
     const [roleA, roleB] = await Promise.all([
       pA?.teamId
-        ? getTeamMemberRole(pA.teamId, session.player.id)
+        ? getSquadMembership(pA.teamId, session.player.id)
         : Promise.resolve(null),
       pB?.teamId
-        ? getTeamMemberRole(pB.teamId, session.player.id)
+        ? getSquadMembership(pB.teamId, session.player.id)
         : Promise.resolve(null),
     ]);
 
-    if (!adminRole && roleA !== "CAPTAIN" && roleB !== "CAPTAIN") {
+    if (!adminRole && !canManageSquadCompetition(roleA) && !canManageSquadCompetition(roleB)) {
       return NextResponse.json(
         { error: "Apenas capitães ou administradores podem definir a escalação." },
         { status: 403 }

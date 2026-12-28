@@ -1,15 +1,37 @@
 import { db } from "@/prisma/db";
 
-export async function getTeamMemberRole(
+export interface SquadMembership {
+  id: string;
+  role: "MASTER" | "ADMIN" | "MEMBER";
+  isCaptain: boolean;
+}
+
+export async function getSquadMembership(
   teamId: string,
   playerId: string
-): Promise<"CAPTAIN" | "MEMBER" | null> {
+): Promise<SquadMembership | null> {
   const row = await db.orm.public.TeamMember
     .where({ teamId, playerId, status: "ACCEPTED" })
     .first();
 
   if (!row) return null;
-  return row.role;
+  return {
+    id: row.id,
+    role: row.role,
+    isCaptain: row.isCaptain,
+  };
+}
+
+/** Pode administrar o esquadrão no Modo Organização (convidar, remover membros, etc.) */
+export function isSquadAdmin(m: SquadMembership | null): boolean {
+  return Boolean(m && (m.role === "MASTER" || m.role === "ADMIN"));
+}
+
+/** Pode inscrever o esquadrão em torneios e escalar mesas */
+export function canManageSquadCompetition(m: SquadMembership | null): boolean {
+  return Boolean(
+    m && (m.isCaptain || m.role === "MASTER" || m.role === "ADMIN")
+  );
 }
 
 /**

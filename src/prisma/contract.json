@@ -20,6 +20,10 @@
       "model": "LeagueAdmin",
       "namespace": "public"
     },
+    "LeagueMember": {
+      "model": "LeagueMember",
+      "namespace": "public"
+    },
     "LeagueStanding": {
       "model": "LeagueStanding",
       "namespace": "public"
@@ -380,8 +384,12 @@
             "codecId": "pg/text@1",
             "members": [
               {
-                "name": "CAPTAIN",
-                "value": "CAPTAIN"
+                "name": "MASTER",
+                "value": "MASTER"
+              },
+              {
+                "name": "ADMIN",
+                "value": "ADMIN"
               },
               {
                 "name": "MEMBER",
@@ -785,6 +793,21 @@
                   "namespace": "public"
                 }
               },
+              "members": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "leagueId"
+                  ]
+                },
+                "to": {
+                  "model": "LeagueMember",
+                  "namespace": "public"
+                }
+              },
               "standings": {
                 "cardinality": "1:N",
                 "on": {
@@ -935,6 +958,103 @@
               },
               "namespaceId": "public",
               "table": "LeagueAdmin"
+            }
+          },
+          "LeagueMember": {
+            "fields": {
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "joinedAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "leagueId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "playerId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
+              "viaTournament": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "league": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "leagueId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "League",
+                  "namespace": "public"
+                }
+              },
+              "player": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "playerId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Player",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "id": {
+                  "column": "id"
+                },
+                "joinedAt": {
+                  "column": "joinedAt"
+                },
+                "leagueId": {
+                  "column": "leagueId"
+                },
+                "playerId": {
+                  "column": "playerId"
+                },
+                "viaTournament": {
+                  "column": "viaTournament"
+                }
+              },
+              "namespaceId": "public",
+              "table": "LeagueMember"
             }
           },
           "LeagueStanding": {
@@ -1771,6 +1891,21 @@
                 },
                 "to": {
                   "model": "TournamentChatMessage",
+                  "namespace": "public"
+                }
+              },
+              "leagueMemberships": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "playerId"
+                  ]
+                },
+                "to": {
+                  "model": "LeagueMember",
                   "namespace": "public"
                 }
               },
@@ -3611,6 +3746,13 @@
                   "kind": "scalar"
                 }
               },
+              "isCaptain": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "joinedAt": {
                 "nullable": false,
                 "type": {
@@ -3700,6 +3842,9 @@
               "fields": {
                 "id": {
                   "column": "id"
+                },
+                "isCaptain": {
+                  "column": "isCaptain"
                 },
                 "joinedAt": {
                   "column": "joinedAt"
@@ -4918,6 +5063,13 @@
                   "kind": "scalar"
                 }
               },
+              "preferences": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/json@1",
+                  "kind": "scalar"
+                }
+              },
               "updatedAt": {
                 "nullable": false,
                 "type": {
@@ -5005,6 +5157,9 @@
                 },
                 "passwordHash": {
                   "column": "passwordHash"
+                },
+                "preferences": {
+                  "column": "preferences"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -5478,6 +5633,118 @@
                   "columns": [
                     "leagueId",
                     "userId"
+                  ]
+                }
+              ]
+            },
+            "LeagueMember": {
+              "columns": {
+                "id": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "joinedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "leagueId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "playerId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "viaTournament": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "LeagueMember_leagueId_idx_1296e985"
+                  },
+                  "onDelete": "cascade",
+                  "source": {
+                    "columns": [
+                      "leagueId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "LeagueMember"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "League"
+                  }
+                },
+                {
+                  "index": {
+                    "name": "LeagueMember_playerId_idx_710cf1aa"
+                  },
+                  "source": {
+                    "columns": [
+                      "playerId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "LeagueMember"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Player"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "leagueId"
+                  ],
+                  "name": "LeagueMember_leagueId_idx_1296e985",
+                  "prefix": "LeagueMember_leagueId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "playerId"
+                  ],
+                  "name": "LeagueMember_playerId_idx_710cf1aa",
+                  "prefix": "LeagueMember_playerId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "leagueId",
+                    "playerId"
                   ]
                 }
               ]
@@ -7714,8 +7981,8 @@
             "TeamMember": {
               "checks": [
                 {
-                  "expression": "\"role\" IN ('CAPTAIN', 'MEMBER')",
-                  "name": "TeamMember_role_check_304f3239",
+                  "expression": "\"role\" IN ('MASTER', 'ADMIN', 'MEMBER')",
+                  "name": "TeamMember_role_check_58332bcf",
                   "prefix": "TeamMember_role_check"
                 },
                 {
@@ -7728,6 +7995,15 @@
                 "id": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
+                  "nullable": false
+                },
+                "isCaptain": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
                   "nullable": false
                 },
                 "joinedAt": {
@@ -8964,6 +9240,11 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "preferences": {
+                  "codecId": "pg/json@1",
+                  "dataType": "pg/json",
+                  "nullable": true
+                },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -9116,7 +9397,8 @@
             "TeamRole": {
               "kind": "valueSet",
               "values": [
-                "CAPTAIN",
+                "MASTER",
+                "ADMIN",
                 "MEMBER"
               ]
             },
@@ -9143,10 +9425,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "e0e20a992930b8e7183fd152f01c94fc3d36390b3a936cf9cb5757c81c5fce9d"
+    "storageHash": "46f15c002f77b78272a44f71a141e3da0deb2bce01dc31b4d62b970e69876894"
   },
   "execution": {
-    "executionHash": "8951f199cdbe706547c8dcd028b7f301d3d77bf055fcac477d877959ce955402",
+    "executionHash": "881405c2fe4274072c5fc4aa4c2edeb6b16b331cdefd517492fdf9e003083811",
     "mutations": {
       "defaults": [
         {
@@ -9232,6 +9514,31 @@
           "ref": {
             "entry": "LeagueAdmin",
             "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv7",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "LeagueMember",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "timestampNow",
+            "kind": "generator",
+            "params": {
+              "precision": 3
+            }
+          },
+          "ref": {
+            "entry": "LeagueMember",
+            "field": "joinedAt",
             "namespace": "public"
           }
         },
