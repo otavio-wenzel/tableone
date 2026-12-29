@@ -431,7 +431,7 @@ export default function NewTournamentPage() {
         return;
       }
 
-      router.push(`/tournaments/${data.tournament.slug}`);
+      router.push(`/org/tournaments/${data.tournament.slug}`);
     } catch {
       setError("Erro de conexão ao criar o torneio.");
     } finally {
@@ -446,7 +446,7 @@ export default function NewTournamentPage() {
       <div className="mx-auto max-w-4xl px-4 py-8 space-y-6">
         <header className="border-b border-zinc-800 pb-5">
           <Link
-            href="/tournaments"
+            href="/org?area=tournaments"
             className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
           >
             ← Voltar para Torneios

@@ -92,7 +92,7 @@ function RoleBadge({ role }: { role: string }) {
 function TournamentCard({ t }: { t: OrgTournamentItem }) {
   return (
     <Link
-      href={`/tournaments/${t.slug}`}
+      href={`/org/tournaments/${t.slug}`}
       className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 hover:border-amber-500/50 transition space-y-2.5 block"
     >
       <div className="flex items-start justify-between gap-2">
@@ -127,7 +127,7 @@ function TournamentCard({ t }: { t: OrgTournamentItem }) {
 function LeagueCard({ l }: { l: OrgLeagueItem }) {
   return (
     <Link
-      href={`/leagues/${l.slug}`}
+      href={`/org/leagues/${l.slug}`}
       className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 hover:border-amber-500/50 transition space-y-2 block"
     >
       <div className="flex items-start justify-between gap-2">
@@ -150,7 +150,7 @@ function LeagueCard({ l }: { l: OrgLeagueItem }) {
 function SquadCard({ s }: { s: OrgSquadItem }) {
   return (
     <Link
-      href={`/teams/${encodeURIComponent(s.tag)}`}
+      href={`/org/squads/${encodeURIComponent(s.tag)}`}
       className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 hover:border-amber-500/50 transition space-y-2 block"
     >
       <div className="flex items-start justify-between gap-2">
@@ -317,19 +317,19 @@ function OrgHubContent() {
 
               <div className="flex flex-wrap gap-2">
                 <Link
-                  href="/tournaments/new"
+                  href="/org/tournaments/new"
                   className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300"
                 >
                   + Novo Torneio
                 </Link>
                 <Link
-                  href="/leagues"
+                  href="/org/leagues/new"
                   className="rounded-xl border border-amber-400/40 bg-zinc-950/70 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/10"
                 >
                   + Nova Liga
                 </Link>
                 <Link
-                  href="/teams"
+                  href="/org/squads/new"
                   className="rounded-xl border border-zinc-700 bg-zinc-950/70 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:border-zinc-500"
                 >
                   + Novo Esquadrão
@@ -447,7 +447,7 @@ function OrgHubContent() {
                       </Link>
                     )}
                     <Link
-                      href="/tournaments/new"
+                      href="/org/tournaments/new"
                       className="text-xs font-semibold text-amber-300 hover:underline"
                     >
                       + Criar torneio
@@ -550,7 +550,7 @@ function OrgHubContent() {
                       </Link>
                     )}
                     <Link
-                      href="/leagues"
+                      href="/org/leagues/new"
                       className="text-xs font-semibold text-amber-300 hover:underline"
                     >
                       + Criar liga
@@ -601,7 +601,7 @@ function OrgHubContent() {
                       </Link>
                     )}
                     <Link
-                      href="/teams"
+                      href="/org/squads/new"
                       className="text-xs font-semibold text-amber-300 hover:underline"
                     >
                       + Criar esquadrão

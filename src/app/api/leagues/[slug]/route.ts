@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
+import { normalizeNick } from "@/lib/auth/nick";
 import {
   awardLeaguePodium,
   getLeagueAdminRole,
@@ -9,8 +10,38 @@ import {
 } from "@/lib/leagues";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
 
-const actionSchema = z.object({
-  action: z.enum(["recalculate_standings", "award_podium"]),
+const leagueActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("join_league"),
+  }),
+  z.object({
+    action: z.literal("step_down_admin"),
+  }),
+  z.object({
+    action: z.literal("add_admin"),
+    nick: z.string().trim().min(3).max(15),
+  }),
+  z.object({
+    action: z.literal("remove_admin"),
+    userId: z.string().uuid(),
+  }),
+  z.object({
+    action: z.literal("transfer_master"),
+    newMasterUserId: z.string().uuid(),
+  }),
+  z.object({
+    action: z.literal("recalculate_standings"),
+  }),
+  z.object({
+    action: z.literal("award_podium"),
+  }),
+]);
+
+const patchLeagueSchema = z.object({
+  name: z.string().trim().min(3).max(80).optional(),
+  description: z.string().trim().max(400).nullable().optional(),
+  region: z.string().trim().max(60).nullable().optional(),
+  countryCode: z.string().trim().max(2).nullable().optional(),
 });
 
 export async function GET(
@@ -33,38 +64,56 @@ export async function GET(
       ? await getLeagueAdminRole(league.id, session.user.id)
       : null;
 
-    const [tournamentsRaw, standingsRaw] = await Promise.all([
-      db.orm.public.Tournament.where({ leagueId: league.id }).all(),
-      db.orm.public.LeagueStanding.where({ leagueId: league.id }).all(),
-    ]);
+    const [tournamentsRaw, standingsRaw, membersRaw, adminsRaw] =
+      await Promise.all([
+        db.orm.public.Tournament.where({ leagueId: league.id }).all(),
+        db.orm.public.LeagueStanding.where({ leagueId: league.id }).all(),
+        db.orm.public.LeagueMember.where({ leagueId: league.id }).all(),
+        db.orm.public.LeagueAdmin.where({ leagueId: league.id }).all(),
+      ]);
 
     const tournaments = tournamentsRaw
       .filter((t) => !t.deletedAt)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
-    const playerIds = standingsRaw
+    const standingPlayerIds = standingsRaw
       .map((s) => s.playerId)
       .filter((id): id is string => Boolean(id));
+    const memberPlayerIds = membersRaw.map((m) => m.playerId);
+    const allPlayerIds = [...new Set([...standingPlayerIds, ...memberPlayerIds])];
 
     const teamIds = standingsRaw
       .map((s) => s.teamId)
       .filter((id): id is string => Boolean(id));
+    const adminUserIds = [...new Set(adminsRaw.map((a) => a.userId))];
 
-    const [players, teams, bestAwards] = await Promise.all([
-      playerIds.length > 0
-        ? db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
+    const [players, adminPlayers, teams, bestAwards] = await Promise.all([
+      allPlayerIds.length > 0
+        ? db.orm.public.Player.where((p) => p.id.in(allPlayerIds)).all()
+        : Promise.resolve([]),
+      adminUserIds.length > 0
+        ? db.orm.public.Player.where((p) => p.userId.in(adminUserIds)).all()
         : Promise.resolve([]),
       teamIds.length > 0
         ? db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
         : Promise.resolve([]),
-      getBestAwardByPlayerIds(playerIds),
+      getBestAwardByPlayerIds(allPlayerIds),
     ]);
 
     const playerMap: Record<string, (typeof players)[number]> = {};
     for (const pl of players) playerMap[pl.id] = pl;
 
+    const playerByUserId: Record<string, (typeof adminPlayers)[number]> = {};
+    for (const pl of adminPlayers) {
+      if (pl.userId) playerByUserId[pl.userId] = pl;
+    }
+
     const teamMap: Record<string, (typeof teams)[number]> = {};
     for (const tm of teams) teamMap[tm.id] = tm;
+
+    const myMembership = session
+      ? membersRaw.find((m) => m.playerId === session.player.id) ?? null
+      : null;
 
     const standings = standingsRaw
       .sort((a, b) => (a.rank ?? 9999) - (b.rank ?? 9999))
@@ -76,7 +125,8 @@ export async function GET(
           rank: s.rank,
           playerId: s.playerId,
           teamId: s.teamId,
-          displayName: pl?.displayNick ?? (tm ? `[${tm.tag}] ${tm.name}` : "Competidor"),
+          displayName:
+            pl?.displayNick ?? (tm ? `[${tm.tag}] ${tm.name}` : "Competidor"),
           profileNick: pl?.displayNick ?? null,
           bestAward: s.playerId ? (bestAwards[s.playerId] ?? null) : null,
           points: s.points,
@@ -86,6 +136,27 @@ export async function GET(
           tournamentsPlayed: s.tournamentsPlayed,
         };
       });
+
+    const members = membersRaw
+      .sort((a, b) => b.joinedAt.getTime() - a.joinedAt.getTime())
+      .map((m) => ({
+        playerId: m.playerId,
+        displayNick: playerMap[m.playerId]?.displayNick ?? "Treinador",
+        viaTournament: m.viaTournament,
+        joinedAt: m.joinedAt,
+        bestAward: bestAwards[m.playerId] ?? null,
+      }));
+
+    const admins = adminsRaw
+      .sort((a, b) =>
+        a.role === "MASTER" ? -1 : b.role === "MASTER" ? 1 : 0
+      )
+      .map((a) => ({
+        userId: adminRole ? a.userId : undefined,
+        displayNick: playerByUserId[a.userId]?.displayNick ?? "Organizador",
+        role: a.role,
+        isSelf: session ? a.userId === session.user.id : false,
+      }));
 
     return NextResponse.json({
       league: {
@@ -100,8 +171,13 @@ export async function GET(
       viewer: {
         authenticated: Boolean(session),
         adminRole,
+        isMember: Boolean(myMembership),
+        viaTournament: myMembership?.viaTournament ?? false,
       },
       standings,
+      members,
+      membersCount: members.length,
+      admins,
       tournaments: tournaments.map((t) => ({
         id: t.id,
         name: t.name,
@@ -143,21 +219,244 @@ export async function POST(
       );
     }
 
-    const role = await getLeagueAdminRole(league.id, session.user.id);
-    if (!role) {
+    const body = await request.json();
+    const parsed = leagueActionSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Ação inválida." },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
+
+    // 1. PARTICIPAR DA LIGA (QUALQUER USUÁRIO LOGADO — CONEXÃO COMUNITÁRIA)
+    if (d.action === "join_league") {
+      const existing = await db.orm.public.LeagueMember
+        .where({ leagueId: league.id, playerId: session.player.id })
+        .first();
+
+      if (existing) {
+        return NextResponse.json({
+          ok: true,
+          message: `Você já faz parte da comunidade de ${league.name}.`,
+        });
+      }
+
+      await db.orm.public.LeagueMember.create({
+        leagueId: league.id,
+        playerId: session.player.id,
+        viaTournament: false,
+      });
+
+      return NextResponse.json(
+        {
+          ok: true,
+          message: `Você agora participa da liga ${league.name}!`,
+        },
+        { status: 201 }
+      );
+    }
+
+    // A partir daqui exige ser admin ativo da liga
+    const myAdminRow = await db.orm.public.LeagueAdmin
+      .where({ leagueId: league.id, userId: session.user.id })
+      .first();
+
+    if (!myAdminRow) {
       return NextResponse.json(
         { error: "Apenas administradores da liga podem executar esta ação." },
         { status: 403 }
       );
     }
 
-    const body = await request.json();
-    const parsed = actionSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: "Ação inválida." }, { status: 400 });
+    // 2. DEIXAR DE SER ADMIN (QUALQUER ADMIN QUE NÃO SEJA MASTER)
+    if (d.action === "step_down_admin") {
+      if (myAdminRow.role === "MASTER") {
+        return NextResponse.json(
+          {
+            error:
+              "O Master precisa transferir o cargo para outro admin antes de deixar a administração.",
+          },
+          { status: 409 }
+        );
+      }
+
+      await db.orm.public.LeagueAdmin
+        .where({ id: myAdminRow.id })
+        .deleteFirst();
+
+      await db.orm.public.AuditLog.create({
+        actorUserId: session.user.id,
+        entityType: "LEAGUE",
+        entityId: league.id,
+        action: "STEP_DOWN_LEAGUE_ADMIN",
+        payload: { userId: session.user.id },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: "Você deixou a administração desta liga.",
+      });
     }
 
-    if (parsed.data.action === "recalculate_standings") {
+    // 3. GESTÃO DE ADMINS (EXCLUSIVO MASTER)
+    if (
+      d.action === "add_admin" ||
+      d.action === "remove_admin" ||
+      d.action === "transfer_master"
+    ) {
+      if (myAdminRow.role !== "MASTER") {
+        return NextResponse.json(
+          { error: "Apenas o Master da liga pode gerenciar administradores." },
+          { status: 403 }
+        );
+      }
+
+      if (d.action === "add_admin") {
+        const targetPlayer = await db.orm.public.Player
+          .where({ normalizedNick: normalizeNick(d.nick) })
+          .first();
+
+        if (!targetPlayer || !targetPlayer.userId) {
+          return NextResponse.json(
+            {
+              error: `Jogador "${d.nick}" não encontrado ou ainda não possui conta no Table One.`,
+            },
+            { status: 404 }
+          );
+        }
+
+        const existingAdmin = await db.orm.public.LeagueAdmin
+          .where({ leagueId: league.id, userId: targetPlayer.userId })
+          .first();
+
+        if (existingAdmin) {
+          return NextResponse.json(
+            { error: `${targetPlayer.displayNick} já é administrador desta liga.` },
+            { status: 409 }
+          );
+        }
+
+        await db.orm.public.LeagueAdmin.create({
+          leagueId: league.id,
+          userId: targetPlayer.userId,
+          role: "ADMIN",
+        });
+
+        await db.orm.public.AuditLog.create({
+          actorUserId: session.user.id,
+          entityType: "LEAGUE",
+          entityId: league.id,
+          action: "ADD_LEAGUE_ADMIN",
+          payload: {
+            targetUserId: targetPlayer.userId,
+            nick: targetPlayer.displayNick,
+          },
+        });
+
+        return NextResponse.json(
+          {
+            ok: true,
+            message: `${targetPlayer.displayNick} agora é administrador da liga!`,
+          },
+          { status: 201 }
+        );
+      }
+
+      if (d.action === "remove_admin") {
+        if (d.userId === session.user.id) {
+          return NextResponse.json(
+            { error: "O Master não pode remover a si mesmo." },
+            { status: 400 }
+          );
+        }
+
+        const targetRow = await db.orm.public.LeagueAdmin
+          .where({ leagueId: league.id, userId: d.userId })
+          .first();
+
+        if (!targetRow) {
+          return NextResponse.json(
+            { error: "Administrador não encontrado nesta liga." },
+            { status: 404 }
+          );
+        }
+
+        if (targetRow.role === "MASTER") {
+          return NextResponse.json(
+            { error: "Não é possível remover um Master." },
+            { status: 403 }
+          );
+        }
+
+        await db.orm.public.LeagueAdmin
+          .where({ id: targetRow.id })
+          .deleteFirst();
+
+        await db.orm.public.AuditLog.create({
+          actorUserId: session.user.id,
+          entityType: "LEAGUE",
+          entityId: league.id,
+          action: "REMOVE_LEAGUE_ADMIN",
+          payload: { removedUserId: d.userId },
+        });
+
+        return NextResponse.json({
+          ok: true,
+          message: "Administrador removido da liga.",
+        });
+      }
+
+      // transfer_master
+      if (d.newMasterUserId === session.user.id) {
+        return NextResponse.json(
+          { error: "Você já é o Master desta liga." },
+          { status: 400 }
+        );
+      }
+
+      const targetAdmin = await db.orm.public.LeagueAdmin
+        .where({ leagueId: league.id, userId: d.newMasterUserId })
+        .first();
+
+      if (!targetAdmin) {
+        return NextResponse.json(
+          {
+            error:
+              "O novo Master precisa já fazer parte da equipe de administradores da liga.",
+          },
+          { status: 404 }
+        );
+      }
+
+      await db.orm.public.LeagueAdmin
+        .where({ id: myAdminRow.id })
+        .updateFirst({ role: "ADMIN" });
+
+      await db.orm.public.LeagueAdmin
+        .where({ id: targetAdmin.id })
+        .updateFirst({ role: "MASTER" });
+
+      await db.orm.public.AuditLog.create({
+        actorUserId: session.user.id,
+        entityType: "LEAGUE",
+        entityId: league.id,
+        action: "TRANSFER_LEAGUE_MASTER",
+        payload: {
+          previousMasterUserId: session.user.id,
+          newMasterUserId: d.newMasterUserId,
+        },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: "Cargo de Master transferido com sucesso!",
+      });
+    }
+
+    // 4. RECALCULAR RANKING E PREMIAR TOP 4 (MASTER / ADMIN)
+    if (d.action === "recalculate_standings") {
       const res = await recalculateLeagueStandings(league.id);
       return NextResponse.json({
         ok: true,
@@ -182,6 +481,78 @@ export async function POST(
     console.error("Erro em POST /api/leagues/[slug]:", err);
     return NextResponse.json(
       { error: "Erro interno ao atualizar liga." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+    }
+
+    const { slug } = await context.params;
+    const league = await db.orm.public.League.where({ slug }).first();
+    if (!league || league.deletedAt) {
+      return NextResponse.json(
+        { error: "Liga não encontrada." },
+        { status: 404 }
+      );
+    }
+
+    const role = await getLeagueAdminRole(league.id, session.user.id);
+    if (!role) {
+      return NextResponse.json(
+        { error: "Apenas administradores podem editar os dados da liga." },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json();
+    const parsed = patchLeagueSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Dados inválidos." },
+        { status: 400 }
+      );
+    }
+
+    const updateData: Record<string, unknown> = {};
+    if (parsed.data.name !== undefined) updateData.name = parsed.data.name;
+    if (parsed.data.description !== undefined) {
+      updateData.description = parsed.data.description || null;
+    }
+    if (parsed.data.region !== undefined) {
+      updateData.region = parsed.data.region || null;
+    }
+    if (parsed.data.countryCode !== undefined) {
+      updateData.countryCode = parsed.data.countryCode
+        ? parsed.data.countryCode.toUpperCase()
+        : null;
+    }
+
+    await db.orm.public.League
+      .where({ id: league.id })
+      .updateFirst(updateData);
+
+    await db.orm.public.AuditLog.create({
+      actorUserId: session.user.id,
+      entityType: "LEAGUE",
+      entityId: league.id,
+      action: "UPDATE_LEAGUE",
+      payload: parsed.data,
+    });
+
+    return NextResponse.json({ ok: true, message: "Liga atualizada!" });
+  } catch (err) {
+    console.error("Erro em PATCH /api/leagues/[slug]:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao editar liga." },
       { status: 500 }
     );
   }

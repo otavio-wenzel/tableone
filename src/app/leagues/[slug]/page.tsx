@@ -4,9 +4,12 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { AwardBadge } from "@/components/AwardBadge";
+import { ActionToast, type ToastMessage } from "@/components/ActionToast";
+import { OrgContextButton } from "@/components/OrgContextButton";
 import type { BestAwardBadge } from "@/lib/awards-constants";
 import {
   BATTLE_FORMAT_LABELS,
+  getBattleFormatBadgeClass,
   TOURNAMENT_STATUS_LABELS,
 } from "@/lib/tournament-constants";
 
@@ -22,6 +25,8 @@ interface LeagueDetailData {
   viewer: {
     authenticated: boolean;
     adminRole: "MASTER" | "ADMIN" | null;
+    isMember: boolean;
+    viaTournament: boolean;
   };
   standings: Array<{
     id: string;
@@ -33,6 +38,19 @@ interface LeagueDetailData {
     wins: number;
     losses: number;
     tournamentsPlayed: number;
+  }>;
+  members: Array<{
+    playerId: string;
+    displayNick: string;
+    viaTournament: boolean;
+    joinedAt: string;
+    bestAward: BestAwardBadge | null;
+  }>;
+  membersCount: number;
+  admins: Array<{
+    displayNick: string;
+    role: "MASTER" | "ADMIN";
+    isSelf: boolean;
   }>;
   tournaments: Array<{
     id: string;
@@ -46,17 +64,19 @@ interface LeagueDetailData {
   }>;
 }
 
+type PublicLeagueTab = "standings" | "tournaments" | "community";
+
 function LeagueDetailContent() {
   const params = useParams<{ slug: string }>();
   const slug = params.slug;
 
   const [data, setData] = useState<LeagueDetailData | null>(null);
+  const [activeTab, setActiveTab] = useState<PublicLeagueTab>("standings");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "err";
-    text: string;
-  } | null>(null);
+  const [joining, setJoining] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const clearToast = useCallback(() => setToast(null), []);
 
   const loadLeague = useCallback(async () => {
     setLoading(true);
@@ -76,26 +96,29 @@ function LeagueDetailContent() {
     loadLeague();
   }, [loadLeague]);
 
-  async function handleAdminAction(
-    action: "recalculate_standings" | "award_podium"
-  ) {
-    setBusy(true);
-    setNotice(null);
+  async function handleJoinLeague() {
+    setJoining(true);
     try {
       const res = await fetch(`/api/leagues/${slug}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action: "join_league" }),
       });
       const json = await res.json();
       if (!res.ok) {
-        setNotice({ type: "err", text: json.error ?? "Erro na operação." });
+        setToast({
+          type: "error",
+          text: json.error ?? "Não foi possível participar da liga.",
+        });
         return;
       }
-      setNotice({ type: "ok", text: json.message ?? "Atualizado!" });
+      setToast({
+        type: "success",
+        text: json.message ?? "Você agora participa desta liga!",
+      });
       await loadLeague();
     } finally {
-      setBusy(false);
+      setJoining(false);
     }
   }
 
@@ -118,11 +141,14 @@ function LeagueDetailContent() {
     );
   }
 
-  const { league, viewer, standings, tournaments } = data;
+  const { league, viewer, standings, members, membersCount, admins, tournaments } =
+    data;
 
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100">
-      <div className="mx-auto max-w-6xl px-4 py-8 space-y-6">
+      <ActionToast toast={toast} onClose={clearToast} />
+
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:py-8 space-y-5">
         <header className="border-b border-zinc-800 pb-5 space-y-3">
           <Link
             href="/leagues"
@@ -131,157 +157,277 @@ function LeagueDetailContent() {
             ← Todas as Ligas
           </Link>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-3xl font-extrabold">{league.name}</h1>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl sm:text-3xl font-extrabold">
+                  {league.name}
+                </h1>
+                {(league.region || league.countryCode) && (
+                  <span className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-xs text-zinc-300">
+                    {[league.region, league.countryCode]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                )}
+              </div>
               {league.description && (
-                <p className="mt-1 text-sm text-zinc-400">{league.description}</p>
+                <p className="text-sm text-zinc-400 max-w-2xl">
+                  {league.description}
+                </p>
               )}
             </div>
 
-            {viewer.adminRole && (
-              <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {viewer.adminRole && (
+                <OrgContextButton
+                  targetHref={`/org/leagues/${league.slug}`}
+                />
+              )}
+
+              {viewer.authenticated ? (
+                viewer.isMember ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200">
+                    ✔ Participante
+                    {viewer.viaTournament && (
+                      <span className="text-[10px] font-normal text-emerald-300/80">
+                        (via torneio)
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={handleJoinLeague}
+                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                  >
+                    {joining ? "Conectando..." : "+ Participar da Liga"}
+                  </button>
+                )
+              ) : (
                 <Link
-                  href={`/tournaments/new?leagueId=${league.id}`}
-                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+                  href="/login"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
                 >
-                  + Nova Edição de Torneio
+                  Entrar para participar
                 </Link>
-                <Link
-                href={`/metagame?leagueId=${league.id}`}
-                className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
-                >
-                📊 Metagame da Liga
-                </Link>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleAdminAction("recalculate_standings")}
-                  className="rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:border-zinc-500 disabled:opacity-40"
-                >
-                  🔄 Recalcular Ranking
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || standings.length === 0}
-                  onClick={() => handleAdminAction("award_podium")}
-                  className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
-                >
-                  👑 Premiar Top 4 da Liga
-                </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </header>
 
-        {notice && (
-          <div
-            className={`rounded-xl border px-4 py-3 text-sm ${
-              notice.type === "ok"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                : "border-red-500/40 bg-red-500/10 text-red-300"
-            }`}
-          >
-            {notice.text}
-          </div>
+        {/* ABAS DA LIGA */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          {[
+            { id: "standings" as const, label: `Ranking (${standings.length})` },
+            {
+              id: "tournaments" as const,
+              label: `Torneios (${tournaments.length})`,
+            },
+            {
+              id: "community" as const,
+              label: `Comunidade (${membersCount})`,
+            },
+          ].map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                    : "border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* ABA 1: RANKING CONSOLIDADO */}
+        {activeTab === "standings" && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold">Ranking Geral da Liga</h2>
+              <span className="text-[11px] text-zinc-400">
+                3 pts/vitória + pódio (1º +10 · 2º +6 · 3º +4 · 4º +2)
+              </span>
+            </div>
+
+            {standings.length === 0 ? (
+              <p className="text-sm text-zinc-500">
+                Ainda não há resultados consolidados nesta liga.
+              </p>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-zinc-800 text-zinc-400 uppercase">
+                  <tr>
+                    <th className="py-2 pr-3">Pos</th>
+                    <th className="py-2 pr-3">Competidor</th>
+                    <th className="py-2 pr-3">Pontos</th>
+                    <th className="py-2 pr-3">V–D</th>
+                    <th className="py-2">Edições</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {standings.map((row) => (
+                    <tr key={row.id} className="text-zinc-200">
+                      <td className="py-2.5 pr-3 font-mono font-bold text-zinc-400">
+                        #{row.rank}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <div className="flex items-center gap-1.5">
+                          {row.profileNick ? (
+                            <Link
+                              href={`/players/${encodeURIComponent(row.profileNick)}`}
+                              className="font-semibold text-zinc-100 hover:text-emerald-300"
+                            >
+                              {row.displayName}
+                            </Link>
+                          ) : (
+                            <span className="font-semibold">
+                              {row.displayName}
+                            </span>
+                          )}
+                          <AwardBadge award={row.bestAward} />
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3 font-bold text-emerald-300">
+                        {row.points}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono">
+                        {row.wins}–{row.losses}
+                      </td>
+                      <td className="py-2.5 font-mono text-zinc-400">
+                        {row.tournamentsPlayed}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
         )}
 
-        {/* RANKING CONSOLIDADO DA LIGA */}
-        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4 overflow-x-auto">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold">Ranking Geral da Liga</h2>
-            <span className="text-[11px] text-zinc-400">
-              Pontuação: 3 pts/vitória + bônus de pódio (1º +10 · 2º +6 · 3º +4 · 4º +2)
-            </span>
-          </div>
-
-          {standings.length === 0 ? (
-            <p className="text-sm text-zinc-500">
-              Ainda não há resultados consolidados nesta liga. Crie e finalize a primeira edição de torneio!
-            </p>
-          ) : (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-zinc-800 text-zinc-400 uppercase">
-                <tr>
-                  <th className="py-2 pr-3">Pos</th>
-                  <th className="py-2 pr-3">Competidor</th>
-                  <th className="py-2 pr-3">Pontos</th>
-                  <th className="py-2 pr-3">V–D</th>
-                  <th className="py-2">Edições</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/70">
-                {standings.map((row) => (
-                  <tr key={row.id} className="text-zinc-200">
-                    <td className="py-2.5 pr-3 font-mono font-bold text-zinc-400">
-                      #{row.rank}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <div className="flex items-center gap-1.5">
-                        {row.profileNick ? (
-                          <Link
-                            href={`/players/${encodeURIComponent(row.profileNick)}`}
-                            className="font-semibold text-zinc-100 hover:text-emerald-300"
-                          >
-                            {row.displayName}
-                          </Link>
-                        ) : (
-                          <span className="font-semibold">{row.displayName}</span>
-                        )}
-                        <AwardBadge award={row.bestAward} />
+        {/* ABA 2: EDIÇÕES DE TORNEIOS */}
+        {activeTab === "tournaments" && (
+          <section className="space-y-3">
+            {tournaments.length === 0 ? (
+              <p className="rounded-2xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
+                Nenhum torneio vinculado a esta liga ainda.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {tournaments.map((t) => (
+                  <Link
+                    key={t.id}
+                    href={`/tournaments/${t.slug}`}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 hover:border-emerald-500/50 transition"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <p className="font-bold text-zinc-100 truncate">
+                        {t.name}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 font-semibold ${getBattleFormatBadgeClass(
+                            t.battleFormat
+                          )}`}
+                        >
+                          {t.isHybridFormat
+                            ? "Esquadrões Híbrido"
+                            : BATTLE_FORMAT_LABELS[t.battleFormat] ??
+                              t.battleFormat}
+                        </span>
                       </div>
-                    </td>
-                    <td className="py-2.5 pr-3 font-bold text-emerald-300">
-                      {row.points}
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono">
-                      {row.wins}–{row.losses}
-                    </td>
-                    <td className="py-2.5 font-mono text-zinc-400">
-                      {row.tournamentsPlayed}
-                    </td>
-                  </tr>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300">
+                      {TOURNAMENT_STATUS_LABELS[t.status] ?? t.status}
+                    </span>
+                  </Link>
                 ))}
-              </tbody>
-            </table>
-          )}
-        </section>
+              </div>
+            )}
+          </section>
+        )}
 
-        {/* EDIÇÕES DE TORNEIOS DA LIGA */}
-        <section className="space-y-3">
-          <h2 className="text-base font-bold">
-            Edições de Torneios ({tournaments.length})
-          </h2>
+        {/* ABA 3: PARTICIPANTES DA COMUNIDADE E ORGANIZADORES */}
+        {activeTab === "community" && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <section className="lg:col-span-8 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold">
+                  Participantes ({membersCount})
+                </h2>
+                <span className="text-[11px] text-zinc-500">
+                  Registro comunitário permanente
+                </span>
+              </div>
 
-          {tournaments.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-500">
-              Nenhum torneio vinculado a esta liga ainda.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {tournaments.map((t) => (
-                <Link
-                  key={t.id}
-                  href={`/tournaments/${t.slug}`}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 hover:border-emerald-500/50"
-                >
-                  <div>
-                    <p className="font-bold text-zinc-100">{t.name}</p>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      {t.isHybridFormat
-                        ? "Equipes Híbrido"
-                        : BATTLE_FORMAT_LABELS[t.battleFormat] ?? t.battleFormat}
-                      {t.allowMegas ? " · Mega" : ""}
-                    </p>
+              {members.length === 0 ? (
+                <p className="text-sm text-zinc-500">
+                  Nenhum participante registrado ainda. Seja o primeiro clicando em &ldquo;+ Participar da Liga&rdquo;!
+                </p>
+              ) : (
+                <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                  {members.map((m) => (
+                    <div
+                      key={m.playerId}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Link
+                          href={`/players/${encodeURIComponent(m.displayNick)}`}
+                          className="font-semibold text-zinc-100 hover:text-emerald-300"
+                        >
+                          {m.displayNick}
+                        </Link>
+                        <AwardBadge award={m.bestAward} />
+                      </div>
+                      <span className="text-[11px] text-zinc-500">
+                        {m.viaTournament ? "Via torneio" : "Membro da comunidade"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="lg:col-span-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3 h-fit">
+              <h2 className="text-base font-bold">
+                Organizadores ({admins.length})
+              </h2>
+              <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                {admins.map((a, idx) => (
+                  <div
+                    key={`${a.displayNick}-${idx}`}
+                    className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
+                  >
+                    <Link
+                      href={`/players/${encodeURIComponent(a.displayNick)}`}
+                      className="font-medium text-zinc-100 hover:text-emerald-300 truncate"
+                    >
+                      {a.displayNick}
+                    </Link>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        a.role === "MASTER"
+                          ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                          : "border-sky-400/40 bg-sky-500/15 text-sky-200"
+                      }`}
+                    >
+                      {a.role}
+                    </span>
                   </div>
-                  <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300">
-                    {TOURNAMENT_STATUS_LABELS[t.status] ?? t.status}
-                  </span>
-                </Link>
-              ))}
-            </div>
-          )}
-        </section>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
       </div>
     </main>
   );

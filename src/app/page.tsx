@@ -84,10 +84,10 @@ export default function HomePage() {
             Ligas Recorrentes →
           </Link>
           <Link
-            href="/teams"
+            href="/squads"
             className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
           >
-            Equipes / Clãs →
+            Esquadrões →
           </Link>
           <Link
             href="/metagame"

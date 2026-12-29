@@ -5,7 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { generateNextRoundOrStage } from "@/lib/bracket-engine";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
-import { snapshotLeagueRanksForTournament } from "@/lib/leagues";
+import { snapshotLeagueRanksForTournament, getLeagueAdminRole } from "@/lib/leagues";
 
 const patchTournamentSchema = z.object({
   status: z
@@ -17,6 +17,7 @@ const patchTournamentSchema = z.object({
       "CANCELLED",
     ])
     .optional(),
+  leagueId: z.string().uuid().nullable().optional(),
   startsAt: z.string().datetime().nullable().optional(),
   endsAt: z.string().datetime().nullable().optional(),
   registrationClosesAt: z.string().datetime().nullable().optional(),
@@ -140,6 +141,7 @@ export async function GET(
     return NextResponse.json({
       tournament: {
         id: tournament.id,
+        leagueId: tournament.leagueId,
         name: tournament.name,
         slug: tournament.slug,
         status: tournament.status,
@@ -282,6 +284,39 @@ export async function PATCH(
     }
     if (parsed.data.chatEnabled !== undefined) {
       updateData.chatEnabled = parsed.data.chatEnabled;
+    }
+
+    if (parsed.data.leagueId !== undefined) {
+      if (role !== "MASTER") {
+        return NextResponse.json(
+          { error: "Apenas o Master do torneio pode alterar o vínculo com liga." },
+          { status: 403 }
+        );
+      }
+
+      if (parsed.data.leagueId !== null) {
+        const league = await db.orm.public.League
+          .where({ id: parsed.data.leagueId })
+          .first();
+        if (!league || league.deletedAt) {
+          return NextResponse.json(
+            { error: "Liga não encontrada." },
+            { status: 404 }
+          );
+        }
+        const leagueRole = await getLeagueAdminRole(league.id, session.user.id);
+        if (!leagueRole) {
+          return NextResponse.json(
+            {
+              error:
+                "Você precisa ser administrador da liga para vincular este torneio a ela.",
+            },
+            { status: 403 }
+          );
+        }
+      }
+
+      updateData.leagueId = parsed.data.leagueId;
     }
 
     await db.orm.public.Tournament

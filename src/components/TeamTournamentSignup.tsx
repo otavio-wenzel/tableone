@@ -11,6 +11,7 @@ interface CaptainTeamOption {
     playerId: string;
     displayNick: string;
     role: string;
+    isCaptain?: boolean;
   }>;
 }
 
@@ -114,8 +115,8 @@ export function TeamTournamentSignup({
     return (
       <p className="text-sm text-zinc-400">
         Apenas o <strong>capitão</strong> de uma equipe pode inscrevê-la neste torneio.{" "}
-        <Link href="/teams" className="text-emerald-400 underline">
-          Criar ou gerenciar sua equipe →
+        <Link href="/org/squads/new" className="text-emerald-400 underline">
+          Criar ou gerenciar seu esquadrão →
         </Link>
       </p>
     );
@@ -169,7 +170,7 @@ export function TeamTournamentSignup({
                     className="h-3.5 w-3.5 accent-emerald-500"
                   />
                   <span className="font-semibold">{m.displayNick}</span>
-                  {m.role === "CAPTAIN" && (
+                  {m.isCaptain && (
                     <span className="ml-auto text-[10px] text-amber-300">
                       CAP
                     </span>

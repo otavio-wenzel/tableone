@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { DEFAULT_TIEBREAKERS, slugifyName } from "@/lib/tournament-constants";
+import {
+  BATTLE_FORMATS,
+  DEFAULT_TIEBREAKERS,
+  slugifyName,
+} from "@/lib/tournament-constants";
+import { getFormatMegaRules } from "@/lib/battle-formats";
 import { getLeagueAdminRole } from "@/lib/leagues";
 
 const ALLOWED_TIEBREAKERS = [
@@ -16,7 +21,7 @@ const ALLOWED_TIEBREAKERS = [
 
 const boardConfigSchema = z.object({
   boardNumber: z.number().int().min(1).max(15),
-  battleFormat: z.enum(["GREAT", "ULTRA", "MASTER", "LIMITED_CUP"]),
+  battleFormat: z.enum(BATTLE_FORMATS),
   allowMegas: z.boolean().default(false),
   maxMegasPerTeam: z.number().int().min(0).max(6).default(0),
 });
@@ -53,9 +58,7 @@ const createTournamentSchema = z.object({
 
   leagueId: z.string().uuid().nullable().optional(),
 
-  battleFormat: z
-    .enum(["GREAT", "ULTRA", "MASTER", "LIMITED_CUP"])
-    .default("GREAT"),
+  battleFormat: z.enum(BATTLE_FORMATS).default("GREAT"),
   isHybridFormat: z.boolean().default(false),
   allowMegas: z.boolean().default(false),
   maxMegasPerTeam: z.number().int().min(0).max(6).default(0),
@@ -145,6 +148,7 @@ export async function GET() {
         stageCount: tStages.length,
         primaryStageFormat: tStages[0]?.format ?? null,
         stageFormats: tStages.map((s) => s.format),
+        leagueId: t.leagueId,
         startsAt: t.startsAt,
         endsAt: t.endsAt,
         createdAt: t.createdAt,
@@ -181,6 +185,33 @@ export async function POST(request: Request) {
     }
 
     const d = parsed.data;
+
+    // Blindagem: só permite vincular a uma Liga se o criador for admin ativo dela
+    let validatedLeagueId: string | null = null;
+    if (d.leagueId) {
+      const league = await db.orm.public.League
+        .where({ id: d.leagueId })
+        .first();
+      if (!league || league.deletedAt) {
+        return NextResponse.json(
+          { error: "Liga informada não encontrada." },
+          { status: 404 }
+        );
+      }
+
+      const leagueRole = await getLeagueAdminRole(league.id, session.user.id);
+      if (!leagueRole) {
+        return NextResponse.json(
+          {
+            error:
+              "Apenas administradores da liga podem vincular torneios a ela.",
+          },
+          { status: 403 }
+        );
+      }
+
+      validatedLeagueId = league.id;
+    }
 
     if (d.startMode === "AUTOMATIC" && !d.startsAt) {
       return NextResponse.json(
@@ -246,8 +277,14 @@ export async function POST(request: Request) {
 
     const registrationMode = d.isAtomic ? "OPEN_SIGNUP" : d.registrationMode;
     const isHybridFormat = d.mode === "TEAM" ? d.isHybridFormat : false;
-    const allowMegas = d.allowMegas;
-    const maxMegasPerTeam = allowMegas ? Math.max(1, d.maxMegasPerTeam) : 0;
+    const formatMegaRules = getFormatMegaRules(d.battleFormat);
+    const allowMegas =
+      d.battleFormat === "LIMITED_CUP"
+        ? d.allowMegas
+        : formatMegaRules.allowMegas;
+    const maxMegasPerTeam = allowMegas
+      ? Math.max(1, d.maxMegasPerTeam || formatMegaRules.maxMegasPerTeam)
+      : 0;
 
     if (d.mode === "TEAM" && isHybridFormat) {
       const expectedBoards = d.teamMatchSize ?? 6;
@@ -304,7 +341,7 @@ export async function POST(request: Request) {
       autoAdvanceRound: d.isAtomic ? true : d.autoAdvanceRound,
       autoAdvanceDelayMinutes: d.autoAdvanceDelayMinutes,
       chatEnabled: d.chatEnabled,
-      leagueId: d.leagueId ?? null,
+      leagueId: validatedLeagueId,
       registrationOpensAt: d.registrationOpensAt
         ? new Date(d.registrationOpensAt)
         : null,
