@@ -3,9 +3,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CatalogMove, CatalogSpecies } from "./ShowSixBuilder";
 import { ShowSixTeamCard, type TeamCardSlot } from "./ShowSixTeamCard";
-import { STAGE_FORMAT_LABELS } from "@/lib/tournament-constants";
 import { SquadSubMatchPanel } from "./SquadSubMatchPanel";
 import { CountryBadge } from "./CountryBadge";
+import {
+  EliminationFunnelBracket,
+  type ProjectedFunnelSlot,
+} from "./EliminationFunnelBracket";
+import { getStageFormatLabel } from "@/lib/tournament-constants";
 
 interface MatchParty {
   id: string;
@@ -19,6 +23,7 @@ interface MatchItem {
   groupNumber: number | null;
   bracketSide: string;
   status: string;
+  resolution?: string | null;
   scoreA: number;
   scoreB: number;
   winnerId: string | null;
@@ -33,17 +38,25 @@ interface MatchItem {
 }
 
 interface StandingItem {
+  rank?: number;
   participantId: string;
   displayNick: string;
   countryCode?: string | null;
   groupNumber: number | null;
-  played: number;
   wins: number;
+  technicalWins?: number;
   losses: number;
   matchPoints: number;
+  points?: number;
   gameDiff: number;
   sonnebornBerger: number;
   owp: number;
+  disqualified?: boolean;
+}
+
+interface OverallStandingItem extends StandingItem {
+  highestStageOrder: number;
+  highestStageName: string;
 }
 
 interface StageView {
@@ -55,9 +68,10 @@ interface StageView {
   groupCount: number | null;
   advanceCount: number | null;
   advanceScope: string;
+  releaseAllRoundsAtOnce?: boolean;
+  projectedMatches?: ProjectedFunnelSlot[];
   matches: MatchItem[];
   standings: StandingItem[];
-  countryCode?: string | null;
 }
 
 interface TournamentBracketPanelProps {
@@ -73,17 +87,32 @@ interface TournamentBracketPanelProps {
   onTournamentUpdated?: () => void;
 }
 
+type StageSubTab = "groups" | "bracket" | "rounds" | "standings";
+
 const MATCH_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   SCHEDULED: { label: "A jogar", cls: "bg-zinc-800 text-zinc-300" },
   IN_PROGRESS: { label: "Em jogo", cls: "bg-sky-500/20 text-sky-300" },
   AWAITING_CONFIRMATION: {
-    label: "Aguardando confirmação",
+    label: "Aguardando",
     cls: "bg-amber-500/20 text-amber-200",
   },
-  DISPUTED: { label: "⚠ Em disputa", cls: "bg-red-500/20 text-red-300" },
-  COMPLETED: { label: "✔ Finalizada", cls: "bg-emerald-500/20 text-emerald-300" },
+  DISPUTED: { label: "⚠ Disputa", cls: "bg-red-500/20 text-red-300" },
+  COMPLETED: {
+    label: "✔ Finalizada",
+    cls: "bg-emerald-500/20 text-emerald-300",
+  },
   BYE: { label: "BYE", cls: "bg-zinc-800 text-zinc-400" },
 };
+
+function isElimFormat(format: string): boolean {
+  return format === "SINGLE_ELIMINATION" || format === "DOUBLE_ELIMINATION";
+}
+
+function getDefaultSubTab(stage: StageView): StageSubTab {
+  if (isElimFormat(stage.format)) return "bracket";
+  if ((stage.groupCount ?? 0) > 1) return "groups";
+  return "rounds";
+}
 
 export function TournamentBracketPanel({
   slug,
@@ -95,11 +124,23 @@ export function TournamentBracketPanel({
   onTournamentUpdated,
 }: TournamentBracketPanelProps) {
   const [stages, setStages] = useState<StageView[]>([]);
+  const [overallStandings, setOverallStandings] = useState<
+    OverallStandingItem[]
+  >([]);
   const [myParticipantId, setMyParticipantId] = useState<string | null>(null);
   const [showSixMap, setShowSixMap] = useState<Record<string, TeamCardSlot[]>>(
     {}
   );
-  const [activeStageIdx, setActiveStageIdx] = useState(0);
+
+  // "overall" ou índice da fase (0, 1, 2)
+  const [activeTopView, setActiveTopView] = useState<number | "overall">(0);
+  const [activeSubTab, setActiveSubTab] = useState<StageSubTab>("rounds");
+  const [selectedRound, setSelectedRound] = useState<number | "ALL">("ALL");
+  const [selectedGroup, setSelectedGroup] = useState<number | "ALL">("ALL");
+  const [selectedFunnelMatchId, setSelectedFunnelMatchId] = useState<
+    string | null
+  >(null);
+
   const [scoreDrafts, setScoreDrafts] = useState<
     Record<string, { a: string; b: string }>
   >({});
@@ -113,6 +154,7 @@ export function TournamentBracketPanel({
     type: "ok" | "err";
     text: string;
   } | null>(null);
+  const [initialized, setInitialized] = useState(false);
 
   const loadMatches = useCallback(async () => {
     setLoading(true);
@@ -120,13 +162,33 @@ export function TournamentBracketPanel({
       const res = await fetch(`/api/tournaments/${slug}/matches`);
       if (!res.ok) return;
       const json = await res.json();
-      setStages(json.stages ?? []);
+      const loadedStages: StageView[] = json.stages ?? [];
+      setStages(loadedStages);
+      setOverallStandings(json.overallStandings ?? []);
       setMyParticipantId(json.myParticipantId ?? null);
       setShowSixMap(json.showSixByParticipantId ?? {});
+
+      if (!initialized && loadedStages.length > 0) {
+        if (tournamentStatus === "COMPLETED") {
+          setActiveTopView("overall");
+        } else {
+          // Abre direto na última fase que já possui partidas geradas
+          let latestIdx = 0;
+          for (let i = loadedStages.length - 1; i >= 0; i--) {
+            if (loadedStages[i].matches.length > 0) {
+              latestIdx = i;
+              break;
+            }
+          }
+          setActiveTopView(latestIdx);
+          setActiveSubTab(getDefaultSubTab(loadedStages[latestIdx]));
+        }
+        setInitialized(true);
+      }
     } finally {
       setLoading(false);
     }
-  }, [slug]);
+  }, [slug, initialized, tournamentStatus]);
 
   useEffect(() => {
     loadMatches();
@@ -137,7 +199,61 @@ export function TournamentBracketPanel({
     [catalog]
   );
 
-  async function handleStageAction(action: "generate_next" | "finalize_tournament") {
+  const currentStage =
+    typeof activeTopView === "number"
+      ? (stages[activeTopView] ?? stages[0] ?? null)
+      : null;
+
+  const roundNumbers = useMemo(() => {
+    if (!currentStage) return [];
+    return [
+      ...new Set(currentStage.matches.map((m) => m.roundNumber)),
+    ].sort((a, b) => a - b);
+  }, [currentStage]);
+
+  const groupNumbers = useMemo(() => {
+    if (!currentStage) return [];
+    const fromStandings = currentStage.standings
+      .map((s) => s.groupNumber)
+      .filter((g): g is number => g !== null);
+    const fromMatches = currentStage.matches
+      .map((m) => m.groupNumber)
+      .filter((g): g is number => g !== null);
+    return [...new Set([...fromStandings, ...fromMatches])].sort(
+      (a, b) => a - b
+    );
+  }, [currentStage]);
+
+  // Ajusta rodada selecionada ao trocar de fase (prioriza rodada com partidas abertas)
+  useEffect(() => {
+    if (!currentStage) return;
+    if (roundNumbers.length === 0) {
+      setSelectedRound("ALL");
+      return;
+    }
+    const openRound = roundNumbers.find((r) =>
+      currentStage.matches.some(
+        (m) =>
+          m.roundNumber === r &&
+          m.status !== "COMPLETED" &&
+          m.status !== "BYE"
+      )
+    );
+    setSelectedRound(openRound ?? roundNumbers[roundNumbers.length - 1]);
+    setSelectedGroup("ALL");
+    setSelectedFunnelMatchId(null);
+  }, [currentStage?.id, roundNumbers.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function handleSelectTopView(view: number | "overall") {
+    setActiveTopView(view);
+    if (typeof view === "number" && stages[view]) {
+      setActiveSubTab(getDefaultSubTab(stages[view]));
+    }
+  }
+
+  async function handleStageAction(
+    action: "generate_next" | "finalize_tournament"
+  ) {
     setBusy(true);
     setNotice(null);
     try {
@@ -153,14 +269,18 @@ export function TournamentBracketPanel({
       }
       setNotice({ type: "ok", text: json.message ?? "Atualizado!" });
       await loadMatches();
-      if (action === "finalize_tournament") onTournamentUpdated?.();
+      if (action === "finalize_tournament") {
+        setActiveTopView("overall");
+        onTournamentUpdated?.();
+      }
     } finally {
       setBusy(false);
     }
   }
 
   async function handleReportScore(matchId: string, asAdmin: boolean) {
-    const draft = scoreDrafts[matchId] ?? { a: "2", b: "0" };
+    const defaultWin = Math.floor(bestOf / 2) + 1;
+    const draft = scoreDrafts[matchId] ?? { a: String(defaultWin), b: "0" };
     setBusy(true);
     setNotice(null);
     try {
@@ -178,17 +298,24 @@ export function TournamentBracketPanel({
       );
       const json = await res.json();
       if (!res.ok) {
-        setNotice({ type: "err", text: json.error ?? "Erro ao reportar placar." });
+        setNotice({
+          type: "err",
+          text: json.error ?? "Erro ao reportar placar.",
+        });
         return;
       }
       setNotice({ type: "ok", text: json.message ?? "Placar enviado!" });
       await loadMatches();
+      if (json.autoAdvance?.finalized) {
+        setActiveTopView("overall");
+        onTournamentUpdated?.();
+      }
     } finally {
       setBusy(false);
     }
   }
 
-  if (loading) {
+  if (loading && !initialized) {
     return (
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-sm text-zinc-400">
         Carregando chaves e classificação...
@@ -196,58 +323,409 @@ export function TournamentBracketPanel({
     );
   }
 
-  const currentStage = stages[activeStageIdx] ?? stages[0];
-  if (!currentStage) return null;
-
-  const roundsMap: Record<number, MatchItem[]> = {};
-  for (const m of currentStage.matches) {
-    if (!roundsMap[m.roundNumber]) roundsMap[m.roundNumber] = [];
-    roundsMap[m.roundNumber].push(m);
-  }
-  const roundNumbers = Object.keys(roundsMap)
-    .map(Number)
-    .sort((a, b) => b - a); // Rodada mais recente no topo
+  if (stages.length === 0) return null;
 
   const defaultWin = Math.floor(bestOf / 2) + 1;
+  const competitorLabel = tournamentMode === "TEAM" ? "Esquadrão" : "Treinador";
+  const showOverallTab =
+    stages.length > 1 || tournamentStatus === "COMPLETED";
+
+  const renderMatchCard = (m: MatchItem) => {
+    const isDq = m.resolution === "DISQUALIFICATION";
+    const badge = isDq
+      ? { label: "W.O. (DQ)", cls: "bg-red-500/15 text-red-300" }
+      : (MATCH_STATUS_BADGE[m.status] ?? MATCH_STATUS_BADGE.SCHEDULED);
+
+    const isMyMatch =
+      myParticipantId !== null &&
+      (m.participantA?.id === myParticipantId ||
+        m.participantB?.id === myParticipantId);
+    const canReportPlayer =
+      isMyMatch &&
+      m.status !== "COMPLETED" &&
+      m.status !== "BYE" &&
+      tournamentStatus === "IN_PROGRESS";
+    const canAdminSet =
+      isAdmin &&
+      m.status !== "BYE" &&
+      m.participantA &&
+      m.participantB &&
+      tournamentStatus === "IN_PROGRESS";
+
+    const draft = scoreDrafts[m.id] ?? {
+      a: String(m.status === "COMPLETED" && !isDq ? m.scoreA : defaultWin),
+      b: String(m.status === "COMPLETED" && !isDq ? m.scoreB : 0),
+    };
+
+    return (
+      <div
+        key={m.id}
+        className={`rounded-xl border p-3 space-y-2.5 ${
+          isMyMatch
+            ? "border-emerald-500/50 bg-emerald-500/5"
+            : "border-zinc-800 bg-zinc-950/70"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 text-[10px]">
+          <div className="flex items-center gap-1.5">
+            {m.groupNumber && (
+              <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-semibold text-zinc-300">
+                Grupo {m.groupNumber}
+              </span>
+            )}
+            {m.bracketSide !== "SWISS" && m.bracketSide !== "GROUP" && (
+              <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-semibold text-purple-200">
+                {m.bracketSide === "GRAND_FINAL"
+                  ? "GRAND FINAL"
+                  : m.bracketSide}
+              </span>
+            )}
+          </div>
+          <span className={`rounded-full px-2 py-0.5 font-medium ${badge.cls}`}>
+            {badge.label}
+          </span>
+        </div>
+
+        <div className="space-y-1 text-xs sm:text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`truncate font-semibold ${
+                  m.winnerId && m.winnerId === m.participantA?.id
+                    ? "text-emerald-300"
+                    : "text-zinc-100"
+                }`}
+              >
+                {m.participantA?.displayNick ?? "A definir"}
+              </span>
+              {m.participantA && showSixMap[m.participantA.id] && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectingParticipant({
+                      id: m.participantA!.id,
+                      nick: m.participantA!.displayNick,
+                    })
+                  }
+                  className="text-[10px] text-emerald-400 hover:underline shrink-0"
+                >
+                  [Time]
+                </button>
+              )}
+            </div>
+            <span className="font-mono font-bold text-sm">
+              {isDq
+                ? m.winnerId === m.participantA?.id
+                  ? "W.O."
+                  : "DQ"
+                : m.scoreA}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`truncate font-semibold ${
+                  m.winnerId && m.winnerId === m.participantB?.id
+                    ? "text-emerald-300"
+                    : "text-zinc-200"
+                }`}
+              >
+                {m.participantB?.displayNick ??
+                  (m.status === "BYE" ? "BYE (Folga)" : "A definir")}
+              </span>
+              {m.participantB && showSixMap[m.participantB.id] && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectingParticipant({
+                      id: m.participantB!.id,
+                      nick: m.participantB!.displayNick,
+                    })
+                  }
+                  className="text-[10px] text-emerald-400 hover:underline shrink-0"
+                >
+                  [Time]
+                </button>
+              )}
+            </div>
+            <span className="font-mono font-bold text-sm">
+              {m.status === "BYE"
+                ? "—"
+                : isDq
+                ? m.winnerId === m.participantB?.id
+                  ? "W.O."
+                  : "DQ"
+                : m.scoreB}
+            </span>
+          </div>
+        </div>
+
+        {(m.status === "AWAITING_CONFIRMATION" || m.status === "DISPUTED") && (
+          <div className="text-[10px] text-zinc-400 flex flex-wrap gap-3">
+            {m.reportedScoreAByA !== null && (
+              <span>
+                {m.participantA?.displayNick}:{" "}
+                <strong>
+                  {m.reportedScoreAByA}–{m.reportedScoreBByA}
+                </strong>
+              </span>
+            )}
+            {m.reportedScoreAByB !== null && (
+              <span>
+                {m.participantB?.displayNick}:{" "}
+                <strong>
+                  {m.reportedScoreAByB}–{m.reportedScoreBByB}
+                </strong>
+              </span>
+            )}
+          </div>
+        )}
+
+        {(canReportPlayer || canAdminSet) && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/80 pt-2">
+            <input
+              type="number"
+              min={0}
+              max={bestOf}
+              value={draft.a}
+              onChange={(e) =>
+                setScoreDrafts((prev) => ({
+                  ...prev,
+                  [m.id]: { ...draft, a: e.target.value },
+                }))
+              }
+              aria-label="Placar A"
+              className="w-12 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-center text-xs font-mono"
+            />
+            <span className="text-xs text-zinc-500">×</span>
+            <input
+              type="number"
+              min={0}
+              max={bestOf}
+              value={draft.b}
+              onChange={(e) =>
+                setScoreDrafts((prev) => ({
+                  ...prev,
+                  [m.id]: { ...draft, b: e.target.value },
+                }))
+              }
+              aria-label="Placar B"
+              className="w-12 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-center text-xs font-mono"
+            />
+
+            {canReportPlayer && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleReportScore(m.id, false)}
+                className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+              >
+                Reportar
+              </button>
+            )}
+
+            {canAdminSet && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleReportScore(m.id, true)}
+                className="rounded-lg border border-amber-400/50 bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40"
+              >
+                Admin
+              </button>
+            )}
+          </div>
+        )}
+
+        {tournamentMode === "TEAM" && m.participantA && m.participantB && (
+          <SquadSubMatchPanel
+            slug={slug}
+            matchId={m.id}
+            tournamentStatus={tournamentStatus}
+            isAdmin={isAdmin}
+            onUpdated={loadMatches}
+          />
+        )}
+      </div>
+    );
+  };
+
+  const renderStandingsTable = (
+    rows: StandingItem[],
+    options?: { compact?: boolean; cutoff?: number | null; showGroupCol?: boolean }
+  ) => (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-xs">
+        <thead className="border-b border-zinc-800 text-[10px] text-zinc-400 uppercase">
+          <tr>
+            <th className="py-2 pr-2">#</th>
+            <th className="py-2 pr-2">{competitorLabel}</th>
+            {options?.showGroupCol && <th className="py-2 pr-2">Grp</th>}
+            <th className="py-2 pr-2">Pts</th>
+            <th className="py-2 pr-2" title="Vitórias · Técnicas (BYE/W.O.) · Derrotas">
+              V–T–D
+            </th>
+            {!options?.compact && (
+              <>
+                <th className="py-2 pr-2">SB</th>
+                <th className="py-2 pr-2">OWP</th>
+              </>
+            )}
+            <th className="py-2 text-right">Saldo</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-zinc-800/60">
+          {rows.map((s, idx) => {
+            const qualifies =
+              !s.disqualified &&
+              options?.cutoff !== null &&
+              options?.cutoff !== undefined &&
+              idx < options.cutoff;
+            const pts = s.points ?? s.matchPoints;
+
+            return (
+              <tr
+                key={s.participantId}
+                className={`${
+                  s.disqualified
+                    ? "text-zinc-500 line-through"
+                    : qualifies
+                    ? "bg-emerald-500/[0.04] text-zinc-100"
+                    : "text-zinc-200"
+                }`}
+              >
+                <td className="py-2 pr-2 font-mono text-zinc-400 whitespace-nowrap">
+                  <span
+                    className={
+                      qualifies
+                        ? "inline-block border-l-2 border-emerald-400 pl-1.5 text-emerald-300 font-bold"
+                        : "pl-2"
+                    }
+                  >
+                    {idx + 1}º
+                  </span>
+                </td>
+                <td className="py-2 pr-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate font-semibold">
+                      {s.displayNick}
+                    </span>
+                    <CountryBadge countryCode={s.countryCode} />
+                    {s.disqualified && (
+                      <span className="rounded bg-red-500/20 px-1 py-0.5 text-[9px] font-bold text-red-300 no-underline">
+                        DQ
+                      </span>
+                    )}
+                  </div>
+                </td>
+                {options?.showGroupCol && (
+                  <td className="py-2 pr-2 font-mono text-zinc-400">
+                    G{s.groupNumber ?? "—"}
+                  </td>
+                )}
+                <td className="py-2 pr-2 font-bold text-emerald-300">{pts}</td>
+                <td className="py-2 pr-2 font-mono whitespace-nowrap">
+                  {s.wins}–{s.technicalWins ?? 0}–{s.losses}
+                </td>
+                {!options?.compact && (
+                  <>
+                    <td className="py-2 pr-2 font-mono text-zinc-300">
+                      {s.sonnebornBerger}
+                    </td>
+                    <td className="py-2 pr-2 font-mono text-zinc-300">
+                      {s.owp}%
+                    </td>
+                  </>
+                )}
+                <td className="py-2 text-right font-mono text-zinc-300">
+                  {s.gameDiff > 0 ? `+${s.gameDiff}` : s.gameDiff}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  // Filtragem compacta da aba Rodadas
+  const filteredStageMatches = currentStage
+    ? currentStage.matches.filter((m) => {
+        if (selectedRound !== "ALL" && m.roundNumber !== selectedRound) {
+          return false;
+        }
+        if (selectedGroup !== "ALL" && m.groupNumber !== selectedGroup) {
+          return false;
+        }
+        return true;
+      })
+    : [];
+
+  const selectedFunnelMatch =
+    currentStage && selectedFunnelMatchId
+      ? (currentStage.matches.find((m) => m.id === selectedFunnelMatchId) ??
+        null)
+      : null;
+
+  const isCurrentElim = currentStage ? isElimFormat(currentStage.format) : false;
+  const hasMultipleGroups = groupNumbers.length > 1;
 
   return (
-    <section className="space-y-6">
-      {/* BARRA DE FASES + AÇÕES DE CHAVEAMENTO DO ADMIN */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
-          {stages.map((st, idx) => (
+    <section className="space-y-4">
+      {/* BARRA SUPERIOR COMPACTA: FASES + CLASSIFICAÇÃO GERAL + AÇÕES DO ADMIN */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-800/90 pb-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {stages.map((st, idx) => {
+            const active = activeTopView === idx;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => handleSelectTopView(idx)}
+                className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200"
+                    : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Fase {st.order}: {st.name}
+              </button>
+            );
+          })}
+
+          {showOverallTab && (
             <button
-              key={st.id}
               type="button"
-              onClick={() => setActiveStageIdx(idx)}
-              className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-                idx === activeStageIdx
-                  ? "border-emerald-400 bg-emerald-500/15 text-emerald-200"
+              onClick={() => handleSelectTopView("overall")}
+              className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeTopView === "overall"
+                  ? "border-amber-400/70 bg-amber-500/15 text-amber-200"
                   : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              Fase {st.order}: {st.name}
+              🏆 Classificação Geral
             </button>
-          ))}
+          )}
         </div>
 
         {isAdmin && tournamentStatus === "IN_PROGRESS" && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
               disabled={busy}
               onClick={() => handleStageAction("generate_next")}
-              className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+              className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
             >
-              Gerar Próxima Rodada / Avançar Fase
+              Avançar Rodada / Fase
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => handleStageAction("finalize_tournament")}
-              className="rounded-xl border border-sky-400/50 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+              className="rounded-lg border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
             >
-              🏆 Finalizar e Premiar (1º–4º)
+              🏆 Finalizar e Premiar
             </button>
           </div>
         )}
@@ -255,7 +733,7 @@ export function TournamentBracketPanel({
 
       {notice && (
         <div
-          className={`rounded-xl border px-4 py-3 text-sm ${
+          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
             notice.type === "ok"
               ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
               : "border-red-500/40 bg-red-500/10 text-red-300"
@@ -265,12 +743,12 @@ export function TournamentBracketPanel({
         </div>
       )}
 
-      {/* MODAL INLINE PARA VER SHOW 6 DO ADVERSÁRIO */}
+      {/* MODAL INLINE SHOW 6 */}
       {inspectingParticipant && catalog && showSixMap[inspectingParticipant.id] && (
-        <div className="rounded-2xl border border-emerald-500/40 bg-zinc-900 p-5 space-y-3">
+        <div className="rounded-2xl border border-emerald-500/40 bg-zinc-900 p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-emerald-300">
-              Show 6 de {inspectingParticipant.nick}
+            <h3 className="text-xs font-bold text-emerald-300">
+              Time Show 6 — {inspectingParticipant.nick}
             </h3>
             <button
               type="button"
@@ -289,308 +767,395 @@ export function TournamentBracketPanel({
         </div>
       )}
 
-      {/* CONFRONTOS POR RODADA */}
-      <div className="space-y-4">
-        <h2 className="text-base font-bold">
-          Confrontos — {currentStage.name} (
-          {STAGE_FORMAT_LABELS[currentStage.format] ?? currentStage.format})
-        </h2>
+      {/* VISÃO: CLASSIFICAÇÃO GERAL DO TORNEIO */}
+      {activeTopView === "overall" ? (
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-amber-200">
+                Classificação Geral do Torneio
+              </h2>
+              <p className="text-[11px] text-zinc-400">
+                Prioriza quem avançou para fases posteriores; desqualificados ficam ao final.
+              </p>
+            </div>
+          </div>
 
-        {roundNumbers.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-500">
-            Nenhuma rodada gerada para esta fase ainda.
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-zinc-800 text-[10px] text-zinc-400 uppercase">
+                <tr>
+                  <th className="py-2 pr-2">#</th>
+                  <th className="py-2 pr-2">{competitorLabel}</th>
+                  <th className="py-2 pr-2">Fase Alcançada</th>
+                  <th className="py-2 pr-2">Pts</th>
+                  <th className="py-2 pr-2">V–T–D</th>
+                  <th className="py-2 text-right">Saldo</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/60">
+                {overallStandings.map((row, idx) => {
+                  const medal =
+                    !row.disqualified && idx === 0
+                      ? "🥇"
+                      : !row.disqualified && idx === 1
+                      ? "🥈"
+                      : !row.disqualified && idx === 2
+                      ? "🥉"
+                      : null;
+
+                  return (
+                    <tr
+                      key={row.participantId}
+                      className={
+                        row.disqualified
+                          ? "text-zinc-500 line-through"
+                          : "text-zinc-200"
+                      }
+                    >
+                      <td className="py-2 pr-2 font-mono whitespace-nowrap">
+                        {medal ? `${medal} ` : ""}
+                        {idx + 1}º
+                      </td>
+                      <td className="py-2 pr-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold">
+                            {row.displayNick}
+                          </span>
+                          <CountryBadge countryCode={row.countryCode} />
+                          {row.disqualified && (
+                            <span className="rounded bg-red-500/20 px-1 py-0.5 text-[9px] font-bold text-red-300 no-underline">
+                              DQ
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-2 pr-2">
+                        <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-300">
+                          Fase {row.highestStageOrder} · {row.highestStageName}
+                        </span>
+                      </td>
+                      <td className="py-2 pr-2 font-bold text-emerald-300">
+                        {row.points ?? row.matchPoints}
+                      </td>
+                      <td className="py-2 pr-2 font-mono">
+                        {row.wins}–{row.technicalWins ?? 0}–{row.losses}
+                      </td>
+                      <td className="py-2 text-right font-mono text-zinc-300">
+                        {row.gameDiff > 0 ? `+${row.gameDiff}` : row.gameDiff}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <p className="text-[10px] text-zinc-500">
+            Legenda: V = Vitória jogada (3 pts) · T = Vitória técnica por BYE ou W.O. (2 pts) · D = Derrota (0 pts).
           </p>
-        ) : (
-          roundNumbers.map((roundNum) => (
-            <div
-              key={roundNum}
-              className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-emerald-300">
-                  Rodada {roundNum}
-                </h3>
-                {roundsMap[roundNum][0]?.deadlineAt && (
-                  <span className="text-xs text-zinc-400">
-                    Prazo:{" "}
-                    {new Date(
-                      roundsMap[roundNum][0].deadlineAt!
-                    ).toLocaleString("pt-BR")}
-                  </span>
+        </div>
+      ) : (
+        /* VISÃO: FASE SELECIONADA COM SUB-ABAS COMPACTAS */
+        currentStage && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {isCurrentElim ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubTab("bracket")}
+                      className={`shrink-0 rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                        activeSubTab === "bracket"
+                          ? "bg-zinc-800 text-zinc-100"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Chaveamento
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubTab("rounds")}
+                      className={`shrink-0 rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                        activeSubTab === "rounds"
+                          ? "bg-zinc-800 text-zinc-100"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Rodadas ({roundNumbers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubTab("standings")}
+                      className={`shrink-0 rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                        activeSubTab === "standings"
+                          ? "bg-zinc-800 text-zinc-100"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Classificação
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {hasMultipleGroups && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSubTab("groups")}
+                        className={`shrink-0 rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                          activeSubTab === "groups"
+                            ? "bg-zinc-800 text-zinc-100"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        Grupos ({groupNumbers.length})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubTab("rounds")}
+                      className={`shrink-0 rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                        activeSubTab === "rounds"
+                          ? "bg-zinc-800 text-zinc-100"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Rodadas ({roundNumbers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubTab("standings")}
+                      className={`shrink-0 rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                        activeSubTab === "standings"
+                          ? "bg-zinc-800 text-zinc-100"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {hasMultipleGroups
+                        ? "Tabela Geral da Fase"
+                        : "Classificação"}
+                    </button>
+                  </>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                {roundsMap[roundNum].map((m) => {
-                  const badge =
-                    MATCH_STATUS_BADGE[m.status] ?? MATCH_STATUS_BADGE.SCHEDULED;
-                  const isMyMatch =
-                    myParticipantId !== null &&
-                    (m.participantA?.id === myParticipantId ||
-                      m.participantB?.id === myParticipantId);
-                  const canReportPlayer =
-                    isMyMatch &&
-                    m.status !== "COMPLETED" &&
-                    m.status !== "BYE" &&
-                    tournamentStatus === "IN_PROGRESS";
-                  const canAdminSet =
-                    isAdmin &&
-                    m.status !== "BYE" &&
-                    m.participantA &&
-                    m.participantB &&
-                    tournamentStatus === "IN_PROGRESS";
-
-                  const draft = scoreDrafts[m.id] ?? {
-                    a: String(m.status === "COMPLETED" ? m.scoreA : defaultWin),
-                    b: String(m.status === "COMPLETED" ? m.scoreB : 0),
-                  };
-
-                  return (
-                    <div
-                      key={m.id}
-                      className={`rounded-xl border p-3.5 space-y-3 ${
-                        isMyMatch
-                          ? "border-emerald-500/50 bg-emerald-500/5"
-                          : "border-zinc-800 bg-zinc-950/60"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <div className="flex items-center gap-1.5">
-                          {m.groupNumber && (
-                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-semibold text-zinc-300">
-                              Grupo {m.groupNumber}
-                            </span>
-                          )}
-                          {m.bracketSide !== "SWISS" && m.bracketSide !== "GROUP" && (
-                            <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-semibold text-purple-200">
-                              {m.bracketSide}
-                            </span>
-                          )}
-                        </div>
-                        <span className={`rounded-full px-2 py-0.5 font-medium ${badge.cls}`}>
-                          {badge.label}
-                        </span>
-                      </div>
-
-                      {/* PLACAR DOS PARTICIPANTES */}
-                      <div className="space-y-1.5 text-sm">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`truncate font-semibold ${
-                                m.winnerId && m.winnerId === m.participantA?.id
-                                  ? "text-emerald-300"
-                                  : "text-zinc-100"
-                              }`}
-                            >
-                              {m.participantA?.displayNick ?? "A definir"}
-                            </span>
-                            {m.participantA && showSixMap[m.participantA.id] && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setInspectingParticipant({
-                                    id: m.participantA!.id,
-                                    nick: m.participantA!.displayNick,
-                                  })
-                                }
-                                className="text-[10px] text-emerald-400 hover:underline shrink-0"
-                              >
-                                [Show 6]
-                              </button>
-                            )}
-                          </div>
-                          <span className="font-mono font-bold text-base">
-                            {m.scoreA}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`truncate font-semibold ${
-                                m.winnerId && m.winnerId === m.participantB?.id
-                                  ? "text-emerald-300"
-                                  : "text-zinc-100"
-                              }`}
-                            >
-                              {m.participantB?.displayNick ??
-                                (m.status === "BYE" ? "BYE (Folga)" : "A definir")}
-                            </span>
-                            {m.participantB && showSixMap[m.participantB.id] && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setInspectingParticipant({
-                                    id: m.participantB!.id,
-                                    nick: m.participantB!.displayNick,
-                                  })
-                                }
-                                className="text-[10px] text-emerald-400 hover:underline shrink-0"
-                              >
-                                [Show 6]
-                              </button>
-                            )}
-                          </div>
-                          <span className="font-mono font-bold text-base">
-                            {m.status === "BYE" ? "—" : m.scoreB}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* STATUS DE REPORTE PARCIAL / DISPUTA */}
-                      {(m.status === "AWAITING_CONFIRMATION" ||
-                        m.status === "DISPUTED") && (
-                        <div className="text-[11px] text-zinc-400 flex flex-wrap gap-3">
-                          {m.reportedScoreAByA !== null && (
-                            <span>
-                              {m.participantA?.displayNick} reportou:{" "}
-                              <strong>
-                                {m.reportedScoreAByA}–{m.reportedScoreBByA}
-                              </strong>
-                            </span>
-                          )}
-                          {m.reportedScoreAByB !== null && (
-                            <span>
-                              {m.participantB?.displayNick} reportou:{" "}
-                              <strong>
-                                {m.reportedScoreAByB}–{m.reportedScoreBByB}
-                              </strong>
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {/* CONTROLE DE REPORTE */}
-                      {(canReportPlayer || canAdminSet) && (
-                        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800/80 pt-2.5">
-                          <input
-                            type="number"
-                            min={0}
-                            max={bestOf}
-                            value={draft.a}
-                            onChange={(e) =>
-                              setScoreDrafts((prev) => ({
-                                ...prev,
-                                [m.id]: { ...draft, a: e.target.value },
-                              }))
-                            }
-                            aria-label="Placar A"
-                            className="w-14 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-center text-xs font-mono"
-                          />
-                          <span className="text-xs text-zinc-500">×</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={bestOf}
-                            value={draft.b}
-                            onChange={(e) =>
-                              setScoreDrafts((prev) => ({
-                                ...prev,
-                                [m.id]: { ...draft, b: e.target.value },
-                              }))
-                            }
-                            aria-label="Placar B"
-                            className="w-14 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-center text-xs font-mono"
-                          />
-
-                          {canReportPlayer && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleReportScore(m.id, false)}
-                              className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-                            >
-                              Reportar
-                            </button>
-                          )}
-
-                          {canAdminSet && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleReportScore(m.id, true)}
-                              className="rounded-lg border border-amber-400/50 bg-amber-400/15 px-3 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40"
-                            >
-                              Confirmar (Admin)
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      {tournamentMode === "TEAM" &&
-                        m.participantA &&
-                        m.participantB && (
-                          <SquadSubMatchPanel
-                            isAdmin={isAdmin}
-                            slug={slug}
-                            matchId={m.id}
-                            tournamentStatus={tournamentStatus}
-                            onUpdated={loadMatches}
-                          />
-                        )}
-                    </div>
-                  );
-                })}
-              </div>
+              <span className="text-[11px] text-zinc-500">
+                {getStageFormatLabel(
+                  currentStage.format,
+                  stages.length,
+                  typeof activeTopView === "number" ? activeTopView : 0
+                )}
+                {currentStage.maxRounds
+                  ? ` · ${currentStage.maxRounds} rodadas`
+                  : ""}
+              </span>
             </div>
-          ))
-        )}
-      </div>
 
-      {/* TABELA DE CLASSIFICAÇÃO E DESEMPATES */}
-      {currentStage.standings.length > 0 && (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3 overflow-x-auto">
-          <h2 className="text-base font-bold">
-            Classificação — {currentStage.name}
-          </h2>
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-zinc-800 text-zinc-400 uppercase">
-              <tr>
-                <th className="py-2 pr-3">#</th>
-                <th className="py-2 pr-3">
-                  {tournamentMode === "TEAM" ? "Equipe" : "Treinador"}
-                  <CountryBadge countryCode={currentStage.countryCode}/>
-                </th>
-                {currentStage.groupCount && <th className="py-2 pr-3">Grupo</th>}
-                <th className="py-2 pr-3">Pts</th>
-                <th className="py-2 pr-3">V–D</th>
-                <th className="py-2 pr-3">SB</th>
-                <th className="py-2 pr-3">OWP</th>
-                <th className="py-2">Saldo</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/70">
-              {currentStage.standings.map((row, idx) => (
-                <tr key={row.participantId} className="text-zinc-200">
-                  <td className="py-2 pr-3 font-mono text-zinc-400">
-                    {idx + 1}º
-                  </td>
-                  <td className="py-2 pr-3 font-semibold">{row.displayNick}</td>
-                  {currentStage.groupCount && (
-                    <td className="py-2 pr-3 text-zinc-400">
-                      G{row.groupNumber ?? "—"}
-                    </td>
-                  )}
-                  <td className="py-2 pr-3 font-bold text-emerald-300">
-                    {row.matchPoints}
-                  </td>
-                  <td className="py-2 pr-3 font-mono">
-                    {row.wins}–{row.losses}
-                  </td>
-                  <td className="py-2 pr-3 font-mono text-zinc-300">
-                    {row.sonnebornBerger}
-                  </td>
-                  <td className="py-2 pr-3 font-mono text-zinc-300">
-                    {row.owp}%
-                  </td>
-                  <td className="py-2 font-mono text-zinc-300">
-                    {row.gameDiff > 0 ? `+${row.gameDiff}` : row.gameDiff}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            {/* SUB-ABA: CHAVEAMENTO EM FUNIL (ELIMINAÇÃO) */}
+            {activeSubTab === "bracket" && (
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-4">
+                <EliminationFunnelBracket
+                  matches={currentStage.matches}
+                  projectedMatches={currentStage.projectedMatches ?? []}
+                  stageFormat={currentStage.format}
+                  myParticipantId={myParticipantId}
+                  selectedMatchId={selectedFunnelMatchId}
+                  onSelectMatch={(id) =>
+                    setSelectedFunnelMatchId((prev) =>
+                      prev === id ? null : id
+                    )
+                  }
+                />
+
+                {selectedFunnelMatch && (
+                  <div className="border-t border-zinc-800 pt-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-amber-200">
+                        Confronto selecionado — Rodada{" "}
+                        {selectedFunnelMatch.roundNumber}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFunnelMatchId(null)}
+                        className="text-zinc-400 hover:text-zinc-200"
+                      >
+                        Fechar ✕
+                      </button>
+                    </div>
+                    {renderMatchCard(selectedFunnelMatch)}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SUB-ABA: GRUPOS SEPARADOS VISUALMENTE */}
+            {activeSubTab === "groups" && hasMultipleGroups && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {groupNumbers.map((gNum) => {
+                    const groupRows = currentStage.standings.filter(
+                      (s) => s.groupNumber === gNum
+                    );
+                    const cutoff =
+                      currentStage.advanceScope === "PER_GROUP"
+                        ? currentStage.advanceCount
+                        : null;
+
+                    return (
+                      <div
+                        key={gNum}
+                        className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                            Grupo {gNum}
+                          </h3>
+                          <div className="flex items-center gap-2 text-[10px] text-zinc-400">
+                            {cutoff && <span>Avançam: Top {cutoff}</span>}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedGroup(gNum);
+                                setSelectedRound("ALL");
+                                setActiveSubTab("rounds");
+                              }}
+                              className="text-emerald-400 hover:underline"
+                            >
+                              Ver jogos →
+                            </button>
+                          </div>
+                        </div>
+
+                        {renderStandingsTable(groupRows, {
+                          compact: true,
+                          cutoff,
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[10px] text-zinc-500">
+                  V = Vitória (3 pts) · T = Técnica BYE/W.O. (2 pts) · D = Derrota (0 pts).
+                </p>
+              </div>
+            )}
+
+            {/* SUB-ABA: RODADAS (COMPACTA COM PILLS DE RODADA E GRUPO) */}
+            {activeSubTab === "rounds" && (
+              <div className="space-y-3">
+                {roundNumbers.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
+                    Nenhuma rodada gerada para esta fase ainda.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                        {roundNumbers.map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setSelectedRound(r)}
+                            className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                              selectedRound === r
+                                ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                                : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                            }`}
+                          >
+                            Rodada {r}
+                          </button>
+                        ))}
+                        {roundNumbers.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRound("ALL")}
+                            className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                              selectedRound === "ALL"
+                                ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                                : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                            }`}
+                          >
+                            Todas
+                          </button>
+                        )}
+                      </div>
+
+                      {hasMultipleGroups && (
+                        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedGroup("ALL")}
+                            className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                              selectedGroup === "ALL"
+                                ? "bg-zinc-700 text-zinc-100"
+                                : "text-zinc-400 hover:text-zinc-200"
+                            }`}
+                          >
+                            Todos Grupos
+                          </button>
+                          {groupNumbers.map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => setSelectedGroup(g)}
+                              className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                                selectedGroup === g
+                                  ? "bg-zinc-700 text-zinc-100"
+                                  : "text-zinc-400 hover:text-zinc-200"
+                              }`}
+                            >
+                              G{g}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {selectedRound !== "ALL" &&
+                      filteredStageMatches[0]?.deadlineAt && (
+                        <p className="text-[11px] text-zinc-500">
+                          Prazo da rodada:{" "}
+                          {new Date(
+                            filteredStageMatches[0].deadlineAt
+                          ).toLocaleString("pt-BR")}
+                        </p>
+                      )}
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                      {filteredStageMatches.map((m) => renderMatchCard(m))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* SUB-ABA: CLASSIFICAÇÃO COMPLETA DA FASE */}
+            {activeSubTab === "standings" && (
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-2.5">
+                {currentStage.standings.length === 0 ? (
+                  <p className="text-center text-xs text-zinc-500 py-4">
+                    Classificação disponível após o início da fase.
+                  </p>
+                ) : (
+                  <>
+                    {renderStandingsTable(currentStage.standings, {
+                      showGroupCol: hasMultipleGroups,
+                      cutoff:
+                        currentStage.advanceScope === "OVERALL"
+                          ? currentStage.advanceCount
+                          : null,
+                    })}
+                    <p className="text-[10px] text-zinc-500">
+                      V = Vitória jogada (3 pts) · T = Técnica BYE/W.O. (2 pts) · D = Derrota (0 pts).
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )
       )}
     </section>
   );
