@@ -21,6 +21,7 @@ interface SquadDetailData {
     role: "MASTER" | "ADMIN" | "MEMBER" | null;
     isCaptain: boolean;
     hasPendingInvite: boolean;
+    canSeeStaffRoles?: boolean;
   };
   stats: {
     tournamentsPlayed: number;
@@ -30,7 +31,7 @@ interface SquadDetailData {
   members: Array<{
     playerId: string;
     displayNick: string;
-    role: "MASTER" | "ADMIN" | "MEMBER";
+    role: "MASTER" | "ADMIN" | "MEMBER" | null;
     isCaptain: boolean;
     bestAward: BestAwardBadge | null;
   }>;
@@ -175,7 +176,7 @@ function SquadDetailContent() {
                 </>
               )}
 
-              {viewer.role && (
+              {viewer.role && viewer.role !== "MASTER" && (
                 <button
                   type="button"
                   disabled={busy}
@@ -247,12 +248,12 @@ function SquadDetailContent() {
                       CAPITÃO
                     </span>
                   )}
-                  {m.role === "MASTER" && (
+                  {viewer.canSeeStaffRoles && m.role === "MASTER" && (
                     <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                       MASTER
                     </span>
                   )}
-                  {m.role === "ADMIN" && (
+                  {viewer.canSeeStaffRoles && m.role === "ADMIN" && (
                     <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
                       ADMIN
                     </span>

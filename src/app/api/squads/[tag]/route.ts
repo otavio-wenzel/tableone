@@ -119,18 +119,22 @@ export async function GET(
       else losses++;
     }
 
+    const canSeeStaffRoles = myMembership?.status === "ACCEPTED";
+
     const acceptedMembers = membersRaw
       .filter((m) => m.status === "ACCEPTED")
       .sort((a, b) => {
-        const diff = getMemberSortPriority(a) - getMemberSortPriority(b);
-        if (diff !== 0) return diff;
+        if (canSeeStaffRoles) {
+          const diff = getMemberSortPriority(a) - getMemberSortPriority(b);
+          if (diff !== 0) return diff;
+        }
         if (a.isCaptain !== b.isCaptain) return a.isCaptain ? -1 : 1;
         return a.joinedAt.getTime() - b.joinedAt.getTime();
       })
       .map((m) => ({
         playerId: m.playerId,
         displayNick: playerById[m.playerId]?.displayNick ?? "Treinador",
-        role: m.role,
+        role: canSeeStaffRoles ? m.role : null,
         isCaptain: m.isCaptain,
         joinedAt: m.joinedAt,
         bestAward: bestAwards[m.playerId] ?? null,
@@ -179,6 +183,7 @@ export async function GET(
         role: myMembership?.status === "ACCEPTED" ? myMembership.role : null,
         isCaptain:
           myMembership?.status === "ACCEPTED" ? myMembership.isCaptain : false,
+        canSeeStaffRoles,
         hasPendingInvite: myMembership?.status === "PENDING",
       },
       stats: {
@@ -282,18 +287,18 @@ export async function POST(
         .where({ teamId: team.id, status: "ACCEPTED" })
         .all();
 
-      if (membership.role === "MASTER" && activeMembers.length > 1) {
+      if (membership.role === "MASTER") {
         return NextResponse.json(
           {
             error:
-              "Transfira o cargo de Master para outro membro antes de sair do esquadrão.",
+              "O Master não pode sair do esquadrão sem antes transferir o cargo de Master para outro membro.",
           },
           { status: 409 }
         );
       }
 
-      // Se era Capitão (sem ser Master), transfere a capitania automaticamente para o Master
-      if (membership.isCaptain && membership.role !== "MASTER") {
+      // Se era Capitão, transfere a capitania automaticamente para o Master
+      if (membership.isCaptain) {
         const masterMember = activeMembers.find(
           (m) => m.role === "MASTER" && m.id !== membership.id
         );

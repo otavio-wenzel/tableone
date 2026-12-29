@@ -48,11 +48,11 @@ export async function GET(request: Request) {
         acceptedCountByTeam[m.teamId] =
           (acceptedCountByTeam[m.teamId] ?? 0) + 1;
         if (
-            session &&
-            m.playerId === session.player.id &&
-            (m.isCaptain || m.role === "MASTER" || m.role === "ADMIN")
-            ) {
-            myCaptainTeamIds.add(m.teamId);
+          session &&
+          m.playerId === session.player.id &&
+          (m.isCaptain || m.role === "MASTER" || m.role === "ADMIN")
+        ) {
+          myCaptainTeamIds.add(m.teamId);
         }
       } else if (
         session &&

@@ -27,6 +27,7 @@ interface LeagueDetailData {
     adminRole: "MASTER" | "ADMIN" | null;
     isMember: boolean;
     viaTournament: boolean;
+    canSeeStaff?: boolean;
   };
   standings: Array<{
     id: string;
@@ -358,7 +359,13 @@ function LeagueDetailContent() {
         {/* ABA 3: PARTICIPANTES DA COMUNIDADE E ORGANIZADORES */}
         {activeTab === "community" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <section className="lg:col-span-8 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+            <section
+              className={`${
+                viewer.canSeeStaff && admins.length > 0
+                  ? "lg:col-span-8"
+                  : "lg:col-span-12"
+              } rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-bold">
                   Participantes ({membersCount})
@@ -397,35 +404,37 @@ function LeagueDetailContent() {
               )}
             </section>
 
-            <section className="lg:col-span-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3 h-fit">
-              <h2 className="text-base font-bold">
-                Organizadores ({admins.length})
-              </h2>
-              <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
-                {admins.map((a, idx) => (
-                  <div
-                    key={`${a.displayNick}-${idx}`}
-                    className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
-                  >
-                    <Link
-                      href={`/players/${encodeURIComponent(a.displayNick)}`}
-                      className="font-medium text-zinc-100 hover:text-emerald-300 truncate"
+            {viewer.canSeeStaff && admins.length > 0 && (
+              <section className="lg:col-span-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3 h-fit">
+                <h2 className="text-base font-bold">
+                  Organizadores ({admins.length})
+                </h2>
+                <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                  {admins.map((a, idx) => (
+                    <div
+                      key={`${a.displayNick}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
                     >
-                      {a.displayNick}
-                    </Link>
-                    <span
-                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                        a.role === "MASTER"
-                          ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
-                          : "border-sky-400/40 bg-sky-500/15 text-sky-200"
-                      }`}
-                    >
-                      {a.role}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
+                      <Link
+                        href={`/players/${encodeURIComponent(a.displayNick)}`}
+                        className="font-medium text-zinc-100 hover:text-emerald-300 truncate"
+                      >
+                        {a.displayNick}
+                      </Link>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          a.role === "MASTER"
+                            ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                            : "border-sky-400/40 bg-sky-500/15 text-sky-200"
+                        }`}
+                      >
+                        {a.role}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
       </div>

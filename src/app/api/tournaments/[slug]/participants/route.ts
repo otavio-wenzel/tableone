@@ -508,6 +508,7 @@ export async function DELETE(
 
     const url = new URL(request.url);
     const targetParticipantId = url.searchParams.get("participantId");
+    const targetTeamId = url.searchParams.get("teamId");
 
     let participant = null;
     if (targetParticipantId) {
@@ -517,6 +518,23 @@ export async function DELETE(
       }
       participant = await db.orm.public.Participant
         .where({ id: targetParticipantId, tournamentId: tournament.id })
+        .first();
+    } else if (targetTeamId) {
+      const membership = await getSquadMembership(
+        targetTeamId,
+        session.player.id
+      );
+      if (!canManageSquadCompetition(membership)) {
+        return NextResponse.json(
+          {
+            error:
+              "Apenas Master, Admin ou Capitão do esquadrão pode cancelar esta inscrição.",
+          },
+          { status: 403 }
+        );
+      }
+      participant = await db.orm.public.Participant
+        .where({ tournamentId: tournament.id, teamId: targetTeamId })
         .first();
     } else {
       participant = await db.orm.public.Participant

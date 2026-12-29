@@ -115,6 +115,8 @@ export async function GET(
       ? membersRaw.find((m) => m.playerId === session.player.id) ?? null
       : null;
 
+    const canSeeStaff = Boolean(myMembership || adminRole);
+    
     const standings = standingsRaw
       .sort((a, b) => (a.rank ?? 9999) - (b.rank ?? 9999))
       .map((s) => {
@@ -147,16 +149,19 @@ export async function GET(
         bestAward: bestAwards[m.playerId] ?? null,
       }));
 
-    const admins = adminsRaw
-      .sort((a, b) =>
-        a.role === "MASTER" ? -1 : b.role === "MASTER" ? 1 : 0
-      )
-      .map((a) => ({
-        userId: adminRole ? a.userId : undefined,
-        displayNick: playerByUserId[a.userId]?.displayNick ?? "Organizador",
-        role: a.role,
-        isSelf: session ? a.userId === session.user.id : false,
-      }));
+    const admins = canSeeStaff
+      ? adminsRaw
+          .sort((a, b) =>
+            a.role === "MASTER" ? -1 : b.role === "MASTER" ? 1 : 0
+          )
+          .map((a) => ({
+            userId: adminRole ? a.userId : undefined,
+            displayNick:
+              playerByUserId[a.userId]?.displayNick ?? "Organizador",
+            role: a.role,
+            isSelf: session ? a.userId === session.user.id : false,
+          }))
+      : [];
 
     return NextResponse.json({
       league: {
@@ -173,6 +178,7 @@ export async function GET(
         adminRole,
         isMember: Boolean(myMembership),
         viaTournament: myMembership?.viaTournament ?? false,
+        canSeeStaff,
       },
       standings,
       members,

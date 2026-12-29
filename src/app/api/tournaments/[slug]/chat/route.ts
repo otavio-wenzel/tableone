@@ -109,7 +109,9 @@ export async function GET(
           sender: {
             playerId: m.playerId,
             displayNick: sender?.displayNick ?? "Treinador",
-            isAdmin: Boolean(sender?.userId && adminUserIds.has(sender.userId)),
+            isAdmin: Boolean(
+              adminRole && sender?.userId && adminUserIds.has(sender.userId)
+            ),
             bestAward: bestAwards[m.playerId] ?? null,
           },
         };
