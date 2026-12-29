@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { validateBestOfScore } from "@/lib/bracket-engine";
 import { recalculateTeamMatchFromSubMatches } from "@/lib/squads";
+import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
 
 const reportSubMatchSchema = z.object({
   scoreA: z.number().int().min(0).max(7),
@@ -92,10 +93,21 @@ export async function POST(
         payload: { matchId, boardNumber: subMatch.boardNumber, scoreA, scoreB },
       });
 
+      const parentMatch = await db.orm.public.Match
+        .where({ id: matchId })
+        .first();
+      const autoRes =
+        parentMatch?.status === "COMPLETED"
+          ? await tryAutoAdvanceTournament(tournament.id, session.user.id)
+          : null;
+
       return NextResponse.json({
         ok: true,
         status: "COMPLETED",
-        message: `Mesa ${subMatch.boardNumber} confirmada pelo admin!`,
+        autoAdvance: autoRes,
+        message: autoRes?.message
+          ? `Mesa ${subMatch.boardNumber} confirmada pelo admin! ${autoRes.message}`
+          : `Mesa ${subMatch.boardNumber} confirmada pelo admin!`,
       });
     }
 
@@ -144,10 +156,21 @@ export async function POST(
 
         await recalculateTeamMatchFromSubMatches(matchId);
 
+        const parentMatch = await db.orm.public.Match
+          .where({ id: matchId })
+          .first();
+        const autoRes =
+          parentMatch?.status === "COMPLETED"
+            ? await tryAutoAdvanceTournament(tournament.id, session.user.id)
+            : null;
+
         return NextResponse.json({
           ok: true,
           status: "COMPLETED",
-          message: `Placar da Mesa ${subMatch.boardNumber} validado por ambos os jogadores!`,
+          autoAdvance: autoRes,
+          message: autoRes?.message
+            ? `Placar da Mesa ${subMatch.boardNumber} validado por ambos os jogadores! ${autoRes.message}`
+            : `Placar da Mesa ${subMatch.boardNumber} validado por ambos os jogadores!`,
         });
       }
 

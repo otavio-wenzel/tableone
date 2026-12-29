@@ -4,6 +4,7 @@ import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { validateBestOfScore } from "@/lib/bracket-engine";
+import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
 
 const reportSchema = z.object({
   scoreA: z.number().int().min(0).max(7),
@@ -66,7 +67,7 @@ export async function POST(
           adminOverride: true,
           version: match.version + 1,
         });
-
+      
       await db.orm.public.AuditLog.create({
         actorUserId: session.user.id,
         entityType: "MATCH",
@@ -75,10 +76,18 @@ export async function POST(
         payload: { scoreA, scoreB, winnerId },
       });
 
+      const autoRes = await tryAutoAdvanceTournament(
+        tournament.id,
+        session.user.id
+      );
+
       return NextResponse.json({
         ok: true,
         status: "COMPLETED",
-        message: "Placar confirmado pelo administrador.",
+        autoAdvance: autoRes,
+        message: autoRes.message
+          ? `Placar confirmado pelo administrador. ${autoRes.message}`
+          : "Placar confirmado pelo administrador.",
       });
     }
 
@@ -133,10 +142,15 @@ export async function POST(
             version: match.version + 1,
           });
 
+        const autoRes = await tryAutoAdvanceTournament(tournament.id, session.user.id);
+
         return NextResponse.json({
           ok: true,
           status: "COMPLETED",
-          message: "Placar validado por ambos os jogadores!",
+          autoAdvance: autoRes,
+          message: autoRes.message
+            ? `Placar validado por ambos os jogadores! ${autoRes.message}`
+            : "Placar validado por ambos os jogadores!",
         });
       }
 

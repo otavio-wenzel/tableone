@@ -218,6 +218,23 @@
               }
             ]
           },
+          "MatchResolution": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "NORMAL",
+                "value": "NORMAL"
+              },
+              {
+                "name": "BYE",
+                "value": "BYE"
+              },
+              {
+                "name": "DISQUALIFICATION",
+                "value": "DISQUALIFICATION"
+              }
+            ]
+          },
           "MatchStatus": {
             "codecId": "pg/text@1",
             "members": [
@@ -1318,6 +1335,19 @@
                   "kind": "scalar"
                 }
               },
+              "resolution": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "MatchResolution",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
               "roundNumber": {
                 "nullable": false,
                 "type": {
@@ -1533,6 +1563,9 @@
                 "reportedScoreBByB": {
                   "column": "reportedScoreBByB"
                 },
+                "resolution": {
+                  "column": "resolution"
+                },
                 "roundNumber": {
                   "column": "roundNumber"
                 },
@@ -1579,6 +1612,23 @@
               },
               "createdAt": {
                 "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
+              "disqualified": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "disqualifiedAt": {
+                "nullable": true,
                 "type": {
                   "codecId": "pg/timestamptz-date@1",
                   "kind": "scalar",
@@ -1761,6 +1811,12 @@
                 },
                 "createdAt": {
                   "column": "createdAt"
+                },
+                "disqualified": {
+                  "column": "disqualified"
+                },
+                "disqualifiedAt": {
+                  "column": "disqualifiedAt"
                 },
                 "dropped": {
                   "column": "dropped"
@@ -2968,6 +3024,13 @@
                   "plane": "domain"
                 }
               },
+              "boardNumber": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -3100,6 +3163,9 @@
               "fields": {
                 "battleFormat": {
                   "column": "battleFormat"
+                },
+                "boardNumber": {
+                  "column": "boardNumber"
                 },
                 "id": {
                   "column": "id"
@@ -3895,6 +3961,16 @@
                   "kind": "scalar"
                 }
               },
+              "allowedTags": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "autoAdvanceDelayMinutes": {
                 "nullable": false,
                 "type": {
@@ -3902,10 +3978,27 @@
                   "kind": "scalar"
                 }
               },
+              "autoAdvancePhase": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "autoAdvanceRound": {
                 "nullable": false,
                 "type": {
                   "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "bannedTags": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
                   "kind": "scalar"
                 }
               },
@@ -3964,6 +4057,13 @@
                   "typeParams": {
                     "precision": 3
                   }
+                }
+              },
+              "customFormatName": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
                 }
               },
               "deletedAt": {
@@ -4381,11 +4481,20 @@
                 "allowMegas": {
                   "column": "allowMegas"
                 },
+                "allowedTags": {
+                  "column": "allowedTags"
+                },
                 "autoAdvanceDelayMinutes": {
                   "column": "autoAdvanceDelayMinutes"
                 },
+                "autoAdvancePhase": {
+                  "column": "autoAdvancePhase"
+                },
                 "autoAdvanceRound": {
                   "column": "autoAdvanceRound"
+                },
+                "bannedTags": {
+                  "column": "bannedTags"
                 },
                 "battleFormat": {
                   "column": "battleFormat"
@@ -4404,6 +4513,9 @@
                 },
                 "createdAt": {
                   "column": "createdAt"
+                },
+                "customFormatName": {
+                  "column": "customFormatName"
                 },
                 "deletedAt": {
                   "column": "deletedAt"
@@ -4590,6 +4702,26 @@
                   "kind": "scalar"
                 }
               },
+              "allowedTags": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "bannedTags": {
+                "many": {
+                  "elementNullable": false
+                },
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "battleFormat": {
                 "nullable": false,
                 "type": {
@@ -4607,6 +4739,13 @@
                 "nullable": false,
                 "type": {
                   "codecId": "pg/int4@1",
+                  "kind": "scalar"
+                }
+              },
+              "customLabel": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
                   "kind": "scalar"
                 }
               },
@@ -4655,11 +4794,20 @@
                 "allowMegas": {
                   "column": "allowMegas"
                 },
+                "allowedTags": {
+                  "column": "allowedTags"
+                },
+                "bannedTags": {
+                  "column": "bannedTags"
+                },
                 "battleFormat": {
                   "column": "battleFormat"
                 },
                 "boardNumber": {
                   "column": "boardNumber"
+                },
+                "customLabel": {
+                  "column": "customLabel"
                 },
                 "id": {
                   "column": "id"
@@ -4881,6 +5029,13 @@
                   "plane": "domain"
                 }
               },
+              "autoRounds": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "durationMinutes": {
                 "nullable": false,
                 "type": {
@@ -5011,6 +5166,9 @@
                 },
                 "advanceScope": {
                   "column": "advanceScope"
+                },
+                "autoRounds": {
+                  "column": "autoRounds"
                 },
                 "durationMinutes": {
                   "column": "durationMinutes"
@@ -5972,6 +6130,11 @@
                   "prefix": "Match_bracketSide_check"
                 },
                 {
+                  "expression": "\"resolution\" IN ('NORMAL', 'BYE', 'DISQUALIFICATION')",
+                  "name": "Match_resolution_check_95bbb60f",
+                  "prefix": "Match_resolution_check"
+                },
+                {
                   "expression": "\"status\" IN ('SCHEDULED', 'IN_PROGRESS', 'AWAITING_CONFIRMATION', 'DISPUTED', 'COMPLETED', 'BYE')",
                   "name": "Match_status_check_6eac23bd",
                   "prefix": "Match_status_check"
@@ -6049,6 +6212,21 @@
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
                   "nullable": true
+                },
+                "resolution": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": "NORMAL"
+                  },
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "MatchResolution",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
                 },
                 "roundNumber": {
                   "codecId": "pg/int4@1",
@@ -6304,6 +6482,23 @@
                     "kind": "function"
                   },
                   "nullable": false,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
+                "disqualified": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "disqualifiedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
                   "typeParams": {
                     "precision": 3
                   }
@@ -7251,6 +7446,15 @@
                     "plane": "storage"
                   }
                 },
+                "boardNumber": {
+                  "codecId": "pg/int4@1",
+                  "dataType": "pg/int4",
+                  "default": {
+                    "kind": "literal",
+                    "value": 0
+                  },
+                  "nullable": false
+                },
                 "id": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
@@ -7412,6 +7616,7 @@
                     "tournamentId",
                     "playerId",
                     "battleFormat",
+                    "boardNumber",
                     "stageOrder",
                     "roundNumber"
                   ]
@@ -8164,6 +8369,16 @@
             "Tournament": {
               "checks": [
                 {
+                  "expression": "array_position(\"allowedTags\", NULL) IS NULL",
+                  "name": "Tournament_allowedTags_elem_not_null_1a411097",
+                  "prefix": "Tournament_allowedTags_elem_not_null"
+                },
+                {
+                  "expression": "array_position(\"bannedTags\", NULL) IS NULL",
+                  "name": "Tournament_bannedTags_elem_not_null_1542ff30",
+                  "prefix": "Tournament_bannedTags_elem_not_null"
+                },
+                {
                   "expression": "\"battleFormat\" IN ('GREAT', 'MEGA_GREAT', 'ULTRA', 'MEGA_ULTRA', 'MASTER', 'MEGA_MASTER', 'MASTER_PREMIER', 'LIMITED_CUP')",
                   "name": "Tournament_battleFormat_check_dfe339f5",
                   "prefix": "Tournament_battleFormat_check"
@@ -8224,6 +8439,18 @@
                   },
                   "nullable": false
                 },
+                "allowedTags": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": []
+                  },
+                  "many": {
+                    "elementNullable": false
+                  },
+                  "nullable": false
+                },
                 "autoAdvanceDelayMinutes": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -8233,12 +8460,33 @@
                   },
                   "nullable": false
                 },
+                "autoAdvancePhase": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "autoAdvanceRound": {
                   "codecId": "pg/bool@1",
                   "dataType": "pg/bool",
                   "default": {
                     "kind": "literal",
                     "value": false
+                  },
+                  "nullable": false
+                },
+                "bannedTags": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": []
+                  },
+                  "many": {
+                    "elementNullable": false
                   },
                   "nullable": false
                 },
@@ -8302,6 +8550,11 @@
                   "typeParams": {
                     "precision": 3
                   }
+                },
+                "customFormatName": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "deletedAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -8765,6 +9018,16 @@
             "TournamentBoardConfig": {
               "checks": [
                 {
+                  "expression": "array_position(\"allowedTags\", NULL) IS NULL",
+                  "name": "TournamentBoardConfig_allowedTags_elem_not_null_1a411097",
+                  "prefix": "TournamentBoardConfig_allowedTags_elem_not_null"
+                },
+                {
+                  "expression": "array_position(\"bannedTags\", NULL) IS NULL",
+                  "name": "TournamentBoardConfig_bannedTags_elem_not_null_1542ff30",
+                  "prefix": "TournamentBoardConfig_bannedTags_elem_not_null"
+                },
+                {
                   "expression": "\"battleFormat\" IN ('GREAT', 'MEGA_GREAT', 'ULTRA', 'MEGA_ULTRA', 'MASTER', 'MEGA_MASTER', 'MASTER_PREMIER', 'LIMITED_CUP')",
                   "name": "TournamentBoardConfig_battleFormat_check_dfe339f5",
                   "prefix": "TournamentBoardConfig_battleFormat_check"
@@ -8777,6 +9040,30 @@
                   "default": {
                     "kind": "literal",
                     "value": false
+                  },
+                  "nullable": false
+                },
+                "allowedTags": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": []
+                  },
+                  "many": {
+                    "elementNullable": false
+                  },
+                  "nullable": false
+                },
+                "bannedTags": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "default": {
+                    "kind": "literal",
+                    "value": []
+                  },
+                  "many": {
+                    "elementNullable": false
                   },
                   "nullable": false
                 },
@@ -8795,6 +9082,11 @@
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
                   "nullable": false
+                },
+                "customLabel": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "id": {
                   "codecId": "pg/uuid@1",
@@ -9116,6 +9408,15 @@
                     "plane": "storage"
                   }
                 },
+                "autoRounds": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "durationMinutes": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -9346,6 +9647,14 @@
                 "DECLINED"
               ]
             },
+            "MatchResolution": {
+              "kind": "valueSet",
+              "values": [
+                "NORMAL",
+                "BYE",
+                "DISQUALIFICATION"
+              ]
+            },
             "MatchStatus": {
               "kind": "valueSet",
               "values": [
@@ -9455,7 +9764,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "5e1899ffb3a3f210df71bdc8b608944d956fbdbc2fb540ac7f6f45f9a4c9706d"
+    "storageHash": "1aff1dd817b93286c6cc251329414ee21e75e48e5e1a9eedd4ebf8753b7546e5"
   },
   "execution": {
     "executionHash": "881405c2fe4274072c5fc4aa4c2edeb6b16b331cdefd517492fdf9e003083811",

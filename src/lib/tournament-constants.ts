@@ -64,14 +64,6 @@ export const TIEBREAKER_LABELS: Record<string, { label: string; desc: string }> 
   },
 };
 
-export const DEFAULT_TIEBREAKERS = [
-  "HEAD_TO_HEAD",
-  "SONNEBORN_BERGER",
-  "OWP",
-  "LEAGUE_UPSET_SCORE",
-  "GAME_DIFF",
-];
-
 export function formatDurationMinutes(minutes: number): string {
   if (minutes >= 1440 && minutes % 1440 === 0) {
     const days = minutes / 1440;
@@ -95,4 +87,176 @@ export function slugifyName(raw: string): string {
 
   const suffix = Math.random().toString(36).slice(2, 6);
   return `${base || "torneio"}-${suffix}`;
+}
+
+export const BEST_OF_OPTIONS = [
+  { value: 1, label: "1 batalha (Jogo único)", shortLabel: "Bo1" },
+  { value: 3, label: "Melhor de 3 (Bo3)", shortLabel: "Bo3" },
+  { value: 5, label: "Melhor de 5 (Bo5)", shortLabel: "Bo5" },
+] as const;
+
+export function formatBestOfLabel(bestOf: number): string {
+  const found = BEST_OF_OPTIONS.find((o) => o.value === bestOf);
+  if (found) return found.label;
+  return bestOf <= 1 ? "1 batalha (Jogo único)" : `Melhor de ${bestOf} (Bo${bestOf})`;
+}
+
+export function formatBestOfShort(bestOf: number): string {
+  return bestOf <= 1 ? "Bo1" : `Bo${bestOf}`;
+}
+
+export interface TiebreakerMeta {
+  code: string;
+  label: string;
+  description: string;
+  requiresLeague?: boolean;
+}
+
+export const TIEBREAKER_CATALOG: readonly TiebreakerMeta[] = [
+  {
+    code: "HEAD_TO_HEAD",
+    label: "Confronto Direto",
+    description: "Quem venceu o duelo direto entre os empatados.",
+  },
+  {
+    code: "SONNEBORN_BERGER",
+    label: "Força de Vitórias (Sonneborn-Berger)",
+    description: "Premia quem venceu os participantes mais bem colocados no torneio.",
+  },
+  {
+    code: "OWP",
+    label: "Força dos Adversários (OWP)",
+    description: "Média de aproveitamento de todos os adversários enfrentados.",
+  },
+  {
+    code: "GAME_DIFF",
+    label: "Saldo de Batalhas",
+    description: "Diferença entre batalhas vencidas e perdidas na série (Bo3/Bo5).",
+  },
+  {
+    code: "LEAGUE_RANK",
+    label: "Ranking da Liga",
+    description: "Melhor posição prévia na tabela geral da liga vinculada.",
+    requiresLeague: true,
+  },
+];
+
+export const DEFAULT_TIEBREAKERS: string[] = [
+  "HEAD_TO_HEAD",
+  "SONNEBORN_BERGER",
+  "OWP",
+  "GAME_DIFF",
+];
+
+export function getDefaultTiebreakers(hasLeague: boolean): string[] {
+  return hasLeague
+    ? [...DEFAULT_TIEBREAKERS, "LEAGUE_RANK"]
+    : [...DEFAULT_TIEBREAKERS];
+}
+
+export function getAvailableTiebreakers(hasLeague: boolean): TiebreakerMeta[] {
+  return TIEBREAKER_CATALOG.filter((tb) => !tb.requiresLeague || hasLeague);
+}
+
+export type StageFormatCode =
+  | "SWISS"
+  | "ROUND_ROBIN"
+  | "DOUBLE_ELIM_GROUPS"
+  | "SINGLE_ELIMINATION"
+  | "DOUBLE_ELIMINATION";
+
+export interface StageFormatOption {
+  value: StageFormatCode;
+  label: string;
+  isGroupFormat: boolean;
+}
+
+export function getAllowedStageFormats(
+  totalStages: number,
+  stageIndex: number
+): StageFormatOption[] {
+  if (totalStages <= 1) {
+    return [
+      { value: "SWISS", label: "Sistema Suíço", isGroupFormat: false },
+      {
+        value: "ROUND_ROBIN",
+        label: "Liga / Pontos Corridos (Todos contra Todos)",
+        isGroupFormat: false,
+      },
+      {
+        value: "SINGLE_ELIMINATION",
+        label: "Mata-Mata — Eliminação Simples",
+        isGroupFormat: false,
+      },
+      {
+        value: "DOUBLE_ELIMINATION",
+        label: "Mata-Mata — Dupla Eliminação",
+        isGroupFormat: false,
+      },
+    ];
+  }
+
+  const isFinalStage = stageIndex === totalStages - 1;
+  if (!isFinalStage) {
+    return [
+      { value: "SWISS", label: "Sistema Suíço", isGroupFormat: false },
+      {
+        value: "ROUND_ROBIN",
+        label: "Fase de Grupos (Pontos Corridos)",
+        isGroupFormat: true,
+      },
+      {
+        value: "DOUBLE_ELIM_GROUPS",
+        label: "Fase de Grupos — Dupla Eliminação (Play! Pokémon)",
+        isGroupFormat: true,
+      },
+    ];
+  }
+
+  return [
+    {
+      value: "SINGLE_ELIMINATION",
+      label: "Mata-Mata — Eliminação Simples",
+      isGroupFormat: false,
+    },
+    {
+      value: "DOUBLE_ELIMINATION",
+      label: "Mata-Mata — Dupla Eliminação",
+      isGroupFormat: false,
+    },
+    {
+      value: "ROUND_ROBIN",
+      label: "Liga Final / Pontos Corridos",
+      isGroupFormat: false,
+    },
+    { value: "SWISS", label: "Sistema Suíço", isGroupFormat: false },
+  ];
+}
+
+export function getStageFormatLabel(
+  format: string,
+  totalStages = 1,
+  stageIndex = 0
+): string {
+  const options = getAllowedStageFormats(totalStages, stageIndex);
+  const found = options.find((o) => o.value === format);
+  if (found) return found.label;
+
+  const fallback: Record<string, string> = {
+    SWISS: "Sistema Suíço",
+    ROUND_ROBIN: "Liga / Pontos Corridos",
+    DOUBLE_ELIM_GROUPS: "Grupos em Dupla Eliminação (Play! Pokémon)",
+    SINGLE_ELIMINATION: "Mata-Mata — Eliminação Simples",
+    DOUBLE_ELIMINATION: "Mata-Mata — Dupla Eliminação",
+  };
+  return fallback[format] ?? format;
+}
+
+/**
+ * Calcula automaticamente o número recomendado de rodadas no Sistema Suíço
+ * a partir da quantidade real de participantes (N): min(N-1, ceil(log2(N))).
+ */
+export function computeRecommendedSwissRounds(participantCount: number): number {
+  const n = Math.max(2, Math.floor(participantCount));
+  return Math.min(n - 1, Math.max(1, Math.ceil(Math.log2(n))));
 }

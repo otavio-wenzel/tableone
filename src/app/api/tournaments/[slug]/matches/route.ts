@@ -4,10 +4,12 @@ import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import {
+  buildProjectedNextStagePreview,
+  computeFinalTournamentStandings,
   computeStageStandings,
   generateNextRoundOrStage,
 } from "@/lib/bracket-engine";
-import { recalculateLeagueStandings } from "@/lib/leagues";
+import { finalizeTournamentAndAwards } from "@/lib/tournament-progression";
 
 const actionSchema = z.object({
   action: z.enum(["generate_next", "finalize_tournament"]),
@@ -155,7 +157,7 @@ export async function GET(
 
     const stages = stagesRaw.sort((a, b) => a.order - b.order);
 
-    const stageViews = stages.map((st) => {
+    const stageViews = stages.map((st, stageIdx) => {
       const stMatches = matchesRaw
         .filter((m) => m.stageId === st.id)
         .sort(
@@ -186,6 +188,7 @@ export async function GET(
           groupNumber: m.groupNumber,
           bracketSide: m.bracketSide,
           status: m.status,
+          resolution: m.resolution,
           scoreA: m.scoreA,
           scoreB: m.scoreB,
           winnerId: m.winnerId,
@@ -212,6 +215,16 @@ export async function GET(
         };
       });
 
+      const previousStage = stageIdx > 0 ? stages[stageIdx - 1] : null;
+      const projectedMatches =
+        stMatches.length === 0 && previousStage
+          ? buildProjectedNextStagePreview({
+              previousStage,
+              nextStage: st,
+              participantCount: participantsRaw.length,
+            })
+          : [];
+
       return {
         id: st.id,
         order: st.order,
@@ -223,13 +236,27 @@ export async function GET(
         advanceScope: st.advanceScope,
         matches: matchesPayload,
         standings,
+        projectedMatches,
+        releaseAllRoundsAtOnce: st.releaseAllRoundsAtOnce,
       };
     });
+
+    const overallStandings = computeFinalTournamentStandings({
+      stages,
+      participants: participantsRaw,
+      nickByParticipantId,
+      allMatches: matchesRaw,
+      tiebreakerRules: tournament.tiebreakerRules,
+    }).map((s) => ({
+      ...s,
+      countryCode: countryCodeByParticipantId[s.participantId] ?? null,
+    }));
 
     return NextResponse.json({
       myParticipantId: myParticipant?.id ?? null,
       stages: stageViews,
       showSixByParticipantId,
+      overallStandings,
     });
   } catch (err) {
     console.error("Erro em GET /api/tournaments/[slug]/matches:", err);
@@ -281,7 +308,9 @@ export async function POST(
         );
       }
 
-      const result = await generateNextRoundOrStage(tournament.id);
+      const result = await generateNextRoundOrStage(tournament.id, {
+        actorUserId: session.user.id,
+      });
       if (!result.ok) {
         return NextResponse.json(
           { error: result.error, stageFinished: result.stageFinished ?? false },
@@ -292,104 +321,20 @@ export async function POST(
       return NextResponse.json({ ok: true, message: result.message });
     }
 
-    // FINALIZAR TORNEIO + GRAVAR COLOCAÇÕES + MEDALHAS (1º AO 4º LUGAR)
-    const [stagesRaw, participantsRaw, matchesRaw] = await Promise.all([
-      db.orm.public.TournamentStage.where({ tournamentId: tournament.id }).all(),
-      db.orm.public.Participant.where({ tournamentId: tournament.id }).all(),
-      db.orm.public.Match.where({ tournamentId: tournament.id }).all(),
-    ]);
-
-    const openMatches = matchesRaw.filter(
-      (m) => m.status !== "COMPLETED" && m.status !== "BYE"
+    const finalized = await finalizeTournamentAndAwards(
+      tournament.id,
+      session.user.id
     );
-    if (openMatches.length > 0) {
+    if (!finalized.ok) {
       return NextResponse.json(
-        {
-          error: `Ainda há ${openMatches.length} partida(s) em aberto. Conclua todas antes de premiar.`,
-        },
+        { error: finalized.error ?? "Não foi possível encerrar o torneio." },
         { status: 409 }
       );
     }
 
-    const stages = stagesRaw.sort((a, b) => a.order - b.order);
-    const lastStage = stages[stages.length - 1];
-    const lastStageMatches = lastStage
-      ? matchesRaw.filter((m) => m.stageId === lastStage.id)
-      : matchesRaw;
-
-    const nickByParticipantId: Record<string, string> = {};
-    for (const p of participantsRaw) nickByParticipantId[p.id] = p.id;
-
-    const finalRanking = computeStageStandings({
-      participants: participantsRaw,
-      nickByParticipantId,
-      stageMatches: lastStageMatches.length > 0 ? lastStageMatches : matchesRaw,
-      tiebreakerRules: tournament.tiebreakerRules,
-    });
-
-    // Prioridades de medalha de torneio (1º=90, 2º=70, 3º=50, 4º=30)
-    const TOURNAMENT_AWARD_PRIORITY: Record<number, number> = {
-      1: 90,
-      2: 70,
-      3: 50,
-      4: 30,
-    };
-
-    const participantMap: Record<string, (typeof participantsRaw)[number]> = {};
-    for (const p of participantsRaw) participantMap[p.id] = p;
-
-    await db.orm.public.Award.where({ tournamentId: tournament.id }).deleteAll();
-    const awardsToCreate: Array<{
-      playerId: string | null;
-      teamId: string | null;
-      tournamentId: string;
-      leagueId: string | null;
-      placement: number;
-      priority: number;
-    }> = [];
-
-    for (let i = 0; i < finalRanking.length; i++) {
-      const placement = i + 1;
-      const row = finalRanking[i];
-      await db.orm.public.Participant
-        .where({ id: row.participantId })
-        .updateFirst({ finalPlacement: placement });
-
-      if (placement <= 4) {
-        const p = participantMap[row.participantId];
-        awardsToCreate.push({
-          playerId: p?.playerId ?? null,
-          teamId: p?.teamId ?? null,
-          tournamentId: tournament.id,
-          leagueId: null,
-          placement,
-          priority: TOURNAMENT_AWARD_PRIORITY[placement],
-        });
-      }
-    }
-
-    if (awardsToCreate.length > 0) {
-      await db.orm.public.Award.createAll(awardsToCreate);
-    }
-
-    const now = new Date();
-    await db.orm.public.Tournament
-      .where({ id: tournament.id })
-      .updateFirst({
-        status: "COMPLETED",
-        completedAt: now,
-        chatExpiresAt: tournament.chatEnabled
-          ? new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
-          : null,
-      });
-
-    if (tournament.leagueId) {
-      await recalculateLeagueStandings(tournament.leagueId);
-    }
-
     return NextResponse.json({
       ok: true,
-      message: "Torneio encerrado e medalhas de pódio (1º ao 4º) emitidas!",
+      message: finalized.message,
     });
   } catch (err) {
     console.error("Erro em POST /api/tournaments/[slug]/matches:", err);

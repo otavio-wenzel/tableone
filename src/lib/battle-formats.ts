@@ -321,3 +321,51 @@ export function isSpeciesEligibleForFormat(
 
   return true;
 }
+
+export const CUP_TAG_LABEL_MAP: Record<string, string> = Object.fromEntries(
+  ALL_CUP_FILTER_TAGS.map((t) => [t.id, t.label])
+);
+
+export function sanitizeCupTags(tags: readonly string[] | undefined): string[] {
+  if (!tags || tags.length === 0) return [];
+  return [...new Set(tags.map((t) => t.toLowerCase()).filter((t) => VALID_CUP_TAG_SET.has(t)))];
+}
+
+export function formatCupRulesSummary(
+  allowedTags: readonly string[] = [],
+  bannedTags: readonly string[] = [],
+  customName?: string | null
+): string {
+  const parts: string[] = [];
+  if (customName && customName.trim()) {
+    parts.push(customName.trim());
+  }
+  if (allowedTags.length > 0) {
+    const labels = allowedTags.map((t) => CUP_TAG_LABEL_MAP[t] ?? t);
+    parts.push(`Permitidos: ${labels.join(", ")}`);
+  }
+  if (bannedTags.length > 0) {
+    const labels = bannedTags.map((t) => CUP_TAG_LABEL_MAP[t] ?? t);
+    parts.push(`Proibidos: ${labels.join(", ")}`);
+  }
+  if (parts.length === 0) {
+    return "Copa Temática (sem restrições de tag)";
+  }
+  return parts.join(" · ");
+}
+
+export function formatBoardFormatSummary(board: {
+  battleFormat: string;
+  allowedTags?: readonly string[];
+  bannedTags?: readonly string[];
+  customLabel?: string | null;
+}): string {
+  if (board.battleFormat === "LIMITED_CUP") {
+    return formatCupRulesSummary(
+      board.allowedTags ?? [],
+      board.bannedTags ?? [],
+      board.customLabel
+    );
+  }
+  return BATTLE_FORMAT_LABELS[board.battleFormat] ?? board.battleFormat;
+}

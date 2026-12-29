@@ -2,32 +2,31 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
+import { getLeagueAdminRole } from "@/lib/leagues";
 import {
   BATTLE_FORMATS,
-  DEFAULT_TIEBREAKERS,
+  getFormatMegaRules,
+  sanitizeCupTags,
+} from "@/lib/battle-formats";
+import {
+  getAllowedStageFormats,
+  getDefaultTiebreakers,
   slugifyName,
+  TIEBREAKER_CATALOG,
 } from "@/lib/tournament-constants";
-import { getFormatMegaRules } from "@/lib/battle-formats";
-import { getLeagueAdminRole } from "@/lib/leagues";
 
-const ALLOWED_TIEBREAKERS = [
-  "HEAD_TO_HEAD",
-  "SONNEBORN_BERGER",
-  "OWP",
-  "LEAGUE_UPSET_SCORE",
-  "GAME_DIFF",
-  "LEAGUE_RANK",
-] as const;
+const VALID_TIEBREAKER_SET = new Set(TIEBREAKER_CATALOG.map((t) => t.code));
 
 const boardConfigSchema = z.object({
   boardNumber: z.number().int().min(1).max(15),
   battleFormat: z.enum(BATTLE_FORMATS),
-  allowMegas: z.boolean().default(false),
-  maxMegasPerTeam: z.number().int().min(0).max(6).default(0),
+  allowedTags: z.array(z.string()).max(30).default([]),
+  bannedTags: z.array(z.string()).max(30).default([]),
+  customLabel: z.string().trim().max(60).nullable().optional(),
 });
 
 const stageInputSchema = z.object({
-  name: z.string().trim().min(2).max(60),
+  name: z.string().trim().min(2).max(50),
   format: z.enum([
     "SWISS",
     "SINGLE_ELIMINATION",
@@ -35,8 +34,9 @@ const stageInputSchema = z.object({
     "ROUND_ROBIN",
     "DOUBLE_ELIM_GROUPS",
   ]),
+  autoRounds: z.boolean().default(false),
   maxRounds: z.number().int().min(1).max(20).nullable().optional(),
-  playersPerGroup: z.number().int().min(2).max(64).nullable().optional(),
+  playersPerGroup: z.number().int().min(3).max(64).nullable().optional(),
   advanceCount: z.number().int().min(1).max(256).nullable().optional(),
   advanceScope: z.enum(["OVERALL", "PER_GROUP"]).default("OVERALL"),
   timeControlScope: z.enum(["PER_ROUND", "PER_STAGE"]).default("PER_ROUND"),
@@ -50,32 +50,31 @@ const createTournamentSchema = z.object({
     .trim()
     .min(3, "O nome do torneio deve ter pelo menos 3 caracteres.")
     .max(80, "O nome do torneio pode ter no máximo 80 caracteres."),
+  leagueId: z.string().uuid().nullable().optional(),
   mode: z.enum(["SOLO", "TEAM"]).default("SOLO"),
   registrationMode: z.enum(["MANUAL_ONLY", "OPEN_SIGNUP"]).default("OPEN_SIGNUP"),
   seedingMode: z.enum(["RANDOM", "MANUAL", "LEAGUE_RANK"]).default("RANDOM"),
   maxParticipants: z.number().int().min(2).max(512).nullable().optional(),
   bestOf: z.number().int().min(1).max(7).default(3),
 
-  leagueId: z.string().uuid().nullable().optional(),
-
   battleFormat: z.enum(BATTLE_FORMATS).default("GREAT"),
   isHybridFormat: z.boolean().default(false),
-  allowMegas: z.boolean().default(false),
-  maxMegasPerTeam: z.number().int().min(0).max(6).default(0),
+  allowedTags: z.array(z.string()).max(30).default([]),
+  bannedTags: z.array(z.string()).max(30).default([]),
+  customFormatName: z.string().trim().max(60).nullable().optional(),
 
   requireShowSix: z.boolean().default(true),
-  showSixVisibility: z
-    .enum(["PUBLIC", "OPPONENT_ONLY"])
-    .default("OPPONENT_ONLY"),
+  showSixVisibility: z.enum(["PUBLIC", "OPPONENT_ONLY"]).default("OPPONENT_ONLY"),
   showSixLockPolicy: z
     .enum(["FIXED_TOURNAMENT", "PER_ROUND"])
     .default("FIXED_TOURNAMENT"),
 
-  tiebreakerRules: z.array(z.enum(ALLOWED_TIEBREAKERS)).optional(),
+  tiebreakerRules: z.array(z.string()).max(10).optional(),
 
   isAtomic: z.boolean().default(false),
   startMode: z.enum(["MANUAL", "AUTOMATIC"]).default("MANUAL"),
   autoAdvanceRound: z.boolean().default(false),
+  autoAdvancePhase: z.boolean().default(false),
   autoAdvanceDelayMinutes: z.number().int().min(1).max(30).default(2),
   chatEnabled: z.boolean().default(false),
 
@@ -111,26 +110,28 @@ export async function GET() {
       db.orm.public.TournamentStage.where((s) => s.tournamentId.in(ids)).all(),
     ]);
 
-    const countByTournament: Record<string, number> = {};
+    const countByTournament = new Map<string, number>();
     for (const p of participants) {
-      countByTournament[p.tournamentId] =
-        (countByTournament[p.tournamentId] ?? 0) + 1;
+      countByTournament.set(
+        p.tournamentId,
+        (countByTournament.get(p.tournamentId) ?? 0) + 1
+      );
     }
 
-    const stagesByTournament: Record<string, typeof stages> = {};
+    const stagesByTournament = new Map<string, typeof stages>();
     for (const s of stages) {
-      if (!stagesByTournament[s.tournamentId]) {
-        stagesByTournament[s.tournamentId] = [];
-      }
-      stagesByTournament[s.tournamentId].push(s);
+      const list = stagesByTournament.get(s.tournamentId) ?? [];
+      list.push(s);
+      stagesByTournament.set(s.tournamentId, list);
     }
 
     const result = active.map((t) => {
-      const tStages = (stagesByTournament[t.id] ?? []).sort(
+      const tStages = (stagesByTournament.get(t.id) ?? []).sort(
         (a, b) => a.order - b.order
       );
       return {
         id: t.id,
+        leagueId: t.leagueId,
         name: t.name,
         slug: t.slug,
         status: t.status,
@@ -139,16 +140,20 @@ export async function GET() {
         battleFormat: t.battleFormat,
         isHybridFormat: t.isHybridFormat,
         allowMegas: t.allowMegas,
+        customFormatName: t.customFormatName,
+        allowedTags: [...t.allowedTags],
+        bannedTags: [...t.bannedTags],
         requireShowSix: t.requireShowSix,
         isAtomic: t.isAtomic,
         startMode: t.startMode,
+        autoAdvanceRound: t.autoAdvanceRound,
+        autoAdvancePhase: t.autoAdvancePhase,
         roundDurationMinutes: t.roundDurationMinutes,
         maxParticipants: t.maxParticipants,
-        participantCount: countByTournament[t.id] ?? 0,
+        participantCount: countByTournament.get(t.id) ?? 0,
         stageCount: tStages.length,
         primaryStageFormat: tStages[0]?.format ?? null,
         stageFormats: tStages.map((s) => s.format),
-        leagueId: t.leagueId,
         startsAt: t.startsAt,
         endsAt: t.endsAt,
         createdAt: t.createdAt,
@@ -186,31 +191,17 @@ export async function POST(request: Request) {
 
     const d = parsed.data;
 
-    // Blindagem: só permite vincular a uma Liga se o criador for admin ativo dela
-    let validatedLeagueId: string | null = null;
     if (d.leagueId) {
-      const league = await db.orm.public.League
-        .where({ id: d.leagueId })
-        .first();
-      if (!league || league.deletedAt) {
-        return NextResponse.json(
-          { error: "Liga informada não encontrada." },
-          { status: 404 }
-        );
-      }
-
-      const leagueRole = await getLeagueAdminRole(league.id, session.user.id);
+      const leagueRole = await getLeagueAdminRole(d.leagueId, session.user.id);
       if (!leagueRole) {
         return NextResponse.json(
           {
             error:
-              "Apenas administradores da liga podem vincular torneios a ela.",
+              "Apenas administradores da liga podem criar torneios vinculados a ela.",
           },
           { status: 403 }
         );
       }
-
-      validatedLeagueId = league.id;
     }
 
     if (d.startMode === "AUTOMATIC" && !d.startsAt) {
@@ -223,20 +214,6 @@ export async function POST(request: Request) {
       );
     }
 
-    if (
-      d.registrationOpensAt &&
-      d.registrationClosesAt &&
-      new Date(d.registrationClosesAt) <= new Date(d.registrationOpensAt)
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "O fechamento das inscrições deve ser posterior à abertura das inscrições.",
-        },
-        { status: 400 }
-      );
-    }
-
     if (d.startsAt && d.endsAt && new Date(d.endsAt) <= new Date(d.startsAt)) {
       return NextResponse.json(
         { error: "A data de término deve ser posterior à data de início." },
@@ -244,11 +221,22 @@ export async function POST(request: Request) {
       );
     }
 
-    for (let i = 0; i < d.stages.length; i++) {
+    // Validação por fase seguindo o catálogo permitido para (totalStages, idx)
+    const totalStages = d.stages.length;
+    for (let i = 0; i < totalStages; i++) {
       const stage = d.stages[i];
-      const isLastStage = i === d.stages.length - 1;
-      const isGroupStage =
-        stage.format === "ROUND_ROBIN" || stage.format === "DOUBLE_ELIM_GROUPS";
+      const isLastStage = i === totalStages - 1;
+      const allowedOptions = getAllowedStageFormats(totalStages, i);
+      const option = allowedOptions.find((o) => o.value === stage.format);
+
+      if (!option) {
+        return NextResponse.json(
+          {
+            error: `Fase ${i + 1} (${stage.name}): formato "${stage.format}" não é permitido nesta posição.`,
+          },
+          { status: 400 }
+        );
+      }
 
       if (!isLastStage && !stage.advanceCount) {
         return NextResponse.json(
@@ -259,75 +247,143 @@ export async function POST(request: Request) {
         );
       }
 
-      if (
-        isGroupStage &&
-        stage.playersPerGroup &&
-        stage.advanceScope === "PER_GROUP" &&
-        stage.advanceCount &&
-        stage.advanceCount >= stage.playersPerGroup
-      ) {
-        return NextResponse.json(
-          {
-            error: `Fase ${i + 1} (${stage.name}): o número de classificados por grupo deve ser menor que o limite de jogadores por grupo.`,
-          },
-          { status: 400 }
-        );
+      if (option.isGroupFormat) {
+        const minPerGroup = stage.format === "DOUBLE_ELIM_GROUPS" ? 4 : 3;
+        const perGroup = stage.playersPerGroup ?? minPerGroup;
+        if (perGroup < minPerGroup) {
+          return NextResponse.json(
+            {
+              error: `Fase ${i + 1} (${stage.name}): o mínimo para este formato é ${minPerGroup} participantes por grupo.`,
+            },
+            { status: 400 }
+          );
+        }
+
+        if (
+          !isLastStage &&
+          stage.advanceScope === "PER_GROUP" &&
+          stage.advanceCount &&
+          stage.advanceCount >= perGroup
+        ) {
+          return NextResponse.json(
+            {
+              error: `Fase ${i + 1} (${stage.name}): o número de classificados por grupo deve ser menor que o limite de participantes por grupo.`,
+            },
+            { status: 400 }
+          );
+        }
       }
     }
 
     const registrationMode = d.isAtomic ? "OPEN_SIGNUP" : d.registrationMode;
     const isHybridFormat = d.mode === "TEAM" ? d.isHybridFormat : false;
-    const formatMegaRules = getFormatMegaRules(d.battleFormat);
-    const allowMegas =
-      d.battleFormat === "LIMITED_CUP"
-        ? d.allowMegas
-        : formatMegaRules.allowMegas;
-    const maxMegasPerTeam = allowMegas
-      ? Math.max(1, d.maxMegasPerTeam || formatMegaRules.maxMegasPerTeam)
-      : 0;
+    const effectiveSeedingMode =
+      !d.leagueId && d.seedingMode === "LEAGUE_RANK"
+        ? "RANDOM"
+        : d.seedingMode;
+
+    // Regras de Copa Temática e Megas 100% automáticas pelo meta
+    const cleanAllowedTags =
+      !isHybridFormat && d.battleFormat === "LIMITED_CUP"
+        ? sanitizeCupTags(d.allowedTags)
+        : [];
+    const cleanBannedTags =
+      !isHybridFormat && d.battleFormat === "LIMITED_CUP"
+        ? sanitizeCupTags(d.bannedTags)
+        : [];
+    const customFormatName =
+      !isHybridFormat && d.battleFormat === "LIMITED_CUP"
+        ? d.customFormatName?.trim() || null
+        : null;
+
+    let normalizedBoards: Array<{
+      boardNumber: number;
+      battleFormat: (typeof BATTLE_FORMATS)[number];
+      allowMegas: boolean;
+      maxMegasPerTeam: number;
+      allowedTags: string[];
+      bannedTags: string[];
+      customLabel: string | null;
+    }> = [];
 
     if (d.mode === "TEAM" && isHybridFormat) {
       const expectedBoards = d.teamMatchSize ?? 6;
       if (!d.boardConfigs || d.boardConfigs.length !== expectedBoards) {
         return NextResponse.json(
           {
-            error: `Torneios híbridos exigem a configuração de todas as ${expectedBoards} mesas.`,
+            error: `Torneios customizáveis por mesa exigem a configuração de todas as ${expectedBoards} mesas.`,
           },
           { status: 400 }
         );
       }
+
+      normalizedBoards = d.boardConfigs
+        .sort((a, b) => a.boardNumber - b.boardNumber)
+        .map((b, idx) => {
+          const bAllowed =
+            b.battleFormat === "LIMITED_CUP"
+              ? sanitizeCupTags(b.allowedTags)
+              : [];
+          const bBanned =
+            b.battleFormat === "LIMITED_CUP"
+              ? sanitizeCupTags(b.bannedTags)
+              : [];
+          const bMega = getFormatMegaRules(b.battleFormat, bBanned);
+          return {
+            boardNumber: idx + 1,
+            battleFormat: b.battleFormat,
+            allowMegas: bMega.allowMegas,
+            maxMegasPerTeam: bMega.maxMegasPerTeam,
+            allowedTags: bAllowed,
+            bannedTags: bBanned,
+            customLabel:
+              b.battleFormat === "LIMITED_CUP"
+                ? b.customLabel?.trim() || null
+                : null,
+          };
+        });
     }
+
+    const tournamentMega = isHybridFormat
+      ? {
+          allowMegas: normalizedBoards.some((b) => b.allowMegas),
+          maxMegasPerTeam: normalizedBoards.some((b) => b.allowMegas) ? 1 : 0,
+        }
+      : getFormatMegaRules(d.battleFormat, cleanBannedTags);
+
+    // Desempates sanitizados (sem LEAGUE_UPSET_SCORE; LEAGUE_RANK apenas quando há liga)
+    const rawTiebreakers = (d.tiebreakerRules ?? []).filter((code) => {
+      if (!VALID_TIEBREAKER_SET.has(code)) return false;
+      if (code === "LEAGUE_RANK" && !d.leagueId) return false;
+      return true;
+    });
+    const tiebreakerRules =
+      rawTiebreakers.length > 0
+        ? [...new Set(rawTiebreakers)]
+        : getDefaultTiebreakers(Boolean(d.leagueId));
 
     const slug = slugifyName(d.name);
     const firstStageDuration = d.stages[0].durationMinutes;
-    const tiebreakerRules =
-      d.tiebreakerRules && d.tiebreakerRules.length > 0
-        ? [...new Set(d.tiebreakerRules)]
-        : DEFAULT_TIEBREAKERS;
-
-    if (d.leagueId) {
-    const leagueRole = await getLeagueAdminRole(d.leagueId, session.user.id);
-    if (!leagueRole) {
-        return NextResponse.json(
-        { error: "Apenas administradores da liga podem criar edições vinculadas a ela." },
-        { status: 403 }
-        );
-    }
-    }
+    const autoAdvanceRound = d.isAtomic ? true : d.autoAdvanceRound;
+    const autoAdvancePhase = d.isAtomic ? true : d.autoAdvancePhase;
 
     const created = await db.orm.public.Tournament.create({
+      leagueId: d.leagueId ?? null,
       name: d.name,
       slug,
       status: d.openImmediately ? "REGISTRATION_OPEN" : "DRAFT",
       mode: d.mode,
       registrationMode,
-      seedingMode: d.seedingMode,
+      seedingMode: effectiveSeedingMode,
       maxParticipants: d.maxParticipants ?? null,
       bestOf: d.bestOf,
-      battleFormat: d.battleFormat,
+      battleFormat: isHybridFormat ? "LIMITED_CUP" : d.battleFormat,
       isHybridFormat,
-      allowMegas,
-      maxMegasPerTeam,
+      allowMegas: tournamentMega.allowMegas,
+      maxMegasPerTeam: tournamentMega.maxMegasPerTeam,
+      allowedTags: cleanAllowedTags,
+      bannedTags: cleanBannedTags,
+      customFormatName,
       requireShowSix: d.requireShowSix,
       showSixVisibility: d.showSixVisibility,
       showSixLockPolicy: d.showSixLockPolicy,
@@ -338,10 +394,10 @@ export async function POST(request: Request) {
       isAtomic: d.isAtomic,
       startMode: d.startMode,
       roundDurationMinutes: firstStageDuration,
-      autoAdvanceRound: d.isAtomic ? true : d.autoAdvanceRound,
+      autoAdvanceRound,
+      autoAdvancePhase,
       autoAdvanceDelayMinutes: d.autoAdvanceDelayMinutes,
       chatEnabled: d.chatEnabled,
-      leagueId: validatedLeagueId,
       registrationOpensAt: d.registrationOpensAt
         ? new Date(d.registrationOpensAt)
         : null,
@@ -360,18 +416,30 @@ export async function POST(request: Request) {
 
     await db.orm.public.TournamentStage.createAll(
       d.stages.map((st, idx) => {
-        const isLast = idx === d.stages.length - 1;
-        const isGroup =
-          st.format === "ROUND_ROBIN" || st.format === "DOUBLE_ELIM_GROUPS";
+        const isLast = idx === totalStages - 1;
+        const option = getAllowedStageFormats(totalStages, idx).find(
+          (o) => o.value === st.format
+        );
+        const isGroup = Boolean(option?.isGroupFormat);
+        const isSwiss = st.format === "SWISS";
+        const useAutoRounds = isSwiss && st.autoRounds;
 
         return {
           tournamentId: created.id,
           order: idx + 1,
           name: st.name,
           format: st.format,
-          maxRounds: st.format === "SWISS" ? (st.maxRounds ?? 4) : null,
+          autoRounds: useAutoRounds,
+          maxRounds: isSwiss
+            ? useAutoRounds
+              ? null
+              : (st.maxRounds ?? 4)
+            : null,
           groupCount: null,
-          playersPerGroup: isGroup ? (st.playersPerGroup ?? 4) : null,
+          playersPerGroup: isGroup
+            ? (st.playersPerGroup ??
+                (st.format === "DOUBLE_ELIM_GROUPS" ? 8 : 4))
+            : null,
           advanceCount: isLast ? null : (st.advanceCount ?? null),
           advanceScope: isGroup ? st.advanceScope : "OVERALL",
           timeControlScope: st.timeControlScope,
@@ -384,14 +452,17 @@ export async function POST(request: Request) {
       })
     );
 
-    if (isHybridFormat && d.boardConfigs && d.boardConfigs.length > 0) {
+    if (isHybridFormat && normalizedBoards.length > 0) {
       await db.orm.public.TournamentBoardConfig.createAll(
-        d.boardConfigs.map((b) => ({
+        normalizedBoards.map((b) => ({
           tournamentId: created.id,
           boardNumber: b.boardNumber,
           battleFormat: b.battleFormat,
           allowMegas: b.allowMegas,
-          maxMegasPerTeam: b.allowMegas ? Math.max(1, b.maxMegasPerTeam) : 0,
+          maxMegasPerTeam: b.maxMegasPerTeam,
+          allowedTags: b.allowedTags,
+          bannedTags: b.bannedTags,
+          customLabel: b.customLabel,
         }))
       );
     }
@@ -404,12 +475,23 @@ export async function POST(request: Request) {
       payload: {
         name: created.name,
         slug: created.slug,
-        stageCount: d.stages.length,
+        stageCount: totalStages,
+        battleFormat: created.battleFormat,
+        isHybridFormat,
+        allowMegas: created.allowMegas,
+        autoAdvanceRound,
+        autoAdvancePhase,
       },
     });
 
     return NextResponse.json(
-      { tournament: { id: created.id, slug: created.slug, name: created.name } },
+      {
+        tournament: {
+          id: created.id,
+          slug: created.slug,
+          name: created.name,
+        },
+      },
       { status: 201 }
     );
   } catch (err) {

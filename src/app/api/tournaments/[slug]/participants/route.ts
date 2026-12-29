@@ -7,6 +7,7 @@ import { validateShowSixTeam } from "@/lib/show-six";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { getSquadMembership, canManageSquadCompetition } from "@/lib/squads";
 import { ensureLeagueMembersForPlayers } from "@/lib/leagues";
+import { disqualifyParticipant } from "@/lib/tournament-progression";
 
 const selfSignupSchema = z.object({
   action: z.literal("self_signup"),
@@ -34,11 +35,17 @@ const teamSignupSchema = z.object({
   rosterPlayerIds: z.array(z.string().uuid()).min(1).max(30),
 });
 
+const disqualifySchema = z.object({
+  action: z.literal("disqualify"),
+  participantId: z.string().uuid(),
+});
+
 const postSchema = z.discriminatedUnion("action", [
   selfSignupSchema,
   selfSignupNewTeamSchema,
   teamSignupSchema,
   manualAddSchema,
+  disqualifySchema,
 ]);
 
 export async function POST(
@@ -70,6 +77,32 @@ export async function POST(
         { error: parsed.error.issues[0]?.message ?? "Dados inválidos." },
         { status: 400 }
       );
+    }
+
+    if (parsed.data.action === "disqualify") {
+      const role = await getTournamentAdminRole(tournament.id, session.user.id);
+      if (!role) {
+        return NextResponse.json(
+          { error: "Apenas administradores podem desqualificar participantes." },
+          { status: 403 }
+        );
+      }
+      const res = await disqualifyParticipant({
+        tournamentId: tournament.id,
+        participantId: parsed.data.participantId,
+        actorUserId: session.user.id,
+      });
+      if (!res.ok) {
+        return NextResponse.json(
+          { error: res.error ?? "Não foi possível desqualificar." },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        affectedMatches: res.affectedMatches ?? 0,
+        message: res.message,
+      });
     }
 
     const existingParticipants = await db.orm.public.Participant

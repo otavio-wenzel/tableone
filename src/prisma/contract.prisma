@@ -328,6 +328,9 @@ model Tournament {
   isHybridFormat    Boolean           @default(false)
   allowMegas        Boolean           @default(false)
   maxMegasPerTeam   Int               @default(0)
+  allowedTags      String[] @default([])
+  bannedTags       String[] @default([])
+  customFormatName String?
 
   // Regras de Show 6
   requireShowSix    Boolean           @default(true)
@@ -351,6 +354,7 @@ model Tournament {
   completedAt             DateTime? // Data real de conclusão (âncora dos 7 dias do chat)
   roundDurationMinutes    Int       @default(1440) // 25 min no atômico até 10080 (1 semana)
   autoAdvanceRound        Boolean   @default(false)
+  autoAdvancePhase Boolean @default(false)
   autoAdvanceDelayMinutes Int       @default(2)
 
   // Chat do torneio (expira 7 dias após completedAt)
@@ -396,6 +400,7 @@ model TournamentStage {
   name                   String
   format                 StageFormat
   maxRounds              Int?           // Limite de rodadas (Suíço)
+  autoRounds Boolean     @default(false)
   groupCount             Int?           // Calculado automaticamente na distribuição
   playersPerGroup        Int?           // Limite de jogadores por grupo
   advanceCount           Int?           // Quantos se classificam para a próxima fase
@@ -417,6 +422,9 @@ model TournamentBoardConfig {
   battleFormat    BattleFormat
   allowMegas      Boolean      @default(false)
   maxMegasPerTeam Int          @default(0)
+  allowedTags String[] @default([])
+  bannedTags  String[] @default([])
+  customLabel String?
 
   tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
 
@@ -437,6 +445,8 @@ model Participant {
   finalPlacement    Int?     // Colocação final (1, 2, 3, 4...)
   checkedIn         Boolean  @default(false)
   dropped           Boolean  @default(false)
+  disqualified      Boolean   @default(false)
+  disqualifiedAt    DateTime?
   createdAt         DateTime @default(now()) @onCreate(now())
 
   tournament Tournament         @relation(fields: [tournamentId], references: [id])
@@ -506,6 +516,7 @@ model ShowSixEntry {
   id           Uuid               @id @onCreate(uuid(7))
   tournamentId Uuid
   playerId     Uuid
+  boardNumber  Int                @default(0) // 0 = uniforme; 1..N = mesa específica no modo híbrido
   battleFormat BattleFormat       @default(GREAT)
   stageOrder   Int                @default(0) // 0 = fixo para o torneio inteiro
   roundNumber  Int                @default(0) // 0 = fixo; >= 1 quando PER_ROUND ativo
@@ -518,7 +529,7 @@ model ShowSixEntry {
   player     Player           @relation(fields: [playerId], references: [id])
   pokemon    ShowSixPokemon[]
 
-  @@unique([tournamentId, playerId, battleFormat, stageOrder, roundNumber])
+  @@unique([tournamentId, playerId, battleFormat, boardNumber, stageOrder, roundNumber])
   @@index([tournamentId, battleFormat])
 }
 
@@ -567,6 +578,12 @@ enum BracketSide {
   SWISS
 }
 
+enum MatchResolution {
+  NORMAL
+  BYE
+  DISQUALIFICATION
+}
+
 model Match {
   id             Uuid        @id @onCreate(uuid(7))
   tournamentId   Uuid
@@ -581,6 +598,7 @@ model Match {
   scoreB     Int         @default(0)
   winnerId   Uuid?
   status     MatchStatus @default(SCHEDULED)
+  resolution     MatchResolution @default(NORMAL)
   startsAt   DateTime?
   deadlineAt DateTime?   // Calculado com roundDurationMinutes (ajustável pelo admin)
 

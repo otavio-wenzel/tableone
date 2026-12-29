@@ -1,27 +1,63 @@
 import { db } from "@/prisma/db";
+import { computeRecommendedSwissRounds } from "@/lib/tournament-constants";
+
+export const POINTS_WIN = 3;
+export const POINTS_TECHNICAL_WIN = 2; // BYE ou W.O. por desqualificação
 
 export interface StandingRow {
+  rank: number;
   participantId: string;
-  playerId: string | null;
   displayNick: string;
   groupNumber: number | null;
-  seed: number;
-  initialLeagueRank: number | null;
-  played: number;
   wins: number;
+  technicalWins: number;
   losses: number;
   draws: number;
-  byes: number;
+  points: number;
   matchPoints: number;
-  gamesWon: number;
-  gamesLost: number;
+  gameWins: number;
+  gameLosses: number;
   gameDiff: number;
-  sonnebornBerger: number;
   owp: number;
-  leagueUpsetScore: number;
+  sonnebornBerger: number;
+  initialLeagueRank: number | null;
+  disqualified: boolean;
 }
 
-type MatchRecord = {
+export interface OverallStandingRow extends StandingRow {
+  highestStageOrder: number;
+  highestStageName: string;
+  eliminatedInRound: number | null;
+}
+
+export interface ProjectedMatchSlot {
+  roundNumber: number;
+  slotIndex: number;
+  bracketSide: "WINNERS" | "LOSERS" | "GRAND_FINAL" | "GROUP" | "SWISS";
+  labelA: string;
+  labelB: string;
+}
+
+export interface StageEngineResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  stageFinished?: boolean;
+  tournamentReadyToFinalize?: boolean;
+  advancedStage?: boolean;
+  generatedRound?: number;
+}
+
+interface ParticipantLike {
+  id: string;
+  seed: number | null;
+  initialLeagueRank: number | null;
+  dropped: boolean;
+  disqualified?: boolean;
+  createdAt: Date;
+}
+
+interface MatchLike {
   id: string;
   stageId: string;
   roundNumber: number;
@@ -33,29 +69,28 @@ type MatchRecord = {
   scoreB: number;
   winnerId: string | null;
   status: string;
-};
-
-type ParticipantRecord = {
-  id: string;
-  playerId: string | null;
-  teamId: string | null;
-  seed: number | null;
-  initialLeagueRank: number | null;
-  dropped: boolean;
-  createdAt: Date;
-};
-
-function shuffleArray<T>(items: T[]): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
+  resolution?: string | null;
 }
 
-export function requiredWinsForBestOf(bestOf: number): number {
-  return Math.floor(bestOf / 2) + 1;
+type BracketSideValue = "WINNERS" | "LOSERS" | "GRAND_FINAL" | "GROUP" | "SWISS";
+type MatchStatusValue = "SCHEDULED" | "BYE";
+type MatchResolutionValue = "NORMAL" | "BYE" | "DISQUALIFICATION";
+
+interface NewMatchInput {
+  tournamentId: string;
+  stageId: string;
+  roundNumber: number;
+  groupNumber: number | null;
+  bracketSide: BracketSideValue;
+  participantAId: string | null;
+  participantBId: string | null;
+  scoreA: number;
+  scoreB: number;
+  winnerId: string | null;
+  status: MatchStatusValue;
+  resolution: MatchResolutionValue;
+  startsAt: Date;
+  deadlineAt: Date;
 }
 
 export function validateBestOfScore(
@@ -63,270 +98,367 @@ export function validateBestOfScore(
   scoreB: number,
   bestOf: number
 ): string | null {
-  if (!Number.isInteger(scoreA) || !Number.isInteger(scoreB)) {
-    return "Os placares devem ser números inteiros.";
-  }
-  if (scoreA < 0 || scoreB < 0) {
-    return "Os placares não podem ser negativos.";
-  }
-  if (scoreA === scoreB) {
-    return "A partida precisa ter um vencedor (sem empate).";
+  const winsNeeded = Math.floor(bestOf / 2) + 1;
+
+  if (
+    !Number.isInteger(scoreA) ||
+    !Number.isInteger(scoreB) ||
+    scoreA < 0 ||
+    scoreB < 0
+  ) {
+    return "Os placares devem ser números inteiros não negativos.";
   }
 
-  const target = requiredWinsForBestOf(bestOf);
+  if (scoreA === scoreB) {
+    return "Não há empate em séries oficiais; um dos lados precisa atingir a vitória.";
+  }
+
   const maxScore = Math.max(scoreA, scoreB);
   const minScore = Math.min(scoreA, scoreB);
 
-  if (maxScore !== target || minScore >= target) {
-    return `Placar inválido para MD${bestOf}: o vencedor deve ter exatamente ${target} vitória(s) e o adversário menos de ${target}.`;
+  if (maxScore !== winsNeeded) {
+    return `Para uma série Melhor de ${bestOf} (Bo${bestOf}), o vencedor deve ter exatamente ${winsNeeded} vitória(s).`;
+  }
+
+  if (minScore >= winsNeeded) {
+    return `O perdedor deve ter menos de ${winsNeeded} vitória(s).`;
   }
 
   return null;
 }
 
-/**
- * Ordena os participantes conforme a política de seeding e persiste os seeds se ainda não definidos.
- */
-export async function assignInitialSeeds(
-  tournamentId: string,
-  seedingMode: string,
-  participants: ParticipantRecord[]
-): Promise<ParticipantRecord[]> {
-  const alreadySeeded = participants.every((p) => p.seed !== null);
-  if (alreadySeeded) {
-    return [...participants].sort((a, b) => (a.seed ?? 9999) - (b.seed ?? 9999));
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-
-  let ordered: ParticipantRecord[];
-  if (seedingMode === "LEAGUE_RANK") {
-    ordered = [...participants].sort(
-      (a, b) =>
-        (a.initialLeagueRank ?? 999999) - (b.initialLeagueRank ?? 999999) ||
-        a.createdAt.getTime() - b.createdAt.getTime()
-    );
-  } else if (seedingMode === "MANUAL") {
-    ordered = [...participants].sort(
-      (a, b) =>
-        (a.seed ?? 9999) - (b.seed ?? 9999) ||
-        a.createdAt.getTime() - b.createdAt.getTime()
-    );
-  } else {
-    ordered = shuffleArray(participants);
-  }
-
-  for (let i = 0; i < ordered.length; i++) {
-    const seed = i + 1;
-    ordered[i] = { ...ordered[i], seed };
-    await db.orm.public.Participant
-      .where({ id: ordered[i].id, tournamentId })
-      .updateFirst({ seed });
-  }
-
-  return ordered;
+  return copy;
 }
 
 /**
- * Distribuição Snake Draft equilibrada: Grupo 1..G, depois G..1, etc.
+ * Calcula grupos equilibrados (diferença máxima de 1 participante entre grupos)
+ * com distribuição em serpentina (Snake Draft) respeitando limites mínimos.
  */
-export function distributeIntoGroups(
-  orderedIds: string[],
-  playersPerGroup: number
+export function computeBalancedGroups(
+  orderedIds: readonly string[],
+  options: {
+    playersPerGroup?: number | null;
+    format: string;
+    advanceCount?: number | null;
+    advanceScope?: string | null;
+  }
 ): string[][] {
-  const safePerGroup = Math.max(2, playersPerGroup);
-  const groupCount = Math.max(1, Math.ceil(orderedIds.length / safePerGroup));
+  const n = orderedIds.length;
+  if (n === 0) return [];
+
+  if (options.format === "ROUND_ROBIN" && !options.playersPerGroup) {
+    return [[...orderedIds]];
+  }
+
+  const baseMin = options.format === "DOUBLE_ELIM_GROUPS" ? 4 : 3;
+  const advanceMin =
+    options.advanceScope === "PER_GROUP" && options.advanceCount
+      ? options.advanceCount + 1
+      : 3;
+  const minSize = Math.max(baseMin, advanceMin);
+
+  const defaultPerGroup = options.format === "DOUBLE_ELIM_GROUPS" ? 8 : 4;
+  const targetPerGroup = Math.max(
+    minSize,
+    options.playersPerGroup ?? defaultPerGroup
+  );
+
+  let groupCount = Math.max(1, Math.ceil(n / targetPerGroup));
+  while (groupCount > 1 && Math.floor(n / groupCount) < minSize) {
+    groupCount--;
+  }
+
   const groups: string[][] = Array.from({ length: groupCount }, () => []);
 
-  for (let i = 0; i < orderedIds.length; i++) {
+  for (let i = 0; i < n; i++) {
     const row = Math.floor(i / groupCount);
     const col = i % groupCount;
-    const targetGroup = row % 2 === 0 ? col : groupCount - 1 - col;
-    groups[targetGroup].push(orderedIds[i]);
+    const gIdx = row % 2 === 0 ? col : groupCount - 1 - col;
+    groups[gIdx].push(orderedIds[i]);
   }
 
   return groups;
 }
 
-/**
- * Calcula classificação completa da fase (ou por grupo) aplicando tiebreakerRules em ordem.
- */
-export function computeStageStandings(params: {
-  participants: ParticipantRecord[];
-  nickByParticipantId: Record<string, string>;
-  stageMatches: MatchRecord[];
-  tiebreakerRules: readonly string[];
-  filterGroupNumber?: number | null;
-}): StandingRow[] {
-  const {
-    participants,
-    nickByParticipantId,
-    stageMatches,
-    tiebreakerRules,
-    filterGroupNumber,
-  } = params;
+function buildRoundRobinSchedule(
+  ids: readonly string[]
+): Array<Array<[string | null, string | null]>> {
+  if (ids.length < 2) return [];
 
-  const groupByParticipant: Record<string, number | null> = {};
-  for (const m of stageMatches) {
-    if (m.groupNumber !== null) {
-      if (m.participantAId) groupByParticipant[m.participantAId] = m.groupNumber;
-      if (m.participantBId) groupByParticipant[m.participantBId] = m.groupNumber;
-    }
-  }
+  const list: Array<string | null> = [...ids];
+  if (list.length % 2 === 1) list.push(null);
 
-  const relevantParticipants =
-    filterGroupNumber !== undefined && filterGroupNumber !== null
-      ? participants.filter(
-          (p) => groupByParticipant[p.id] === filterGroupNumber
-        )
-      : participants;
+  const n = list.length;
+  const totalRounds = n - 1;
+  const rounds: Array<Array<[string | null, string | null]>> = [];
+  const rot = [...list];
 
-  const rowMap: Record<string, StandingRow> = {};
-  const opponentsById: Record<string, string[]> = {};
-  const beatenOpponentsById: Record<string, string[]> = {};
-  const h2hWins: Record<string, number> = {};
-
-  for (let i = 0; i < relevantParticipants.length; i++) {
-    const p = relevantParticipants[i];
-    rowMap[p.id] = {
-      participantId: p.id,
-      playerId: p.playerId,
-      displayNick: nickByParticipantId[p.id] ?? "Desconhecido",
-      groupNumber: groupByParticipant[p.id] ?? null,
-      seed: p.seed ?? i + 1,
-      initialLeagueRank: p.initialLeagueRank,
-      played: 0,
-      wins: 0,
-      losses: 0,
-      draws: 0,
-      byes: 0,
-      matchPoints: 0,
-      gamesWon: 0,
-      gamesLost: 0,
-      gameDiff: 0,
-      sonnebornBerger: 0,
-      owp: 0,
-      leagueUpsetScore: 0,
-    };
-    opponentsById[p.id] = [];
-    beatenOpponentsById[p.id] = [];
-  }
-
-  for (const m of stageMatches) {
-    if (
-      filterGroupNumber !== undefined &&
-      filterGroupNumber !== null &&
-      m.groupNumber !== filterGroupNumber
-    ) {
-      continue;
-    }
-
-    if (m.status === "BYE" && m.participantAId && rowMap[m.participantAId]) {
-      const r = rowMap[m.participantAId];
-      r.wins += 1;
-      r.byes += 1;
-      r.matchPoints += 1;
-      continue;
-    }
-
-    if (m.status !== "COMPLETED" || !m.participantAId || !m.participantBId) {
-      continue;
-    }
-
-    const a = rowMap[m.participantAId];
-    const b = rowMap[m.participantBId];
-    if (!a || !b) continue;
-
-    a.played += 1;
-    b.played += 1;
-    a.gamesWon += m.scoreA;
-    a.gamesLost += m.scoreB;
-    b.gamesWon += m.scoreB;
-    b.gamesLost += m.scoreA;
-
-    opponentsById[a.participantId].push(b.participantId);
-    opponentsById[b.participantId].push(a.participantId);
-
-    if (m.winnerId === a.participantId) {
-      a.wins += 1;
-      a.matchPoints += 1;
-      b.losses += 1;
-      beatenOpponentsById[a.participantId].push(b.participantId);
-      const key = `${a.participantId}:${b.participantId}`;
-      h2hWins[key] = (h2hWins[key] ?? 0) + 1;
-    } else if (m.winnerId === b.participantId) {
-      b.wins += 1;
-      b.matchPoints += 1;
-      a.losses += 1;
-      beatenOpponentsById[b.participantId].push(a.participantId);
-      const key = `${b.participantId}:${a.participantId}`;
-      h2hWins[key] = (h2hWins[key] ?? 0) + 1;
-    }
-  }
-
-  // Calcula Win%, OWP, Sonneborn-Berger e League Upset Score
-  const winRateById: Record<string, number> = {};
-  for (const row of Object.values(rowMap)) {
-    row.gameDiff = row.gamesWon - row.gamesLost;
-    const rawRate = row.played > 0 ? row.wins / row.played : 0;
-    // Piso de 25% padrão Play! Pokémon para OWP
-    winRateById[row.participantId] = Math.max(0.25, rawRate);
-  }
-
-  for (const row of Object.values(rowMap)) {
-    const opps = opponentsById[row.participantId] ?? [];
-    if (opps.length > 0) {
-      const totalRate = opps.reduce(
-        (acc, oppId) => acc + (winRateById[oppId] ?? 0.25),
-        0
-      );
-      row.owp = Number(((totalRate / opps.length) * 100).toFixed(2));
-    }
-
-    const beaten = beatenOpponentsById[row.participantId] ?? [];
-    let sb = 0;
-    let upset = 0;
-
-    for (const oppId of beaten) {
-      const opp = rowMap[oppId];
-      if (!opp) continue;
-      sb += opp.matchPoints;
-
-      // Pontuação de qualidade/probabilidade contra ranking da liga (premia vitórias sobre Top 10)
-      if (opp.initialLeagueRank !== null) {
-        const rankWeight =
-          opp.initialLeagueRank <= 10
-            ? 2.0 + (11 - opp.initialLeagueRank) * 0.15
-            : 1 / Math.log2(opp.initialLeagueRank + 2);
-        upset += rankWeight;
+  for (let r = 0; r < totalRounds; r++) {
+    const pairs: Array<[string | null, string | null]> = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = rot[i];
+      const b = rot[n - 1 - i];
+      if (a || b) {
+        pairs.push(a ? [a, b] : [b, null]);
       }
     }
+    rounds.push(pairs);
 
-    row.sonnebornBerger = Number(sb.toFixed(2));
-    row.leagueUpsetScore = Number(upset.toFixed(3));
+    const last = rot.pop()!;
+    rot.splice(1, 0, last);
   }
 
+  return rounds;
+}
+
+export function buildBracketSeedOrder(size: number): number[] {
+  let order = [1, 2];
+  while (order.length < size) {
+    const nextSize = order.length * 2;
+    const next: number[] = [];
+    for (const s of order) {
+      next.push(s, nextSize + 1 - s);
+    }
+    order = next;
+  }
+  return order;
+}
+
+function buildSeededEliminationPairs(
+  orderedIds: readonly string[]
+): Array<[string, string | null]> {
+  const n = orderedIds.length;
+  if (n < 2) return [];
+
+  let bracketSize = 2;
+  while (bracketSize < n) bracketSize *= 2;
+
+  const seedOrder = buildBracketSeedOrder(bracketSize);
+  const pairs: Array<[string, string | null]> = [];
+
+  for (let i = 0; i < seedOrder.length; i += 2) {
+    const pA = orderedIds[seedOrder[i] - 1] ?? null;
+    const pB = orderedIds[seedOrder[i + 1] - 1] ?? null;
+    if (pA && pB) {
+      pairs.push([pA, pB]);
+    } else if (pA) {
+      pairs.push([pA, null]);
+    } else if (pB) {
+      pairs.push([pB, null]);
+    }
+  }
+
+  return pairs;
+}
+
+/**
+ * Classificação de uma fase diferenciando:
+ * - Vitória jogada (NORMAL): 3 pts (wins)
+ * - Vitória técnica (BYE ou DISQUALIFICATION): 2 pts (technicalWins)
+ * - Derrota: 0 pts (losses)
+ */
+export function computeStageStandings(params: {
+  participants: readonly ParticipantLike[];
+  nickByParticipantId: Record<string, string>;
+  stageMatches: readonly MatchLike[];
+  tiebreakerRules?: readonly string[];
+}): StandingRow[] {
+  const { participants, nickByParticipantId, stageMatches } = params;
   const rules =
-    tiebreakerRules.length > 0
-      ? tiebreakerRules
+    params.tiebreakerRules && params.tiebreakerRules.length > 0
+      ? params.tiebreakerRules
       : ["HEAD_TO_HEAD", "SONNEBORN_BERGER", "OWP", "GAME_DIFF"];
 
-  return Object.values(rowMap).sort((a, b) => {
-    if (b.matchPoints !== a.matchPoints) return b.matchPoints - a.matchPoints;
+  const stageParticipantIds = new Set<string>();
+  const groupByParticipant = new Map<string, number | null>();
+
+  for (const m of stageMatches) {
+    if (m.participantAId) {
+      stageParticipantIds.add(m.participantAId);
+      if (m.groupNumber !== null) {
+        groupByParticipant.set(m.participantAId, m.groupNumber);
+      }
+    }
+    if (m.participantBId) {
+      stageParticipantIds.add(m.participantBId);
+      if (m.groupNumber !== null) {
+        groupByParticipant.set(m.participantBId, m.groupNumber);
+      }
+    }
+  }
+
+  const targetParticipants =
+    stageParticipantIds.size > 0
+      ? participants.filter((p) => stageParticipantIds.has(p.id))
+      : [...participants];
+
+  const statsMap = new Map<
+    string,
+    {
+      participantId: string;
+      displayNick: string;
+      groupNumber: number | null;
+      wins: number;
+      technicalWins: number;
+      losses: number;
+      draws: number;
+      points: number;
+      gameWins: number;
+      gameLosses: number;
+      opponents: string[];
+      defeated: string[];
+      initialLeagueRank: number | null;
+      disqualified: boolean;
+    }
+  >();
+
+  for (const p of targetParticipants) {
+    statsMap.set(p.id, {
+      participantId: p.id,
+      displayNick: nickByParticipantId[p.id] ?? "Competidor",
+      groupNumber: groupByParticipant.get(p.id) ?? null,
+      wins: 0,
+      technicalWins: 0,
+      losses: 0,
+      draws: 0,
+      points: 0,
+      gameWins: 0,
+      gameLosses: 0,
+      opponents: [],
+      defeated: [],
+      initialLeagueRank: p.initialLeagueRank ?? null,
+      disqualified: Boolean(p.disqualified),
+    });
+  }
+
+  const h2hWins = new Map<string, number>();
+
+  for (const m of stageMatches) {
+    const isBye = m.status === "BYE" || m.resolution === "BYE";
+    if (isBye && m.participantAId) {
+      const st = statsMap.get(m.participantAId);
+      if (st) {
+        st.technicalWins += 1;
+        st.points += POINTS_TECHNICAL_WIN;
+      }
+      continue;
+    }
+
+    if (m.status !== "COMPLETED") continue;
+    if (!m.participantAId || !m.participantBId) continue;
+
+    const stA = statsMap.get(m.participantAId);
+    const stB = statsMap.get(m.participantBId);
+    if (!stA || !stB) continue;
+
+    const isDqWin = m.resolution === "DISQUALIFICATION";
+
+    if (!isDqWin) {
+      stA.opponents.push(stB.participantId);
+      stB.opponents.push(stA.participantId);
+      stA.gameWins += m.scoreA;
+      stA.gameLosses += m.scoreB;
+      stB.gameWins += m.scoreB;
+      stB.gameLosses += m.scoreA;
+    }
+
+    if (m.winnerId === m.participantAId) {
+      if (isDqWin) {
+        stA.technicalWins += 1;
+        stA.points += POINTS_TECHNICAL_WIN;
+      } else {
+        stA.wins += 1;
+        stA.points += POINTS_WIN;
+        stA.defeated.push(stB.participantId);
+        const key = `${m.participantAId}:${m.participantBId}`;
+        h2hWins.set(key, (h2hWins.get(key) ?? 0) + 1);
+      }
+      stB.losses += 1;
+    } else if (m.winnerId === m.participantBId) {
+      if (isDqWin) {
+        stB.technicalWins += 1;
+        stB.points += POINTS_TECHNICAL_WIN;
+      } else {
+        stB.wins += 1;
+        stB.points += POINTS_WIN;
+        stB.defeated.push(stA.participantId);
+        const key = `${m.participantBId}:${m.participantAId}`;
+        h2hWins.set(key, (h2hWins.get(key) ?? 0) + 1);
+      }
+      stA.losses += 1;
+    }
+  }
+
+  // Aproveitamento individual (piso de 25% conforme padrão competitivo OWP)
+  const winPctMap = new Map<string, number>();
+  for (const st of statsMap.values()) {
+    const played = st.wins + st.losses;
+    const rawPct = played > 0 ? st.wins / played : 0;
+    winPctMap.set(st.participantId, Math.max(0.25, rawPct));
+  }
+
+  const rows: StandingRow[] = [];
+  for (const st of statsMap.values()) {
+    const owp =
+      st.opponents.length > 0
+        ? st.opponents.reduce(
+            (sum, oppId) => sum + (winPctMap.get(oppId) ?? 0.25),
+            0
+          ) / st.opponents.length
+        : 0;
+
+    const sbDefeated = st.defeated.reduce(
+      (sum, oppId) => sum + (statsMap.get(oppId)?.points ?? 0),
+      0
+    );
+
+    rows.push({
+      rank: 0,
+      participantId: st.participantId,
+      displayNick: st.displayNick,
+      groupNumber: st.groupNumber,
+      wins: st.wins,
+      technicalWins: st.technicalWins,
+      losses: st.losses,
+      draws: 0,
+      points: st.points,
+      matchPoints: st.points,
+      gameWins: st.gameWins,
+      gameLosses: st.gameLosses,
+      gameDiff: st.gameWins - st.gameLosses,
+      owp: Number((owp * 100).toFixed(2)),
+      sonnebornBerger: Number(sbDefeated.toFixed(2)),
+      initialLeagueRank: st.initialLeagueRank,
+      disqualified: st.disqualified,
+    });
+  }
+
+  rows.sort((a, b) => {
+    // Desqualificados ficam sempre abaixo dos ativos
+    if (a.disqualified !== b.disqualified) return a.disqualified ? 1 : -1;
+
+    if (b.points !== a.points) return b.points - a.points;
+
+    // Empatados em pontos: mais vitórias jogadas reais superam vitórias técnicas
+    if (b.wins !== a.wins) return b.wins - a.wins;
 
     for (const rule of rules) {
       if (rule === "HEAD_TO_HEAD") {
-        const ab = h2hWins[`${a.participantId}:${b.participantId}`] ?? 0;
-        const ba = h2hWins[`${b.participantId}:${a.participantId}`] ?? 0;
-        if (ab !== ba) return ba - ab;
+        const aBeatsB = h2hWins.get(`${a.participantId}:${b.participantId}`) ?? 0;
+        const bBeatsA = h2hWins.get(`${b.participantId}:${a.participantId}`) ?? 0;
+        if (aBeatsB !== bBeatsA) return bBeatsA - aBeatsB;
       } else if (rule === "SONNEBORN_BERGER") {
         if (b.sonnebornBerger !== a.sonnebornBerger) {
           return b.sonnebornBerger - a.sonnebornBerger;
         }
       } else if (rule === "OWP") {
         if (b.owp !== a.owp) return b.owp - a.owp;
-      } else if (rule === "LEAGUE_UPSET_SCORE") {
-        if (b.leagueUpsetScore !== a.leagueUpsetScore) {
-          return b.leagueUpsetScore - a.leagueUpsetScore;
-        }
       } else if (rule === "GAME_DIFF") {
         if (b.gameDiff !== a.gameDiff) return b.gameDiff - a.gameDiff;
       } else if (rule === "LEAGUE_RANK") {
@@ -336,627 +468,1150 @@ export function computeStageStandings(params: {
       }
     }
 
-    return a.seed - b.seed;
+    return a.displayNick.localeCompare(b.displayNick, "pt-BR");
   });
+
+  rows.forEach((r, idx) => {
+    r.rank = idx + 1;
+  });
+
+  return rows;
 }
 
 /**
- * Gera todas as rodadas de Round Robin pelo algoritmo de Berger (círculo).
+ * Classificação Geral Final do Torneio:
+ * 1. Participantes ativos sempre acima de desqualificados;
+ * 2. Prioridade absoluta para a fase mais alta alcançada (quem chegou aos Playoffs sempre fica acima de quem parou na Fase de Grupos);
+ * 3. Dentro de fases eliminatórias, prioriza quem venceu a Final / chegou mais longe na chave;
+ * 4. Desempate interno pela tabela da fase máxima alcançada.
  */
-function buildRoundRobinSchedule(groupIds: string[]): Array<Array<[string, string | null]>> {
-  const list: Array<string | null> = [...groupIds];
-  if (list.length % 2 !== 0) list.push(null);
+export function computeFinalTournamentStandings(params: {
+  stages: readonly { id: string; order: number; name: string; format: string }[];
+  participants: readonly ParticipantLike[];
+  nickByParticipantId: Record<string, string>;
+  allMatches: readonly MatchLike[];
+  tiebreakerRules?: readonly string[];
+}): OverallStandingRow[] {
+  const { stages, participants, nickByParticipantId, allMatches, tiebreakerRules } =
+    params;
 
-  const n = list.length;
-  const totalRounds = n - 1;
-  const rounds: Array<Array<[string, string | null]>> = [];
+  const orderedStages = [...stages].sort((a, b) => a.order - b.order);
+  const stageById = new Map(orderedStages.map((s) => [s.id, s]));
 
-  for (let r = 0; r < totalRounds; r++) {
-    const pairs: Array<[string, string | null]> = [];
-    for (let i = 0; i < n / 2; i++) {
-      const a = list[i];
-      const b = list[n - 1 - i];
-      if (a === null && b === null) continue;
-      if (a === null && b !== null) {
-        pairs.push([b, null]);
-      } else if (a !== null) {
-        pairs.push([a, b]);
+  // Descobre a fase mais alta de cada participante e estatísticas por fase
+  const highestStageByParticipant = new Map<string, number>();
+  for (const p of participants) {
+    highestStageByParticipant.set(p.id, orderedStages[0]?.order ?? 1);
+  }
+
+  for (const m of allMatches) {
+    const st = stageById.get(m.stageId);
+    if (!st) continue;
+    if (m.participantAId) {
+      const cur = highestStageByParticipant.get(m.participantAId) ?? 0;
+      if (st.order > cur) highestStageByParticipant.set(m.participantAId, st.order);
+    }
+    if (m.participantBId) {
+      const cur = highestStageByParticipant.get(m.participantBId) ?? 0;
+      if (st.order > cur) highestStageByParticipant.set(m.participantBId, st.order);
+    }
+  }
+
+  // Calcula standings por fase e estatísticas acumuladas globais
+  const standingsByStageOrder = new Map<number, Map<string, StandingRow>>();
+  const elimRankByStageOrder = new Map<
+    number,
+    Map<string, { tier: number; maxRound: number }>
+  >();
+
+  for (const st of orderedStages) {
+    const stMatches = allMatches.filter((m) => m.stageId === st.id);
+    const stRows = computeStageStandings({
+      participants,
+      nickByParticipantId,
+      stageMatches: stMatches,
+      tiebreakerRules,
+    });
+    standingsByStageOrder.set(
+      st.order,
+      new Map(stRows.map((r) => [r.participantId, r]))
+    );
+
+    if (
+      (st.format === "SINGLE_ELIMINATION" ||
+        st.format === "DOUBLE_ELIMINATION") &&
+      stMatches.length > 0
+    ) {
+      const maxRound = Math.max(...stMatches.map((m) => m.roundNumber));
+      const finalMatches = stMatches.filter((m) => m.roundNumber === maxRound);
+      const grandFinal =
+        finalMatches.find((m) => m.bracketSide === "GRAND_FINAL") ??
+        (finalMatches.length === 1 ? finalMatches[0] : null);
+
+      const map = new Map<string, { tier: number; maxRound: number }>();
+      for (const m of stMatches) {
+        for (const pid of [m.participantAId, m.participantBId]) {
+          if (!pid) continue;
+          const prev = map.get(pid);
+          if (!prev || m.roundNumber > prev.maxRound) {
+            map.set(pid, { tier: 3, maxRound: m.roundNumber });
+          }
+        }
+      }
+
+      if (grandFinal && grandFinal.status === "COMPLETED" && grandFinal.winnerId) {
+        const champId = grandFinal.winnerId;
+        const viceId =
+          grandFinal.participantAId === champId
+            ? grandFinal.participantBId
+            : grandFinal.participantAId;
+        map.set(champId, { tier: 1, maxRound: maxRound + 2 });
+        if (viceId) {
+          map.set(viceId, { tier: 2, maxRound: maxRound + 1 });
+        }
+      }
+
+      elimRankByStageOrder.set(st.order, map);
+    }
+  }
+
+  // Soma totais do torneio inteiro para exibição consolidada na tabela geral
+  const globalStandings = computeStageStandings({
+    participants,
+    nickByParticipantId,
+    stageMatches: allMatches,
+    tiebreakerRules,
+  });
+  const globalById = new Map(globalStandings.map((r) => [r.participantId, r]));
+
+  const rows: OverallStandingRow[] = participants.map((p) => {
+    const highestOrder =
+      highestStageByParticipant.get(p.id) ?? orderedStages[0]?.order ?? 1;
+    const highestStage = orderedStages.find((s) => s.order === highestOrder);
+    const globalRow = globalById.get(p.id);
+    const elimInfo = elimRankByStageOrder.get(highestOrder)?.get(p.id);
+
+    return {
+      rank: 0,
+      participantId: p.id,
+      displayNick: nickByParticipantId[p.id] ?? "Competidor",
+      groupNumber: globalRow?.groupNumber ?? null,
+      wins: globalRow?.wins ?? 0,
+      technicalWins: globalRow?.technicalWins ?? 0,
+      losses: globalRow?.losses ?? 0,
+      draws: 0,
+      points: globalRow?.points ?? 0,
+      matchPoints: globalRow?.points ?? 0,
+      gameWins: globalRow?.gameWins ?? 0,
+      gameLosses: globalRow?.gameLosses ?? 0,
+      gameDiff: globalRow?.gameDiff ?? 0,
+      owp: globalRow?.owp ?? 0,
+      sonnebornBerger: globalRow?.sonnebornBerger ?? 0,
+      initialLeagueRank: p.initialLeagueRank ?? null,
+      disqualified: Boolean(p.disqualified),
+      highestStageOrder: highestOrder,
+      highestStageName: highestStage?.name ?? `Fase ${highestOrder}`,
+      eliminatedInRound: elimInfo ? elimInfo.maxRound : null,
+    };
+  });
+
+  rows.sort((a, b) => {
+    // 1. Desqualificados sempre no fim
+    if (a.disqualified !== b.disqualified) return a.disqualified ? 1 : -1;
+
+    // 2. Prioridade absoluta para quem avançou para uma fase superior
+    if (b.highestStageOrder !== a.highestStageOrder) {
+      return b.highestStageOrder - a.highestStageOrder;
+    }
+
+    // 3. Se a fase máxima for eliminatória, respeita campeão > vice > rodada alcançada
+    const elimMap = elimRankByStageOrder.get(a.highestStageOrder);
+    if (elimMap) {
+      const eA = elimMap.get(a.participantId);
+      const eB = elimMap.get(b.participantId);
+      if (eA && eB) {
+        if (eA.tier !== eB.tier) return eA.tier - eB.tier;
+        if (eB.maxRound !== eA.maxRound) return eB.maxRound - eA.maxRound;
       }
     }
-    rounds.push(pairs);
 
-    // Rotaciona todos exceto o índice 0
-    const last = list.pop()!;
-    list.splice(1, 0, last);
-  }
+    // 4. Ordem dentro da própria fase máxima alcançada
+    const stMap = standingsByStageOrder.get(a.highestStageOrder);
+    const stA = stMap?.get(a.participantId)?.rank ?? 999999;
+    const stB = stMap?.get(b.participantId)?.rank ?? 999999;
+    if (stA !== stB) return stA - stB;
 
-  return rounds;
+    // 5. Fallback por pontos acumulados
+    if (b.points !== a.points) return b.points - a.points;
+    return a.displayNick.localeCompare(b.displayNick, "pt-BR");
+  });
+
+  rows.forEach((r, idx) => {
+    r.rank = idx + 1;
+  });
+
+  return rows;
 }
 
 /**
- * Pareamento padrão de 1ª rodada de chave eliminatória em potência de 2 (1 vs N, 2 vs N-1...).
+ * Gera a prévia visual de cruzamentos para uma fase futura que ainda não teve partidas criadas
+ * (ex.: "1º do Grupo 1 × 2º do Grupo 2", "Vencedor J1 × Vencedor J2").
  */
-function buildEliminationFirstRound(orderedIds: string[]): Array<[string, string | null]> {
-  let bracketSize = 2;
-  while (bracketSize < orderedIds.length) {
-    bracketSize *= 2;
+export function buildProjectedNextStagePreview(params: {
+  previousStage: {
+    format: string;
+    groupCount: number | null;
+    playersPerGroup: number | null;
+    advanceCount: number | null;
+    advanceScope: string;
+  };
+  nextStage: {
+    format: string;
+  };
+  participantCount: number;
+}): ProjectedMatchSlot[] {
+  const { previousStage, nextStage, participantCount } = params;
+  const isElim =
+    nextStage.format === "SINGLE_ELIMINATION" ||
+    nextStage.format === "DOUBLE_ELIMINATION";
+
+  if (!isElim) return [];
+
+  const isPrevGroup =
+    previousStage.format === "ROUND_ROBIN" ||
+    previousStage.format === "DOUBLE_ELIM_GROUPS";
+
+  let labels: string[] = [];
+
+  if (isPrevGroup && previousStage.advanceScope === "PER_GROUP") {
+    const inferredGroups =
+      previousStage.groupCount ??
+      Math.max(
+        1,
+        computeBalancedGroups(
+          Array.from({ length: Math.max(4, participantCount) }, (_, i) => String(i)),
+          {
+            playersPerGroup: previousStage.playersPerGroup,
+            format: previousStage.format,
+            advanceCount: previousStage.advanceCount,
+            advanceScope: previousStage.advanceScope,
+          }
+        ).length
+      );
+    const adv = Math.max(1, previousStage.advanceCount ?? 2);
+
+    // Mesma lógica de intercalação usada no buildCrossGroupSeededList
+    for (let pos = 0; pos < adv; pos++) {
+      const order =
+        pos % 2 === 0
+          ? Array.from({ length: inferredGroups }, (_, i) => i + 1)
+          : Array.from({ length: inferredGroups }, (_, i) => inferredGroups - i);
+      for (const g of order) {
+        labels.push(`${pos + 1}º do Grupo ${g}`);
+      }
+    }
+  } else {
+    const adv = Math.max(2, previousStage.advanceCount ?? 8);
+    labels = Array.from({ length: adv }, (_, i) => `${i + 1}º Classificado`);
   }
 
-  // Ordem clássica de chaves para manter #1 e #2 em lados opostos até a final
-  let seedOrder = [1, 2];
-  while (seedOrder.length < bracketSize) {
-    const nextSize = seedOrder.length * 2;
-    const nextOrder: number[] = [];
-    for (const s of seedOrder) {
-      nextOrder.push(s);
-      nextOrder.push(nextSize + 1 - s);
+  if (labels.length < 2) return [];
+
+  let bracketSize = 2;
+  while (bracketSize < labels.length) bracketSize *= 2;
+  const seedOrder = buildBracketSeedOrder(bracketSize);
+
+  const slots: ProjectedMatchSlot[] = [];
+  let r1MatchCount = 0;
+
+  for (let i = 0; i < seedOrder.length; i += 2) {
+    const a = labels[seedOrder[i] - 1] ?? "BYE";
+    const b = labels[seedOrder[i + 1] - 1] ?? "BYE";
+    r1MatchCount++;
+    slots.push({
+      roundNumber: 1,
+      slotIndex: r1MatchCount,
+      bracketSide: "WINNERS",
+      labelA: a,
+      labelB: b,
+    });
+  }
+
+  // Gera rodadas subsequentes do funil até a Final
+  let prevRoundCount = r1MatchCount;
+  let roundNum = 2;
+  while (prevRoundCount > 1) {
+    const nextCount = Math.ceil(prevRoundCount / 2);
+    for (let i = 0; i < nextCount; i++) {
+      const m1 = i * 2 + 1;
+      const m2 = i * 2 + 2;
+      slots.push({
+        roundNumber: roundNum,
+        slotIndex: i + 1,
+        bracketSide:
+          nextCount === 1 && nextStage.format === "DOUBLE_ELIMINATION"
+            ? "GRAND_FINAL"
+            : "WINNERS",
+        labelA: `Vencedor R${roundNum - 1}·J${m1}`,
+        labelB: m2 <= prevRoundCount ? `Vencedor R${roundNum - 1}·J${m2}` : "BYE",
+      });
     }
-    seedOrder = nextOrder;
+    prevRoundCount = nextCount;
+    roundNum++;
+  }
+
+  return slots;
+}
+
+function buildSwissPairs(
+  orderedIds: readonly string[],
+  previousMatches: readonly MatchLike[]
+): Array<[string, string | null]> {
+  const playedAgainst = new Map<string, Set<string>>();
+  const hadBye = new Set<string>();
+
+  for (const id of orderedIds) playedAgainst.set(id, new Set());
+  for (const m of previousMatches) {
+    if ((m.status === "BYE" || m.resolution === "BYE") && m.participantAId) {
+      hadBye.add(m.participantAId);
+    } else if (m.participantAId && m.participantBId) {
+      playedAgainst.get(m.participantAId)?.add(m.participantBId);
+      playedAgainst.get(m.participantBId)?.add(m.participantAId);
+    }
+  }
+
+  const pool = [...orderedIds];
+  let byeId: string | null = null;
+
+  if (pool.length % 2 === 1) {
+    for (let i = pool.length - 1; i >= 0; i--) {
+      if (!hadBye.has(pool[i])) {
+        byeId = pool.splice(i, 1)[0];
+        break;
+      }
+    }
+    if (!byeId) {
+      byeId = pool.pop()!;
+    }
   }
 
   const pairs: Array<[string, string | null]> = [];
-  for (let i = 0; i < seedOrder.length; i += 2) {
-    const pA = orderedIds[seedOrder[i] - 1] ?? null;
-    const pB = orderedIds[seedOrder[i + 1] - 1] ?? null;
-    if (!pA && !pB) continue;
-    if (pA && !pB) pairs.push([pA, null]);
-    else if (!pA && pB) pairs.push([pB, null]);
-    else if (pA && pB) pairs.push([pA, pB]);
+  const used = new Set<string>();
+
+  for (let i = 0; i < pool.length; i++) {
+    const a = pool[i];
+    if (used.has(a)) continue;
+
+    let partnerIdx = -1;
+    for (let j = i + 1; j < pool.length; j++) {
+      const b = pool[j];
+      if (used.has(b)) continue;
+      if (!playedAgainst.get(a)?.has(b)) {
+        partnerIdx = j;
+        break;
+      }
+    }
+
+    if (partnerIdx === -1) {
+      for (let j = i + 1; j < pool.length; j++) {
+        if (!used.has(pool[j])) {
+          partnerIdx = j;
+          break;
+        }
+      }
+    }
+
+    if (partnerIdx !== -1) {
+      const b = pool[partnerIdx];
+      used.add(a);
+      used.add(b);
+      pairs.push([a, b]);
+    }
+  }
+
+  if (byeId) {
+    pairs.push([byeId, null]);
   }
 
   return pairs;
 }
 
-/**
- * Cruzamento olímpico entre grupos para o mata-mata (ex: 1ºA vs 4ºB, 2ºA vs 3ºB).
- */
-export function buildCrossGroupSeeding(
-  qualifiedByGroup: string[][]
+function buildCrossGroupSeededList(
+  standings: readonly StandingRow[],
+  groupCount: number,
+  advancePerGroup: number
 ): string[] {
-  if (qualifiedByGroup.length <= 1) {
-    return qualifiedByGroup[0] ?? [];
+  const byGroup: StandingRow[][] = [];
+  for (let g = 1; g <= groupCount; g++) {
+    const groupRows = standings
+      .filter((s) => s.groupNumber === g && !s.disqualified)
+      .sort((a, b) => a.rank - b.rank);
+    if (groupRows.length > 0) {
+      const maxTake = Math.max(1, Math.min(advancePerGroup, groupRows.length));
+      byGroup.push(groupRows.slice(0, maxTake));
+    }
   }
 
-  const maxSlots = Math.max(...qualifiedByGroup.map((g) => g.length));
+  if (byGroup.length <= 1) {
+    return (byGroup[0] ?? []).map((r) => r.participantId);
+  }
+
   const result: string[] = [];
+  const maxDepth = Math.max(...byGroup.map((g) => g.length));
 
-  // Intercala por colocação alternando direção de grupo para evitar confrontos do mesmo grupo na R1
-  for (let place = 0; place < maxSlots; place++) {
-    const forward = place % 2 === 0;
-    const indices = qualifiedByGroup.map((_, idx) => idx);
-    if (!forward) indices.reverse();
+  for (let pos = 0; pos < maxDepth; pos++) {
+    const groupOrder =
+      pos % 2 === 0
+        ? byGroup.map((_, idx) => idx)
+        : byGroup.map((_, idx) => byGroup.length - 1 - idx);
 
-    for (const gIdx of indices) {
-      const id = qualifiedByGroup[gIdx][place];
-      if (id) result.push(id);
+    for (const gIdx of groupOrder) {
+      const row = byGroup[gIdx][pos];
+      if (row) result.push(row.participantId);
     }
   }
 
   return result;
 }
 
-/**
- * Pareamento Suíço da próxima rodada evitando rematches e Byes repetidos.
- */
-function buildSwissNextRound(
-  standings: StandingRow[],
-  previousMatches: MatchRecord[]
-): Array<[string, string | null]> {
-  const playedPairs = new Set<string>();
-  const hadBye = new Set<string>();
+function buildNextDoubleElimMatches(params: {
+  tournamentId: string;
+  stageId: string;
+  nextRound: number;
+  groupNumber: number | null;
+  groupMatches: readonly MatchLike[];
+  disqualifiedIds: ReadonlySet<string>;
+  stopAtSurvivors: number;
+  now: Date;
+  deadlineAt: Date;
+}): { matches: NewMatchInput[]; finished: boolean } {
+  const {
+    tournamentId,
+    stageId,
+    nextRound,
+    groupNumber,
+    groupMatches,
+    disqualifiedIds,
+    stopAtSurvivors,
+    now,
+    deadlineAt,
+  } = params;
 
-  for (const m of previousMatches) {
-    if (m.status === "BYE" && m.participantAId) {
-      hadBye.add(m.participantAId);
-    } else if (m.participantAId && m.participantBId) {
-      playedPairs.add(`${m.participantAId}:${m.participantBId}`);
-      playedPairs.add(`${m.participantBId}:${m.participantAId}`);
+  const participants = new Set<string>();
+  const losses = new Map<string, number>();
+  const playedAgainst = new Map<string, Set<string>>();
+
+  for (const m of groupMatches) {
+    if (m.participantAId) participants.add(m.participantAId);
+    if (m.participantBId) participants.add(m.participantBId);
+  }
+
+  for (const pid of participants) {
+    losses.set(pid, disqualifiedIds.has(pid) ? 99 : 0);
+    playedAgainst.set(pid, new Set());
+  }
+
+  let grandFinalCount = 0;
+  let lastGrandFinalWinner: string | null = null;
+
+  for (const m of groupMatches) {
+    if (m.status !== "COMPLETED") continue;
+    if (m.participantAId && m.participantBId) {
+      playedAgainst.get(m.participantAId)?.add(m.participantBId);
+      playedAgainst.get(m.participantBId)?.add(m.participantAId);
+      const loser =
+        m.winnerId === m.participantAId ? m.participantBId : m.participantAId;
+      losses.set(loser, (losses.get(loser) ?? 0) + 1);
+    }
+    if (m.bracketSide === "GRAND_FINAL") {
+      grandFinalCount++;
+      lastGrandFinalWinner = m.winnerId;
     }
   }
 
-  const pool = standings.map((s) => s.participantId);
-  const pairs: Array<[string, string | null]> = [];
+  const undefeated = [...participants].filter((p) => (losses.get(p) ?? 0) === 0);
+  const oneLoss = [...participants].filter((p) => (losses.get(p) ?? 0) === 1);
+  const alive = [...undefeated, ...oneLoss];
 
-  // Se ímpar, dá BYE ao participante mais abaixo na tabela que ainda não teve BYE
-  if (pool.length % 2 !== 0) {
-    let byeIndex = pool.length - 1;
-    for (let i = pool.length - 1; i >= 0; i--) {
-      if (!hadBye.has(pool[i])) {
-        byeIndex = i;
-        break;
+  if (alive.length <= stopAtSurvivors) {
+    return { matches: [], finished: true };
+  }
+
+  if (grandFinalCount >= 2) {
+    return { matches: [], finished: true };
+  }
+
+  if (
+    grandFinalCount === 1 &&
+    lastGrandFinalWinner &&
+    (losses.get(lastGrandFinalWinner) ?? 0) === 0
+  ) {
+    return { matches: [], finished: true };
+  }
+
+  const out: NewMatchInput[] = [];
+
+  const pushPair = (
+    a: string,
+    b: string | null,
+    side: BracketSideValue
+  ) => {
+    out.push({
+      tournamentId,
+      stageId,
+      roundNumber: nextRound,
+      groupNumber,
+      bracketSide: side,
+      participantAId: a,
+      participantBId: b,
+      scoreA: 0,
+      scoreB: 0,
+      winnerId: b === null ? a : null,
+      status: b === null ? "BYE" : "SCHEDULED",
+      resolution: b === null ? "BYE" : "NORMAL",
+      startsAt: now,
+      deadlineAt,
+    });
+  };
+
+  if (
+    stopAtSurvivors === 1 &&
+    ((undefeated.length === 1 && oneLoss.length === 1) ||
+      (undefeated.length === 0 && oneLoss.length === 2))
+  ) {
+    const pA = undefeated[0] ?? oneLoss[0];
+    const pB = undefeated.length === 1 ? oneLoss[0] : oneLoss[1];
+    pushPair(pA, pB, "GRAND_FINAL");
+    return { matches: out, finished: false };
+  }
+
+  if (undefeated.length >= 2) {
+    for (let i = 0; i < undefeated.length; i += 2) {
+      pushPair(undefeated[i], undefeated[i + 1] ?? null, "WINNERS");
+    }
+  }
+
+  if (oneLoss.length >= 2) {
+    const used = new Set<string>();
+    for (let i = 0; i < oneLoss.length; i++) {
+      const a = oneLoss[i];
+      if (used.has(a)) continue;
+
+      let partnerIdx = -1;
+      for (let j = i + 1; j < oneLoss.length; j++) {
+        const b = oneLoss[j];
+        if (!used.has(b) && !playedAgainst.get(a)?.has(b)) {
+          partnerIdx = j;
+          break;
+        }
+      }
+      if (partnerIdx === -1) {
+        for (let j = i + 1; j < oneLoss.length; j++) {
+          if (!used.has(oneLoss[j])) {
+            partnerIdx = j;
+            break;
+          }
+        }
+      }
+
+      if (partnerIdx !== -1) {
+        const b = oneLoss[partnerIdx];
+        used.add(a);
+        used.add(b);
+        pushPair(a, b, "LOSERS");
+      } else {
+        used.add(a);
+        pushPair(a, null, "LOSERS");
       }
     }
-    const [byeId] = pool.splice(byeIndex, 1);
-    pairs.push([byeId, null]);
   }
 
-  const remaining = [...pool];
-  while (remaining.length >= 2) {
-    const pA = remaining.shift()!;
-    let oppIdx = remaining.findIndex(
-      (candidate) => !playedPairs.has(`${pA}:${candidate}`)
-    );
-    if (oppIdx === -1) oppIdx = 0; // Fallback caso já tenha enfrentado todos
-    const [pB] = remaining.splice(oppIdx, 1);
-    pairs.push([pA, pB]);
-  }
-
-  return pairs;
+  return { matches: out, finished: out.length === 0 };
 }
 
-/**
- * Gera a próxima rodada de uma fase ou avança para a próxima fase quando a atual encerrar.
- */
-export async function generateNextRoundOrStage(tournamentId: string) {
+async function startStageFirstRound(params: {
+  tournamentId: string;
+  stage: {
+    id: string;
+    name: string;
+    format: string;
+    autoRounds: boolean;
+    maxRounds: number | null;
+    playersPerGroup: number | null;
+    advanceCount: number | null;
+    advanceScope: string;
+    releaseAllRoundsAtOnce: boolean;
+    durationMinutes: number;
+  };
+  orderedIds: string[];
+}): Promise<StageEngineResult> {
+  const { tournamentId, stage, orderedIds } = params;
+  if (orderedIds.length < 2) {
+    return {
+      ok: false,
+      error:
+        "São necessários pelo menos 2 participantes ativos para iniciar a fase.",
+    };
+  }
+
+  const now = new Date();
+  const deadlineAt = new Date(now.getTime() + stage.durationMinutes * 60 * 1000);
+  const toCreate: NewMatchInput[] = [];
+
+  if (stage.format === "SWISS") {
+    let effectiveRounds = stage.maxRounds;
+    if (stage.autoRounds || !effectiveRounds) {
+      effectiveRounds = computeRecommendedSwissRounds(orderedIds.length);
+      await db.orm.public.TournamentStage
+        .where({ id: stage.id })
+        .updateFirst({ maxRounds: effectiveRounds });
+    }
+
+    const pairs = buildSwissPairs(orderedIds, []);
+    for (const [a, b] of pairs) {
+      toCreate.push({
+        tournamentId,
+        stageId: stage.id,
+        roundNumber: 1,
+        groupNumber: null,
+        bracketSide: "SWISS",
+        participantAId: a,
+        participantBId: b,
+        scoreA: 0,
+        scoreB: 0,
+        winnerId: b === null ? a : null,
+        status: b === null ? "BYE" : "SCHEDULED",
+        resolution: b === null ? "BYE" : "NORMAL",
+        startsAt: now,
+        deadlineAt,
+      });
+    }
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: 1,
+      message: `Rodada 1 de ${effectiveRounds} da fase "${stage.name}" gerada!`,
+    };
+  }
+
+  if (stage.format === "ROUND_ROBIN") {
+    const groups = computeBalancedGroups(orderedIds, {
+      playersPerGroup: stage.playersPerGroup,
+      format: stage.format,
+      advanceCount: stage.advanceCount,
+      advanceScope: stage.advanceScope,
+    });
+
+    await db.orm.public.TournamentStage
+      .where({ id: stage.id })
+      .updateFirst({ groupCount: groups.length });
+
+    const isMultiGroup = groups.length > 1;
+
+    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+      const schedule = buildRoundRobinSchedule(groups[gIdx]);
+      const roundsToPersist = stage.releaseAllRoundsAtOnce
+        ? schedule.length
+        : Math.min(1, schedule.length);
+
+      for (let r = 0; r < roundsToPersist; r++) {
+        for (const [a, b] of schedule[r]) {
+          if (!a) continue;
+          toCreate.push({
+            tournamentId,
+            stageId: stage.id,
+            roundNumber: r + 1,
+            groupNumber: isMultiGroup ? gIdx + 1 : null,
+            bracketSide: "GROUP",
+            participantAId: a,
+            participantBId: b,
+            scoreA: 0,
+            scoreB: 0,
+            winnerId: b === null ? a : null,
+            status: b === null ? "BYE" : "SCHEDULED",
+            resolution: b === null ? "BYE" : "NORMAL",
+            startsAt: now,
+            deadlineAt,
+          });
+        }
+      }
+    }
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: 1,
+      message: stage.releaseAllRoundsAtOnce
+        ? `Todas as rodadas da fase "${stage.name}" (${groups.length} grupo(s)) foram liberadas!`
+        : `Rodada 1 da fase "${stage.name}" (${groups.length} grupo(s)) gerada!`,
+    };
+  }
+
+  if (stage.format === "DOUBLE_ELIM_GROUPS") {
+    const groups = computeBalancedGroups(orderedIds, {
+      playersPerGroup: stage.playersPerGroup,
+      format: stage.format,
+      advanceCount: stage.advanceCount,
+      advanceScope: stage.advanceScope,
+    });
+
+    await db.orm.public.TournamentStage
+      .where({ id: stage.id })
+      .updateFirst({ groupCount: groups.length });
+
+    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+      const pairs = buildSeededEliminationPairs(groups[gIdx]);
+      for (const [a, b] of pairs) {
+        toCreate.push({
+          tournamentId,
+          stageId: stage.id,
+          roundNumber: 1,
+          groupNumber: gIdx + 1,
+          bracketSide: "WINNERS",
+          participantAId: a,
+          participantBId: b,
+          scoreA: 0,
+          scoreB: 0,
+          winnerId: b === null ? a : null,
+          status: b === null ? "BYE" : "SCHEDULED",
+          resolution: b === null ? "BYE" : "NORMAL",
+          startsAt: now,
+          deadlineAt,
+        });
+      }
+    }
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: 1,
+      message: `Rodada 1 da fase "${stage.name}" (${groups.length} grupo(s) em Dupla Eliminação) gerada!`,
+    };
+  }
+
+  const pairs = buildSeededEliminationPairs(orderedIds);
+  for (const [a, b] of pairs) {
+    toCreate.push({
+      tournamentId,
+      stageId: stage.id,
+      roundNumber: 1,
+      groupNumber: null,
+      bracketSide: "WINNERS",
+      participantAId: a,
+      participantBId: b,
+      scoreA: 0,
+      scoreB: 0,
+      winnerId: b === null ? a : null,
+      status: b === null ? "BYE" : "SCHEDULED",
+      resolution: b === null ? "BYE" : "NORMAL",
+      startsAt: now,
+      deadlineAt,
+    });
+  }
+
+  await db.orm.public.Match.createAll(toCreate);
+  return {
+    ok: true,
+    generatedRound: 1,
+    message: `Chave inicial da fase "${stage.name}" gerada!`,
+  };
+}
+
+export async function generateNextRoundOrStage(
+  tournamentId: string,
+  options?: { actorUserId?: string | null }
+): Promise<StageEngineResult> {
   const tournament = await db.orm.public.Tournament
     .where({ id: tournamentId })
     .first();
 
-  if (!tournament) {
-    return { ok: false as const, error: "Torneio não encontrado." };
+  if (!tournament || tournament.deletedAt) {
+    return { ok: false, error: "Torneio não encontrado." };
   }
 
-  const [stagesRaw, participantsRaw, allMatchesRaw] = await Promise.all([
+  const [stagesRaw, participantsRaw, matchesRaw] = await Promise.all([
     db.orm.public.TournamentStage.where({ tournamentId }).all(),
     db.orm.public.Participant.where({ tournamentId }).all(),
     db.orm.public.Match.where({ tournamentId }).all(),
   ]);
 
   const stages = stagesRaw.sort((a, b) => a.order - b.order);
-  const activeParticipants = participantsRaw.filter((p) => !p.dropped);
-
   if (stages.length === 0) {
-    return { ok: false as const, error: "Nenhuma fase configurada no torneio." };
+    return { ok: false, error: "Nenhuma fase configurada neste torneio." };
   }
+
+  const activeParticipants = participantsRaw.filter(
+    (p) => !p.dropped && !p.disqualified
+  );
+  const disqualifiedIds = new Set(
+    participantsRaw.filter((p) => p.disqualified || p.dropped).map((p) => p.id)
+  );
+
   if (activeParticipants.length < 2) {
     return {
-      ok: false as const,
+      ok: false,
       error: "É necessário pelo menos 2 participantes ativos.",
     };
   }
 
-  const playerIds = activeParticipants
-    .map((p) => p.playerId)
-    .filter((id): id is string => Boolean(id));
-  const players =
-    playerIds.length > 0
-      ? await db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
-      : [];
-  const playerNickMap: Record<string, string> = {};
-  for (const pl of players) playerNickMap[pl.id] = pl.displayNick;
-
   const nickByParticipantId: Record<string, string> = {};
-  for (const p of activeParticipants) {
-    nickByParticipantId[p.id] = p.playerId
-      ? (playerNickMap[p.playerId] ?? "Desconhecido")
-      : "Equipe";
+  for (const p of participantsRaw) nickByParticipantId[p.id] = p.id;
+
+  if (matchesRaw.length === 0) {
+    let orderedParticipants: ParticipantLike[];
+
+    if (tournament.seedingMode === "MANUAL") {
+      orderedParticipants = [...activeParticipants].sort(
+        (a, b) =>
+          (a.seed ?? 999999) - (b.seed ?? 999999) ||
+          a.createdAt.getTime() - b.createdAt.getTime()
+      );
+    } else if (tournament.seedingMode === "LEAGUE_RANK") {
+      const ranked = activeParticipants
+        .filter((p) => p.initialLeagueRank !== null)
+        .sort(
+          (a, b) =>
+            (a.initialLeagueRank ?? 999999) - (b.initialLeagueRank ?? 999999)
+        );
+      const unranked = shuffleArray(
+        activeParticipants.filter((p) => p.initialLeagueRank === null)
+      );
+
+      if (ranked.length === 0) {
+        orderedParticipants = shuffleArray(activeParticipants);
+        await db.orm.public.AuditLog.create({
+          actorUserId: options?.actorUserId ?? null,
+          entityType: "TOURNAMENT",
+          entityId: tournament.id,
+          action: "SEEDING_FALLBACK_RANDOM",
+          payload: {
+            requestedSeedingMode: "LEAGUE_RANK",
+            reason:
+              "Liga sem ranking consolidado para os participantes inscritos.",
+          },
+        });
+      } else {
+        orderedParticipants = [...ranked, ...unranked];
+      }
+    } else {
+      orderedParticipants = shuffleArray(activeParticipants);
+    }
+
+    return await startStageFirstRound({
+      tournamentId,
+      stage: stages[0],
+      orderedIds: orderedParticipants.map((p) => p.id),
+    });
   }
 
-  // Descobre qual fase está ativa (última fase que já possui partidas, ou Fase 1)
-  let currentStageIndex = 0;
+  let currentStageIdx = 0;
   for (let i = stages.length - 1; i >= 0; i--) {
-    const hasMatches = allMatchesRaw.some((m) => m.stageId === stages[i].id);
-    if (hasMatches) {
-      currentStageIndex = i;
+    if (matchesRaw.some((m) => m.stageId === stages[i].id)) {
+      currentStageIdx = i;
       break;
     }
   }
 
-  const currentStage = stages[currentStageIndex];
-  const stageMatches = allMatchesRaw.filter((m) => m.stageId === currentStage.id);
+  const currentStage = stages[currentStageIdx];
+  const stageMatches = matchesRaw.filter((m) => m.stageId === currentStage.id);
 
-  // Bloqueia geração se ainda há partidas abertas na rodada atual
-  const openMatches = stageMatches.filter(
+  const maxRound = Math.max(...stageMatches.map((m) => m.roundNumber));
+  const matchesToCheck = currentStage.releaseAllRoundsAtOnce
+    ? stageMatches
+    : stageMatches.filter((m) => m.roundNumber === maxRound);
+
+  const openMatches = matchesToCheck.filter(
     (m) => m.status !== "COMPLETED" && m.status !== "BYE"
   );
+
   if (openMatches.length > 0) {
     return {
-      ok: false as const,
-      error: `Ainda existem ${openMatches.length} partida(s) pendente(s) na fase "${currentStage.name}".`,
+      ok: false,
+      error: `Ainda há ${openMatches.length} partida(s) pendente(s) na fase "${currentStage.name}".`,
     };
   }
 
+  const nextRound = maxRound + 1;
   const now = new Date();
+  const deadlineAt = new Date(
+    now.getTime() + currentStage.durationMinutes * 60 * 1000
+  );
 
-  // Helper para gravar partidas no banco
-  async function persistMatches(
-    stage: { id: string; durationMinutes: number },
-    roundNumber: number,
-    bracketSide: "WINNERS" | "LOSERS" | "GRAND_FINAL" | "GROUP" | "SWISS",
-    pairs: Array<[string, string | null]>,
-    groupNumber: number | null
-  ) {
-    const deadlineAt = new Date(
-      now.getTime() + stage.durationMinutes * 60 * 1000
-    );
+  const stageStandings = computeStageStandings({
+    participants: participantsRaw,
+    nickByParticipantId,
+    stageMatches,
+    tiebreakerRules: tournament.tiebreakerRules,
+  });
 
-    const rows = pairs.map(([pA, pB]) => {
-      const isBye = pB === null;
+  const activeStandings = stageStandings.filter(
+    (s) => !disqualifiedIds.has(s.participantId)
+  );
+
+  const transitionToNextStage = async (): Promise<StageEngineResult> => {
+    const nextStage = stages[currentStageIdx + 1];
+    if (!nextStage) {
       return {
-        tournamentId: tournament!.id,
-        stageId: stage.id,
-        roundNumber,
-        groupNumber,
-        bracketSide,
-        participantAId: pA,
-        participantBId: pB,
-        scoreA: isBye ? requiredWinsForBestOf(tournament!.bestOf) : 0,
-        scoreB: 0,
-        winnerId: isBye ? pA : null,
-        status: isBye ? ("BYE" as const) : ("SCHEDULED" as const),
-        startsAt: now,
-        deadlineAt,
+        ok: false,
+        stageFinished: true,
+        tournamentReadyToFinalize: true,
+        error:
+          "Todas as rodadas e fases foram concluídas! O torneio está pronto para encerrar e premiar.",
       };
+    }
+
+    const totalEligible = activeStandings.length;
+    const rawAdvance = currentStage.advanceCount ?? Math.min(8, totalEligible);
+    let qualifiedIds: string[];
+
+    if (
+      currentStage.advanceScope === "PER_GROUP" &&
+      currentStage.groupCount &&
+      currentStage.groupCount > 1
+    ) {
+      qualifiedIds = buildCrossGroupSeededList(
+        activeStandings,
+        currentStage.groupCount,
+        rawAdvance
+      );
+    } else {
+      const safeCount = Math.max(
+        2,
+        Math.min(rawAdvance, Math.max(2, totalEligible - 1))
+      );
+      qualifiedIds = activeStandings
+        .slice(0, Math.min(safeCount, totalEligible))
+        .map((r) => r.participantId);
+    }
+
+    const res = await startStageFirstRound({
+      tournamentId,
+      stage: nextStage,
+      orderedIds: qualifiedIds,
     });
 
-    if (rows.length > 0) {
-      await db.orm.public.Match.createAll(rows);
+    if (res.ok) {
+      return {
+        ...res,
+        advancedStage: true,
+        message: `Fase "${currentStage.name}" encerrada! ${res.message}`,
+      };
     }
-    return rows.length;
-  }
-
-  // ========================================================
-  // CASO 1: FASE ATUAL AINDA NÃO TEM NENHUMA PARTIDA (RODADA 1)
-  // ========================================================
-  if (stageMatches.length === 0) {
-    const seeded = await assignInitialSeeds(
-      tournamentId,
-      tournament.seedingMode,
-      activeParticipants
-    );
-    const orderedIds = seeded.map((p) => p.id);
-
-    return await startStageFirstRound(currentStage, orderedIds, persistMatches);
-  }
-
-  // ========================================================
-  // CASO 2: GERAR PRÓXIMA RODADA DENTRO DA FASE ATUAL
-  // ========================================================
-  const lastRound = Math.max(...stageMatches.map((m) => m.roundNumber));
+    return res;
+  };
 
   if (currentStage.format === "SWISS") {
-    const maxRounds =
+    const effectiveMaxRounds =
       currentStage.maxRounds ??
-      Math.max(1, Math.ceil(Math.log2(activeParticipants.length)));
+      computeRecommendedSwissRounds(activeStandings.length);
 
-    if (lastRound < maxRounds) {
-      const standings = computeStageStandings({
-        participants: activeParticipants,
-        nickByParticipantId,
-        stageMatches,
-        tiebreakerRules: tournament.tiebreakerRules,
-      });
-      const pairs = buildSwissNextRound(standings, stageMatches);
-      const created = await persistMatches(
-        currentStage,
-        lastRound + 1,
-        "SWISS",
-        pairs,
-        null
-      );
-      return {
-        ok: true as const,
-        message: `Rodada ${lastRound + 1} do Suíço gerada (${created} confronto(s)).`,
-      };
+    if (maxRound >= effectiveMaxRounds) {
+      return await transitionToNextStage();
     }
-  } else if (currentStage.format === "ROUND_ROBIN") {
-    // Descobre os grupos existentes a partir da R1
-    const groupNumbers = [
-      ...new Set(
-        stageMatches
-          .map((m) => m.groupNumber)
-          .filter((g): g is number => g !== null)
-      ),
-    ].sort((a, b) => a - b);
 
-    let createdTotal = 0;
+    const orderedIds = activeStandings.map((r) => r.participantId);
+    const pairs = buildSwissPairs(orderedIds, stageMatches);
+
+    await db.orm.public.Match.createAll(
+      pairs.map(([a, b]) => ({
+        tournamentId,
+        stageId: currentStage.id,
+        roundNumber: nextRound,
+        groupNumber: null,
+        bracketSide: "SWISS" as const,
+        participantAId: a,
+        participantBId: b,
+        scoreA: 0,
+        scoreB: 0,
+        winnerId: b === null ? a : null,
+        status: b === null ? ("BYE" as const) : ("SCHEDULED" as const),
+        resolution: b === null ? ("BYE" as const) : ("NORMAL" as const),
+        startsAt: now,
+        deadlineAt,
+      }))
+    );
+
+    return {
+      ok: true,
+      generatedRound: nextRound,
+      message: `Rodada ${nextRound} de ${effectiveMaxRounds} da fase "${currentStage.name}" gerada!`,
+    };
+  }
+
+  if (currentStage.format === "ROUND_ROBIN") {
+    if (currentStage.releaseAllRoundsAtOnce) {
+      return await transitionToNextStage();
+    }
+
+    const groupNumbers = [
+      ...new Set(stageMatches.map((m) => m.groupNumber)),
+    ].sort((a, b) => (a ?? 0) - (b ?? 0));
+
+    const toCreate: NewMatchInput[] = [];
+
     for (const gNum of groupNumbers) {
       const gMatches = stageMatches.filter((m) => m.groupNumber === gNum);
-      const memberSet = new Set<string>();
-      for (const m of gMatches) {
-        if (m.participantAId) memberSet.add(m.participantAId);
-        if (m.participantBId) memberSet.add(m.participantBId);
+      const gIds: string[] = [];
+      const seen = new Set<string>();
+      for (const m of gMatches.filter((x) => x.roundNumber === 1)) {
+        if (m.participantAId && !seen.has(m.participantAId)) {
+          seen.add(m.participantAId);
+          gIds.push(m.participantAId);
+        }
+        if (m.participantBId && !seen.has(m.participantBId)) {
+          seen.add(m.participantBId);
+          gIds.push(m.participantBId);
+        }
       }
-      const schedule = buildRoundRobinSchedule(Array.from(memberSet));
-      const nextRoundIdx = lastRound; // 0-based index para rodada (lastRound + 1)
-      if (nextRoundIdx < schedule.length) {
-        createdTotal += await persistMatches(
-          currentStage,
-          lastRound + 1,
-          "GROUP",
-          schedule[nextRoundIdx],
-          gNum
-        );
+
+      const schedule = buildRoundRobinSchedule(gIds);
+      const nextRoundPairs = schedule[nextRound - 1];
+      if (!nextRoundPairs) continue;
+
+      for (const [a, b] of nextRoundPairs) {
+        if (!a) continue;
+        const aDq = disqualifiedIds.has(a);
+        const bDq = b ? disqualifiedIds.has(b) : false;
+
+        if (b && (aDq || bDq)) {
+          if (aDq && bDq) continue;
+          const winnerId = aDq ? b : a;
+          toCreate.push({
+            tournamentId,
+            stageId: currentStage.id,
+            roundNumber: nextRound,
+            groupNumber: gNum,
+            bracketSide: "GROUP",
+            participantAId: a,
+            participantBId: b,
+            scoreA: 0,
+            scoreB: 0,
+            winnerId,
+            status: "BYE",
+            resolution: "DISQUALIFICATION",
+            startsAt: now,
+            deadlineAt,
+          });
+          continue;
+        }
+
+        toCreate.push({
+          tournamentId,
+          stageId: currentStage.id,
+          roundNumber: nextRound,
+          groupNumber: gNum,
+          bracketSide: "GROUP",
+          participantAId: a,
+          participantBId: b,
+          scoreA: 0,
+          scoreB: 0,
+          winnerId: b === null ? a : null,
+          status: b === null ? "BYE" : "SCHEDULED",
+          resolution: b === null ? "BYE" : "NORMAL",
+          startsAt: now,
+          deadlineAt,
+        });
       }
     }
 
-    if (createdTotal > 0) {
-      return {
-        ok: true as const,
-        message: `Rodada ${lastRound + 1} dos grupos gerada (${createdTotal} confronto(s)).`,
-      };
+    if (toCreate.length === 0) {
+      return await transitionToNextStage();
     }
-  } else if (currentStage.format === "SINGLE_ELIMINATION") {
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: nextRound,
+      message: `Rodada ${nextRound} da fase "${currentStage.name}" gerada!`,
+    };
+  }
+
+  if (currentStage.format === "SINGLE_ELIMINATION") {
     const lastRoundMatches = stageMatches.filter(
-      (m) => m.roundNumber === lastRound
+      (m) => m.roundNumber === maxRound
     );
     const winners = lastRoundMatches
       .map((m) => m.winnerId)
-      .filter((id): id is string => Boolean(id));
+      .filter((id): id is string => id !== null && !disqualifiedIds.has(id));
 
-    if (winners.length >= 2) {
-      const pairs: Array<[string, string | null]> = [];
-      for (let i = 0; i < winners.length; i += 2) {
-        pairs.push([winners[i], winners[i + 1] ?? null]);
-      }
-      const created = await persistMatches(
-        currentStage,
-        lastRound + 1,
-        "WINNERS",
-        pairs,
-        null
-      );
-      return {
-        ok: true as const,
-        message: `Rodada ${lastRound + 1} do Mata-Mata gerada (${created} confronto(s)).`,
-      };
-    }
-  } else if (
-    currentStage.format === "DOUBLE_ELIMINATION" ||
-    currentStage.format === "DOUBLE_ELIM_GROUPS"
-  ) {
-    const groupNumbers: Array<number | null> =
-      currentStage.format === "DOUBLE_ELIM_GROUPS"
-        ? [
-            ...new Set(
-              stageMatches
-                .map((m) => m.groupNumber)
-                .filter((g): g is number => g !== null)
-            ),
-          ].sort((a, b) => a - b)
-        : [null];
-
-    let createdTotal = 0;
-
-    for (const gNum of groupNumbers) {
-      const gMatches = stageMatches.filter((m) => m.groupNumber === gNum);
-      const lossesById: Record<string, number> = {};
-      const memberSet = new Set<string>();
-
-      for (const m of gMatches) {
-        if (m.participantAId) memberSet.add(m.participantAId);
-        if (m.participantBId) memberSet.add(m.participantBId);
-        if (m.status === "COMPLETED" && m.participantAId && m.participantBId && m.winnerId) {
-          const loserId =
-            m.winnerId === m.participantAId ? m.participantBId : m.participantAId;
-          lossesById[loserId] = (lossesById[loserId] ?? 0) + 1;
-        }
-      }
-
-      const alive = Array.from(memberSet).filter((id) => (lossesById[id] ?? 0) < 2);
-      const zeroLoss = alive.filter((id) => (lossesById[id] ?? 0) === 0);
-      const oneLoss = alive.filter((id) => (lossesById[id] ?? 0) === 1);
-
-      // Em Grupos Play! Pokémon, o grupo encerra quando sobram apenas os classificados
-      const targetSurvivors =
-        currentStage.format === "DOUBLE_ELIM_GROUPS" && currentStage.advanceCount
-          ? currentStage.advanceCount
-          : 1;
-
-      if (alive.length <= targetSurvivors) continue;
-
-      if (zeroLoss.length === 1 && oneLoss.length === 1 && targetSurvivors === 1) {
-        // Grand Final (ou Reset caso o da Losers tenha vencido a 1ª Grand Final)
-        createdTotal += await persistMatches(
-          currentStage,
-          lastRound + 1,
-          "GRAND_FINAL",
-          [[zeroLoss[0], oneLoss[0]]],
-          gNum
-        );
-      } else {
-        if (zeroLoss.length >= 2) {
-          const wPairs: Array<[string, string | null]> = [];
-          for (let i = 0; i < zeroLoss.length; i += 2) {
-            wPairs.push([zeroLoss[i], zeroLoss[i + 1] ?? null]);
-          }
-          createdTotal += await persistMatches(
-            currentStage,
-            lastRound + 1,
-            "WINNERS",
-            wPairs,
-            gNum
-          );
-        }
-        if (oneLoss.length >= 2) {
-          const lPairs: Array<[string, string | null]> = [];
-          for (let i = 0; i < oneLoss.length; i += 2) {
-            lPairs.push([oneLoss[i], oneLoss[i + 1] ?? null]);
-          }
-          createdTotal += await persistMatches(
-            currentStage,
-            lastRound + 1,
-            "LOSERS",
-            lPairs,
-            gNum
-          );
-        }
-      }
+    if (winners.length <= 1) {
+      return await transitionToNextStage();
     }
 
-    if (createdTotal > 0) {
-      return {
-        ok: true as const,
-        message: `Rodada ${lastRound + 1} da Dupla Eliminação gerada (${createdTotal} confronto(s)).`,
-      };
-    }
-  }
-
-  // ========================================================
-  // CASO 3: FASE ATUAL ENCERRADA → AVANÇAR PARA A PRÓXIMA FASE
-  // ========================================================
-  const nextStage = stages[currentStageIndex + 1];
-  if (!nextStage) {
-    return {
-      ok: false as const,
-      stageFinished: true,
-      error:
-        "Todas as rodadas da fase final foram concluídas! Você já pode clicar em 'Finalizar e Premiar'.",
-    };
-  }
-
-  const advCount = currentStage.advanceCount ?? 4;
-  let qualifiedIds: string[] = [];
-
-  if (
-    currentStage.advanceScope === "PER_GROUP" &&
-    (currentStage.format === "ROUND_ROBIN" ||
-      currentStage.format === "DOUBLE_ELIM_GROUPS")
-  ) {
-    const groupNumbers = [
-      ...new Set(
-        stageMatches
-          .map((m) => m.groupNumber)
-          .filter((g): g is number => g !== null)
-      ),
-    ].sort((a, b) => a - b);
-
-    const qualifiedByGroup: string[][] = [];
-    for (const gNum of groupNumbers) {
-      const gStandings = computeStageStandings({
-        participants: activeParticipants,
-        nickByParticipantId,
-        stageMatches,
-        tiebreakerRules: tournament.tiebreakerRules,
-        filterGroupNumber: gNum,
+    const toCreate: NewMatchInput[] = [];
+    for (let i = 0; i < winners.length; i += 2) {
+      const a = winners[i];
+      const b = winners[i + 1] ?? null;
+      toCreate.push({
+        tournamentId,
+        stageId: currentStage.id,
+        roundNumber: nextRound,
+        groupNumber: null,
+        bracketSide: "WINNERS",
+        participantAId: a,
+        participantBId: b,
+        scoreA: 0,
+        scoreB: 0,
+        winnerId: b === null ? a : null,
+        status: b === null ? "BYE" : "SCHEDULED",
+        resolution: b === null ? "BYE" : "NORMAL",
+        startsAt: now,
+        deadlineAt,
       });
-      qualifiedByGroup.push(
-        gStandings.slice(0, advCount).map((s) => s.participantId)
-      );
     }
 
-    qualifiedIds = buildCrossGroupSeeding(qualifiedByGroup);
-  } else {
-    const overallStandings = computeStageStandings({
-      participants: activeParticipants,
-      nickByParticipantId,
-      stageMatches,
-      tiebreakerRules: tournament.tiebreakerRules,
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: nextRound,
+      message: `Rodada ${nextRound} da fase "${currentStage.name}" gerada!`,
+    };
+  }
+
+  const isGroupedDoubleElim = currentStage.format === "DOUBLE_ELIM_GROUPS";
+  const groupKeys = isGroupedDoubleElim
+    ? [...new Set(stageMatches.map((m) => m.groupNumber))].sort(
+        (a, b) => (a ?? 0) - (b ?? 0)
+      )
+    : [null];
+
+  const stopAtSurvivors =
+    isGroupedDoubleElim &&
+    currentStage.advanceScope === "PER_GROUP" &&
+    currentStage.advanceCount
+      ? Math.max(1, currentStage.advanceCount)
+      : 1;
+
+  const toCreate: NewMatchInput[] = [];
+  for (const gKey of groupKeys) {
+    const gMatches = isGroupedDoubleElim
+      ? stageMatches.filter((m) => m.groupNumber === gKey)
+      : stageMatches;
+
+    const { matches } = buildNextDoubleElimMatches({
+      tournamentId,
+      stageId: currentStage.id,
+      nextRound,
+      groupNumber: gKey,
+      groupMatches: gMatches,
+      disqualifiedIds,
+      stopAtSurvivors,
+      now,
+      deadlineAt,
     });
-    qualifiedIds = overallStandings
-      .slice(0, advCount)
-      .map((s) => s.participantId);
+
+    toCreate.push(...matches);
   }
 
-  if (qualifiedIds.length < 2) {
-    return {
-      ok: false as const,
-      error: "Participantes classificados insuficientes para iniciar a próxima fase.",
-    };
+  if (toCreate.length === 0) {
+    return await transitionToNextStage();
   }
 
-  return await startStageFirstRound(nextStage, qualifiedIds, persistMatches);
-}
-
-async function startStageFirstRound(
-  stage: {
-    id: string;
-    name: string;
-    format: string;
-    playersPerGroup: number | null;
-    releaseAllRoundsAtOnce: boolean;
-    durationMinutes: number;
-  },
-  orderedIds: string[],
-  persistMatches: (
-    stage: { id: string; durationMinutes: number },
-    roundNumber: number,
-    bracketSide: "WINNERS" | "LOSERS" | "GRAND_FINAL" | "GROUP" | "SWISS",
-    pairs: Array<[string, string | null]>,
-    groupNumber: number | null
-  ) => Promise<number>
-) {
-  if (stage.format === "ROUND_ROBIN") {
-    const groups = distributeIntoGroups(orderedIds, stage.playersPerGroup ?? 4);
-    await db.orm.public.TournamentStage
-      .where({ id: stage.id })
-      .updateFirst({ groupCount: groups.length });
-
-    let totalMatches = 0;
-    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
-      const schedule = buildRoundRobinSchedule(groups[gIdx]);
-      const roundsToCreate = stage.releaseAllRoundsAtOnce
-        ? schedule.length
-        : 1;
-
-      for (let r = 0; r < roundsToCreate; r++) {
-        totalMatches += await persistMatches(
-          stage,
-          r + 1,
-          "GROUP",
-          schedule[r],
-          gIdx + 1
-        );
-      }
-    }
-
-    return {
-      ok: true as const,
-      message: `${stage.name} iniciada: ${groups.length} grupo(s) e ${totalMatches} confronto(s) gerados.`,
-    };
-  }
-
-  if (stage.format === "DOUBLE_ELIM_GROUPS") {
-    const groups = distributeIntoGroups(orderedIds, stage.playersPerGroup ?? 8);
-    await db.orm.public.TournamentStage
-      .where({ id: stage.id })
-      .updateFirst({ groupCount: groups.length });
-
-    let totalMatches = 0;
-    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
-      const r1Pairs = buildEliminationFirstRound(groups[gIdx]);
-      totalMatches += await persistMatches(
-        stage,
-        1,
-        "WINNERS",
-        r1Pairs,
-        gIdx + 1
-      );
-    }
-
-    return {
-      ok: true as const,
-      message: `${stage.name} iniciada: ${groups.length} grupo(s) Play! Pokémon e ${totalMatches} confronto(s).`,
-    };
-  }
-
-  if (
-    stage.format === "SINGLE_ELIMINATION" ||
-    stage.format === "DOUBLE_ELIMINATION"
-  ) {
-    const pairs = buildEliminationFirstRound(orderedIds);
-    const created = await persistMatches(stage, 1, "WINNERS", pairs, null);
-    return {
-      ok: true as const,
-      message: `${stage.name} iniciada (${created} confronto(s) na Rodada 1).`,
-    };
-  }
-
-  // SWISS (Rodada 1: 1ª metade vs 2ª metade ou adjacentes por seed)
-  const pairs: Array<[string, string | null]> = [];
-  const list = [...orderedIds];
-  if (list.length % 2 !== 0) {
-    const byeId = list.pop()!;
-    pairs.push([byeId, null]);
-  }
-  const half = list.length / 2;
-  for (let i = 0; i < half; i++) {
-    pairs.push([list[i], list[i + half]]);
-  }
-
-  const created = await persistMatches(stage, 1, "SWISS", pairs, null);
+  await db.orm.public.Match.createAll(toCreate);
   return {
-    ok: true as const,
-    message: `${stage.name} iniciada: Rodada 1 do Suíço (${created} confronto(s)).`,
+    ok: true,
+    generatedRound: nextRound,
+    message: `Rodada ${nextRound} da fase "${currentStage.name}" gerada!`,
   };
 }

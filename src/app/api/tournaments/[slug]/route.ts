@@ -233,11 +233,14 @@ export async function PATCH(
 
     const updateData: Record<string, unknown> = {};
     const now = new Date();
+    const isStartingNow =
+      parsed.data.status === "IN_PROGRESS" &&
+      tournament.status !== "IN_PROGRESS";
 
     if (parsed.data.status) {
       updateData.status = parsed.data.status;
 
-      if (parsed.data.status === "IN_PROGRESS") {
+      if (isStartingNow) {
         const countParticipants = await db.orm.public.Participant
           .where({ tournamentId: tournament.id })
           .all();
@@ -330,20 +333,22 @@ export async function PATCH(
       .where({ id: tournament.id })
       .updateFirst(updateData);
 
-    if (parsed.data.status === "COMPLETED" && tournament.leagueId) {
-      await recalculateLeagueStandings(tournament.leagueId);
+    const effectiveLeagueId =
+      parsed.data.leagueId !== undefined
+        ? parsed.data.leagueId
+        : tournament.leagueId;
+
+    if (parsed.data.status === "COMPLETED" && effectiveLeagueId) {
+      await recalculateLeagueStandings(effectiveLeagueId);
     }
 
-    if (parsed.data.status === "IN_PROGRESS") {
-    if (tournament.leagueId) {
-        await snapshotLeagueRanksForTournament(tournament.id, tournament.leagueId);
-    }
-    await generateNextRoundOrStage(tournament.id);
-    }
-
-    // Gera automaticamente os grupos/Rodada 1 ao iniciar o torneio
-    if (parsed.data.status === "IN_PROGRESS") {
-      await generateNextRoundOrStage(tournament.id);
+    if (isStartingNow) {
+      if (effectiveLeagueId) {
+        await snapshotLeagueRanksForTournament(tournament.id, effectiveLeagueId);
+      }
+      await generateNextRoundOrStage(tournament.id, {
+        actorUserId: session.user.id,
+      });
     }
 
     await db.orm.public.AuditLog.create({
