@@ -85,7 +85,7 @@ export default function MyShowSixTeamsPage() {
     try {
       const [catRes, teamsRes] = await Promise.all([
         fetch("/api/catalog"),
-        fetch("/api/saved-teams"),
+        fetch("/api/teams"),
       ]);
 
       if (catRes.ok) {
@@ -185,8 +185,8 @@ export default function MyShowSixTeamsPage() {
 
     const isCreating = editorMode === "new";
     const endpoint = isCreating
-      ? "/api/saved-teams"
-      : `/api/saved-teams/${editorMode}`;
+      ? "/api/teams"
+      : `/api/teams/${editorMode}`;
 
     const res = await fetch(endpoint, {
       method: isCreating ? "POST" : "PUT",
@@ -221,7 +221,7 @@ export default function MyShowSixTeamsPage() {
     const confirmed = window.confirm(`Excluir o time "${team.name}"?`);
     if (!confirmed) return;
 
-    const res = await fetch(`/api/saved-teams/${team.id}`, {
+    const res = await fetch(`/api/teams/${team.id}`, {
       method: "DELETE",
     });
 
@@ -256,7 +256,7 @@ export default function MyShowSixTeamsPage() {
             >
               ← Voltar para Table One
             </Link>
-            <h1 className="mt-1 text-2xl font-bold">Meus Times Show 6</h1>
+            <h1 className="mt-1 text-2xl font-bold">Meus Times</h1>
             <p className="text-sm text-zinc-400">
               Monte e salve seus times para usar rapidamente nos torneios.
             </p>

@@ -33,7 +33,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(result);
   } catch (err) {
-    console.error("Erro em /api/show-six/validate:", err);
+    console.error("Erro em /api/teams/validate:", err);
     return NextResponse.json(
       { ok: false, errors: ["Erro interno ao validar o time Show 6."] },
       { status: 500 }

@@ -6,7 +6,7 @@ import { validateShowSixTeam } from "@/lib/show-six";
 import {
   getSavedTeamLockInfo,
   replaceShowSixEntryPokemon,
-} from "@/lib/saved-teams";
+} from "@/lib/teams";
 import { BATTLE_FORMATS, VALID_CUP_TAG_SET, getFormatMegaRules } from "@/lib/battle-formats";
 
 const updateSavedTeamSchema = z.object({
@@ -139,7 +139,7 @@ export async function PUT(
       },
     });
   } catch (err) {
-    console.error("Erro em PUT /api/saved-teams/[id]:", err);
+    console.error("Erro em PUT /api/teams/[id]:", err);
     return NextResponse.json(
       { errors: ["Erro interno ao atualizar o time."] },
       { status: 500 }
@@ -187,7 +187,7 @@ export async function DELETE(
 
     return NextResponse.json({ ok: true });
   } catch (err) {
-    console.error("Erro em DELETE /api/saved-teams/[id]:", err);
+    console.error("Erro em DELETE /api/teams/[id]:", err);
     return NextResponse.json(
       { error: "Erro interno ao excluir o time." },
       { status: 500 }

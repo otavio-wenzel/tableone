@@ -1,114 +1,111 @@
 import { db } from "@/prisma/db";
+import type { ResolvedShowSixSlot } from "@/lib/show-six";
 
-export interface SquadMembership {
-  id: string;
-  role: "MASTER" | "ADMIN" | "MEMBER";
-  isCaptain: boolean;
+export interface TeamLockInfo {
+  isLocked: boolean;
+  lockedByTournaments: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    status: string;
+  }>;
+  openEntriesToSync: Array<{
+    entryId: string;
+    tournamentId: string;
+    tournamentName: string;
+    allowMegas: boolean;
+    maxMegasPerTeam: number;
+  }>;
 }
 
-export async function getSquadMembership(
-  teamId: string,
-  playerId: string
-): Promise<SquadMembership | null> {
-  const row = await db.orm.public.TeamMember
-    .where({ teamId, playerId, status: "ACCEPTED" })
-    .first();
+export async function getSavedTeamLockInfo(
+  savedShowSixId: string
+): Promise<TeamLockInfo> {
+  const entries = await db.orm.public.ShowSixEntry
+    .where({ savedShowSixId })
+    .all();
 
-  if (!row) return null;
+  if (entries.length === 0) {
+    return {
+      isLocked: false,
+      lockedByTournaments: [],
+      openEntriesToSync: [],
+    };
+  }
+
+  const tournamentIds = [...new Set(entries.map((e) => e.tournamentId))];
+  const tournaments = await db.orm.public.Tournament
+    .where((t) => t.id.in(tournamentIds))
+    .all();
+
+  const tournamentMap = new Map(tournaments.map((t) => [t.id, t]));
+
+  const lockedByMap = new Map<
+    string,
+    { id: string; name: string; slug: string; status: string }
+  >();
+  const openEntriesToSync: TeamLockInfo["openEntriesToSync"] = [];
+
+  for (const entry of entries) {
+    const t = tournamentMap.get(entry.tournamentId);
+    if (!t || t.deletedAt) continue;
+
+    // Torneio encerrado ou cancelado nunca trava o time salvo (histórico fica preservado no snapshot)
+    if (t.status === "COMPLETED" || t.status === "CANCELLED") {
+      continue;
+    }
+
+    const isFixedAndActive =
+      t.status === "IN_PROGRESS" && t.showSixLockPolicy === "FIXED_TOURNAMENT";
+    const isExplicitlyLocked = entry.lockedAt !== null;
+
+    if (isFixedAndActive || isExplicitlyLocked) {
+      lockedByMap.set(t.id, {
+        id: t.id,
+        name: t.name,
+        slug: t.slug,
+        status: t.status,
+      });
+    } else if (t.status === "DRAFT" || t.status === "REGISTRATION_OPEN") {
+      openEntriesToSync.push({
+        entryId: entry.id,
+        tournamentId: t.id,
+        tournamentName: t.name,
+        allowMegas: t.allowMegas,
+        maxMegasPerTeam: t.maxMegasPerTeam,
+      });
+    }
+  }
+
+  const lockedByTournaments = Array.from(lockedByMap.values());
+
   return {
-    id: row.id,
-    role: row.role,
-    isCaptain: row.isCaptain,
+    isLocked: lockedByTournaments.length > 0,
+    lockedByTournaments,
+    openEntriesToSync,
   };
 }
 
-/** Pode administrar o esquadrão no Modo Organização (convidar, remover membros, etc.) */
-export function isSquadAdmin(m: SquadMembership | null): boolean {
-  return Boolean(m && (m.role === "MASTER" || m.role === "ADMIN"));
-}
-
-/** Pode inscrever o esquadrão em torneios e escalar mesas */
-export function canManageSquadCompetition(m: SquadMembership | null): boolean {
-  return Boolean(
-    m && (m.isCaptain || m.role === "MASTER" || m.role === "ADMIN")
-  );
-}
-
 /**
- * Recalcula o placar do confronto de equipes (Match) a partir das SubMatches concluídas.
- * Quando todas as mesas são finalizadas, fecha o Match automaticamente (ou marca vencedor por maioria).
+ * Replica os 6 Pokémon validados para um ShowSixEntry de torneio ainda aberto.
  */
-export async function recalculateTeamMatchFromSubMatches(matchId: string) {
-  const match = await db.orm.public.Match.where({ id: matchId }).first();
-  if (!match || !match.participantAId || !match.participantBId) return null;
+export async function replaceShowSixEntryPokemon(
+  showSixEntryId: string,
+  slots: ResolvedShowSixSlot[]
+) {
+  await db.orm.public.ShowSixPokemon.where({ showSixEntryId }).deleteAll();
 
-  const [subMatches, rosterA, rosterB] = await Promise.all([
-    db.orm.public.SubMatch.where({ matchId }).all(),
-    db.orm.public.TournamentRoster
-      .where({ participantId: match.participantAId })
-      .all(),
-    db.orm.public.TournamentRoster
-      .where({ participantId: match.participantBId })
-      .all(),
-  ]);
-
-  if (subMatches.length === 0) return null;
-
-  const rosterAIds = new Set(rosterA.map((r) => r.playerId));
-  const rosterBIds = new Set(rosterB.map((r) => r.playerId));
-
-  let winsA = 0;
-  let winsB = 0;
-  let completedCount = 0;
-  let hasDisputed = false;
-
-  for (const sm of subMatches) {
-    if (sm.status === "DISPUTED") hasDisputed = true;
-    if (sm.status === "COMPLETED" && sm.winnerPlayerId) {
-      completedCount++;
-      if (
-        sm.winnerPlayerId === sm.playerAId ||
-        rosterAIds.has(sm.winnerPlayerId)
-      ) {
-        winsA++;
-      } else if (
-        sm.winnerPlayerId === sm.playerBId ||
-        rosterBIds.has(sm.winnerPlayerId)
-      ) {
-        winsB++;
-      }
-    }
-  }
-
-  const allFinished = completedCount === subMatches.length;
-  let nextStatus: "SCHEDULED" | "IN_PROGRESS" | "DISPUTED" | "COMPLETED" =
-    completedCount > 0 ? "IN_PROGRESS" : "SCHEDULED";
-  let winnerId: string | null = null;
-
-  if (hasDisputed) {
-    nextStatus = "DISPUTED";
-  } else if (allFinished) {
-    if (winsA > winsB) {
-      winnerId = match.participantAId;
-      nextStatus = "COMPLETED";
-    } else if (winsB > winsA) {
-      winnerId = match.participantBId;
-      nextStatus = "COMPLETED";
-    } else {
-      // Empate nas mesas (ex.: 3x3 em 6x6) → aguarda critério/desempate do admin
-      nextStatus = "DISPUTED";
-    }
-  }
-
-  await db.orm.public.Match
-    .where({ id: match.id })
-    .updateFirst({
-      scoreA: winsA,
-      scoreB: winsB,
-      winnerId,
-      status: nextStatus,
-      version: match.version + 1,
-    });
-
-  return { scoreA: winsA, scoreB: winsB, winnerId, status: nextStatus };
+  await db.orm.public.ShowSixPokemon.createAll(
+    slots.map((s) => ({
+      showSixEntryId,
+      slot: s.slot,
+      speciesId: s.speciesId,
+      isShadow: s.isShadow,
+      fastMoveId: s.fastMoveId,
+      chargedMove1Id: s.chargedMove1Id,
+      chargedMove2Id: s.chargedMove2Id,
+      chargedMove3Id: s.chargedMove3Id,
+      movesetKey: s.movesetKey,
+    }))
+  );
 }

@@ -4,7 +4,7 @@ import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { validateBestOfScore } from "@/lib/bracket-engine";
-import { recalculateTeamMatchFromSubMatches } from "@/lib/teams";
+import { recalculateTeamMatchFromSubMatches } from "@/lib/squads";
 
 const reportSubMatchSchema = z.object({
   scoreA: z.number().int().min(0).max(7),

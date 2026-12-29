@@ -9,7 +9,7 @@ import { AccountModeProvider, useAccountMode } from "./AccountModeContext";
 const USER_NAV_ITEMS = [
   { href: "/tournaments", label: "Torneios", icon: "trophy" },
   { href: "/leagues", label: "Ligas", icon: "crown" },
-  { href: "/show-six", label: "Show 6", icon: "grid" },
+  { href: "/teams", label: "Times", icon: "grid" },
   { href: "/squads", label: "Esquadrões", icon: "shield" },
   { href: "/metagame", label: "Meta", icon: "chart" },
 ] as const;

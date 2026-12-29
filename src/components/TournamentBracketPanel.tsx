@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CatalogMove, CatalogSpecies } from "./ShowSixBuilder";
 import { ShowSixTeamCard, type TeamCardSlot } from "./ShowSixTeamCard";
 import { STAGE_FORMAT_LABELS } from "@/lib/tournament-constants";
-import { TeamSubMatchPanel } from "./TeamSubMatchPanel";
+import { SquadSubMatchPanel } from "./SquadSubMatchPanel";
 
 interface MatchParty {
   id: string;
@@ -517,7 +517,8 @@ export function TournamentBracketPanel({
                       {tournamentMode === "TEAM" &&
                         m.participantA &&
                         m.participantB && (
-                          <TeamSubMatchPanel
+                          <SquadSubMatchPanel
+                            isAdmin={isAdmin}
                             slug={slug}
                             matchId={m.id}
                             tournamentStatus={tournamentStatus}

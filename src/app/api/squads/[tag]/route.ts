@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
-import { getSquadMembership, isSquadAdmin } from "@/lib/teams";
+import { getSquadMembership, isSquadAdmin } from "@/lib/squads";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
 
 const teamActionSchema = z.discriminatedUnion("action", [
@@ -191,7 +191,7 @@ export async function GET(
       history,
     });
   } catch (err) {
-    console.error("Erro em GET /api/teams/[tag]:", err);
+    console.error("Erro em GET /api/squads/[tag]:", err);
     return NextResponse.json(
       { error: "Erro ao carregar esquadrão." },
       { status: 500 }
@@ -666,7 +666,7 @@ export async function POST(
       message: "Membro/convite removido.",
     });
   } catch (err) {
-    console.error("Erro em POST /api/teams/[tag]:", err);
+    console.error("Erro em POST /api/squads/[tag]:", err);
     return NextResponse.json(
       { error: "Erro interno ao atualizar esquadrão." },
       { status: 500 }

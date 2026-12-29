@@ -55,7 +55,7 @@ function OrgSquadManageContent() {
   const loadSquad = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/teams/${encodeURIComponent(tag)}`);
+      const res = await fetch(`/api/squads/${encodeURIComponent(tag)}`);
       if (!res.ok) {
         setData(null);
         return;
@@ -73,7 +73,7 @@ function OrgSquadManageContent() {
   async function sendOrgAction(payload: Record<string, unknown>) {
     setBusy(true);
     try {
-      const res = await fetch(`/api/teams/${encodeURIComponent(tag)}`, {
+      const res = await fetch(`/api/squads/${encodeURIComponent(tag)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),

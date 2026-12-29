@@ -72,10 +72,10 @@ export default function HomePage() {
             Explorar & Criar Torneios →
           </Link>
           <Link
-            href="/show-six"
+            href="/teams"
             className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
           >
-            Meus Times Show 6 →
+            Meus Times →
           </Link>
           <Link
             href="/leagues"

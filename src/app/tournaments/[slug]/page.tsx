@@ -17,7 +17,7 @@ import {
 import { ShowSixTeamCard } from "@/components/ShowSixTeamCard";
 import { TournamentBracketPanel } from "@/components/TournamentBracketPanel";
 import { TournamentChatPanel } from "@/components/TournamentChatPanel";
-import { TeamTournamentSignup } from "@/components/TeamTournamentSignup";
+import { SquadTournamentSignup } from "@/components/SquadTournamentSignup";
 import { AwardBadge } from "@/components/AwardBadge";
 import { ActionToast, type ToastMessage } from "@/components/ActionToast";
 import { OrgContextButton } from "@/components/OrgContextButton";
@@ -140,7 +140,7 @@ function TournamentDetailContent() {
       const [tRes, cRes, sRes] = await Promise.all([
         fetch(`/api/tournaments/${slug}`),
         fetch("/api/catalog"),
-        fetch("/api/saved-teams"),
+        fetch("/api/teams"),
       ]);
 
       if (tRes.ok) {
@@ -415,7 +415,7 @@ function TournamentDetailContent() {
                   para se inscrever neste torneio.
                 </p>
               ) : tournament.mode === "TEAM" ? (
-                <TeamTournamentSignup
+                <SquadTournamentSignup
                   slug={tournament.slug}
                   minRoster={tournament.teamMatchSize ?? 1}
                   maxRoster={tournament.teamMaxRosterSize ?? 10}

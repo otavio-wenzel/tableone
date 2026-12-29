@@ -392,7 +392,7 @@ export function ShowSixBuilder({
         return;
       }
 
-      const res = await fetch("/api/show-six/validate", {
+      const res = await fetch("/api/teams/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -33,19 +33,21 @@ interface SubMatchResponse {
   subMatches: SubMatchRow[];
 }
 
-interface TeamSubMatchPanelProps {
+interface SquadSubMatchPanelProps {
   slug: string;
   matchId: string;
   tournamentStatus: string;
+  isAdmin?: boolean;
   onUpdated: () => void;
 }
 
-export function TeamSubMatchPanel({
+export function SquadSubMatchPanel({
   slug,
   matchId,
   tournamentStatus,
+  isAdmin,
   onUpdated,
-}: TeamSubMatchPanelProps) {
+}: SquadSubMatchPanelProps) {
   const [data, setData] = useState<SubMatchResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -185,6 +187,7 @@ export function TeamSubMatchPanel({
   if (!data) return null;
 
   const defaultWin = Math.floor(data.bestOf / 2) + 1;
+  const showAdminOverride = Boolean((isAdmin ?? data.isAdmin) && data.isAdmin);
 
   return (
     <div className="mt-3 border-t border-zinc-800 pt-3 space-y-3">
@@ -337,7 +340,7 @@ export function TeamSubMatchPanel({
                   <span className="text-[10px] text-zinc-400">{sm.status}</span>
                 </div>
 
-                {(canReport || (data.isAdmin && tournamentStatus === "IN_PROGRESS")) && (
+                {(canReport || (showAdminOverride && tournamentStatus === "IN_PROGRESS")) && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <input
                       type="number"
@@ -376,7 +379,7 @@ export function TeamSubMatchPanel({
                         Reportar
                       </button>
                     )}
-                    {data.isAdmin && (
+                    {showAdminOverride && (
                       <button
                         type="button"
                         disabled={busy}

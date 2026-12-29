@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
-import { getSquadMembership, canManageSquadCompetition } from "@/lib/teams";
+import { getSquadMembership, canManageSquadCompetition } from "@/lib/squads";
 import { type BattleFormatCode } from "@/lib/battle-formats";
 
 const setLineupSchema = z.discriminatedUnion("action", [

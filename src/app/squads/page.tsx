@@ -32,7 +32,7 @@ export default function SquadsPage() {
   const loadSquads = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/teams");
+      const res = await fetch("/api/squads")
       if (res.ok) {
         const json = await res.json();
         setSquads(json.teams ?? []);
@@ -50,7 +50,7 @@ export default function SquadsPage() {
   async function handleRespondInvite(squadTag: string, accept: boolean) {
     setBusyTag(squadTag);
     try {
-      const res = await fetch(`/api/teams/${encodeURIComponent(squadTag)}`, {
+      const res = await fetch(`/api/squads/${encodeURIComponent(squadTag)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "respond_invite", accept }),

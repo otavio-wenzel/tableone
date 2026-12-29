@@ -5,7 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
 import { validateShowSixTeam } from "@/lib/show-six";
 import { getTournamentAdminRole } from "@/lib/tournaments";
-import { getSquadMembership, canManageSquadCompetition } from "@/lib/teams";
+import { getSquadMembership, canManageSquadCompetition } from "@/lib/squads";
 import { ensureLeagueMembersForPlayers } from "@/lib/leagues";
 
 const selfSignupSchema = z.object({

@@ -2,133 +2,93 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
+import { validateShowSixTeam } from "@/lib/show-six";
+import { getSavedTeamLockInfo } from "@/lib/teams";
+import { BATTLE_FORMATS, VALID_CUP_TAG_SET, getFormatMegaRules } from "@/lib/battle-formats";
 
-const createTeamSchema = z.object({
+const createSavedTeamSchema = z.object({
   name: z
     .string()
     .trim()
-    .min(3, "O nome da equipe deve ter pelo menos 3 caracteres.")
-    .max(50, "O nome da equipe pode ter no máximo 50 caracteres."),
-  tag: z
-    .string()
-    .trim()
-    .min(2, "A TAG deve ter entre 2 e 5 caracteres.")
-    .max(5, "A TAG deve ter entre 2 e 5 caracteres.")
-    .regex(/^[a-zA-Z0-9]+$/, "Use apenas letras e números na TAG."),
-  logoUrl: z.string().url("Informe uma URL válida para o escudo.").nullable().optional(),
+    .min(2, "Dê um nome com pelo menos 2 caracteres ao time.")
+    .max(60, "O nome do time pode ter no máximo 60 caracteres."),
+  battleFormat: z.enum(BATTLE_FORMATS).default("GREAT"),
+  allowedTags: z.array(z.string()).max(30).default([]),
+  bannedTags: z.array(z.string()).max(30).default([]),
+  team: z.unknown(),
 });
 
-export async function GET(request: Request) {
+export async function GET() {
   try {
-    const url = new URL(request.url);
-    const captainOnly = url.searchParams.get("captain") === "1";
-
     const session = await getCurrentUser();
-    const [allTeams, allMembers] = await Promise.all([
-      db.orm.public.Team.all(),
-      db.orm.public.TeamMember.all(),
-    ]);
-
-    const activeTeams = allTeams.filter((t) => !t.deletedAt);
-    const teamById: Record<string, (typeof activeTeams)[number]> = {};
-    for (const t of activeTeams) teamById[t.id] = t;
-
-    const acceptedCountByTeam: Record<string, number> = {};
-    const myCaptainTeamIds = new Set<string>();
-    const pendingInvites: Array<{
-      inviteId: string;
-      teamId: string;
-      teamName: string;
-      teamTag: string;
-      joinedAt: Date;
-    }> = [];
-
-    for (const m of allMembers) {
-      if (m.status === "ACCEPTED") {
-        acceptedCountByTeam[m.teamId] =
-          (acceptedCountByTeam[m.teamId] ?? 0) + 1;
-        if (
-            session &&
-            m.playerId === session.player.id &&
-            (m.isCaptain || m.role === "MASTER" || m.role === "ADMIN")
-            ) {
-            myCaptainTeamIds.add(m.teamId);
-        }
-      } else if (
-        session &&
-        m.playerId === session.player.id &&
-        m.status === "PENDING"
-      ) {
-        const tm = teamById[m.teamId];
-        if (tm) {
-          pendingInvites.push({
-            inviteId: m.id,
-            teamId: tm.id,
-            teamName: tm.name,
-            teamTag: tm.tag,
-            joinedAt: m.joinedAt,
-          });
-        }
-      }
-    }
-
-    const filteredTeams = captainOnly
-      ? activeTeams.filter((t) => myCaptainTeamIds.has(t.id))
-      : activeTeams;
-
-    // Quando captain=1, inclui também a lista de membros aceitos para facilitar a inscrição no torneio
-    let membersByTeam: Record<
-      string,
-      Array<{
-        playerId: string;
-        displayNick: string;
-        role: string;
-        isCaptain: boolean;
-      }>
-    > = {};
-
-    if (captainOnly && filteredTeams.length > 0) {
-      const fIds = new Set(filteredTeams.map((t) => t.id));
-      const relevantMembers = allMembers.filter(
-        (m) => m.status === "ACCEPTED" && fIds.has(m.teamId)
+    if (!session) {
+      return NextResponse.json(
+        { error: "Faça login para acessar seus times salvos." },
+        { status: 401 }
       );
-      const pIds = [...new Set(relevantMembers.map((m) => m.playerId))];
-      const players =
-        pIds.length > 0
-          ? await db.orm.public.Player.where((p) => p.id.in(pIds)).all()
-          : [];
-      const nickById: Record<string, string> = {};
-      for (const pl of players) nickById[pl.id] = pl.displayNick;
-
-      for (const m of relevantMembers) {
-        if (!membersByTeam[m.teamId]) membersByTeam[m.teamId] = [];
-        membersByTeam[m.teamId].push({
-          playerId: m.playerId,
-          displayNick: nickById[m.playerId] ?? "Treinador",
-          role: m.role,
-          isCaptain: m.isCaptain,
-        });
-      }
     }
 
-    return NextResponse.json({
-      teams: filteredTeams
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .map((t) => ({
+    const teams = await db.orm.public.SavedShowSix
+      .where({ playerId: session.player.id })
+      .all();
+
+    if (teams.length === 0) {
+      return NextResponse.json({ teams: [] });
+    }
+
+    const teamIds = teams.map((t) => t.id);
+    const allSlots = await db.orm.public.SavedShowSixPokemon
+      .where((p) => p.savedShowSixId.in(teamIds))
+      .all();
+
+    const slotsByTeam = new Map<string, typeof allSlots>();
+    for (const slot of allSlots) {
+      const list = slotsByTeam.get(slot.savedShowSixId) ?? [];
+      list.push(slot);
+      slotsByTeam.set(slot.savedShowSixId, list);
+    }
+
+    const lockResults = await Promise.all(
+      teams.map(async (t) => [t.id, await getSavedTeamLockInfo(t.id)] as const)
+    );
+    const lockMap = new Map(lockResults);
+
+    const payload = teams
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+      .map((t) => {
+        const lock = lockMap.get(t.id);
+        const pokemon = (slotsByTeam.get(t.id) ?? [])
+          .sort((a, b) => a.slot - b.slot)
+          .map((p) => ({
+            slot: p.slot,
+            speciesId: p.speciesId,
+            isShadow: p.isShadow,
+            fastMoveId: p.fastMoveId,
+            chargedMove1Id: p.chargedMove1Id,
+            chargedMove2Id: p.chargedMove2Id,
+            chargedMove3Id: p.chargedMove3Id,
+            movesetKey: p.movesetKey,
+          }));
+
+        return {
           id: t.id,
           name: t.name,
-          tag: t.tag,
-          logoUrl: t.logoUrl,
-          memberCount: acceptedCountByTeam[t.id] ?? 0,
-          isMyCaptainTeam: myCaptainTeamIds.has(t.id),
-          members: captainOnly ? (membersByTeam[t.id] ?? []) : undefined,
-        })),
-      pendingInvites,
-    });
+          battleFormat: t.battleFormat,
+          createdAt: t.createdAt,
+          updatedAt: t.updatedAt,
+          isLocked: lock?.isLocked ?? false,
+          lockedByTournaments: lock?.lockedByTournaments ?? [],
+          pokemon,
+          allowedTags: [...t.allowedTags],
+          bannedTags: [...t.bannedTags],
+        };
+      });
+
+    return NextResponse.json({ teams: payload });
   } catch (err) {
     console.error("Erro em GET /api/teams:", err);
     return NextResponse.json(
-      { error: "Erro ao listar equipes." },
+      { error: "Erro ao listar times salvos." },
       { status: 500 }
     );
   }
@@ -139,59 +99,84 @@ export async function POST(request: Request) {
     const session = await getCurrentUser();
     if (!session) {
       return NextResponse.json(
-        { error: "Faça login para criar uma equipe." },
+        { error: "Faça login para salvar um time." },
         { status: 401 }
       );
     }
 
     const body = await request.json();
-    const parsed = createTeamSchema.safeParse(body);
+    const parsed = createSavedTeamSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Dados inválidos." },
+        { errors: [parsed.error.issues[0]?.message ?? "Dados inválidos."] },
         { status: 400 }
       );
     }
 
-    const upperTag = parsed.data.tag.toUpperCase();
-    const existing = await db.orm.public.Team.where({ tag: upperTag }).first();
-    if (existing) {
+    const allowedTags =
+      parsed.data.battleFormat === "LIMITED_CUP"
+        ? [...new Set(parsed.data.allowedTags.filter((t) => VALID_CUP_TAG_SET.has(t)))]
+        : [];
+    const bannedTags =
+      parsed.data.battleFormat === "LIMITED_CUP"
+        ? [...new Set(parsed.data.bannedTags.filter((t) => VALID_CUP_TAG_SET.has(t)))]
+        : [];
+
+    const megaRules = getFormatMegaRules(parsed.data.battleFormat, bannedTags);
+
+    const validation = await validateShowSixTeam(parsed.data.team, {
+      enforceSpeciesClause: true,
+      allowMegas: megaRules.allowMegas,
+      maxMegasPerTeam: megaRules.maxMegasPerTeam,
+      battleFormat: parsed.data.battleFormat,
+      allowedTags,
+      bannedTags,
+    });
+
+    if (!validation.ok) {
       return NextResponse.json(
-        { error: `A TAG [${upperTag}] já está em uso por outra equipe.` },
-        { status: 409 }
+        { errors: validation.errors },
+        { status: 422 }
       );
     }
 
-    const created = await db.orm.public.Team.create({
+    const created = await db.orm.public.SavedShowSix.create({
+      playerId: session.player.id,
       name: parsed.data.name,
-      tag: upperTag,
-      logoUrl: parsed.data.logoUrl ?? null,
+      battleFormat: parsed.data.battleFormat,
+      allowedTags,
+      bannedTags,
     });
 
-    await db.orm.public.TeamMember.create({
-        teamId: created.id,
-        playerId: session.player.id,
-        role: "MASTER",
-        isCaptain: true,
-        status: "ACCEPTED",
-    });
-
-    await db.orm.public.AuditLog.create({
-      actorUserId: session.user.id,
-      entityType: "TEAM",
-      entityId: created.id,
-      action: "CREATE_TEAM",
-      payload: { name: created.name, tag: created.tag },
-    });
+    await db.orm.public.SavedShowSixPokemon.createAll(
+      validation.data.map((s) => ({
+        savedShowSixId: created.id,
+        slot: s.slot,
+        speciesId: s.speciesId,
+        isShadow: s.isShadow,
+        fastMoveId: s.fastMoveId,
+        chargedMove1Id: s.chargedMove1Id,
+        chargedMove2Id: s.chargedMove2Id,
+        chargedMove3Id: s.chargedMove3Id,
+        movesetKey: s.movesetKey,
+      }))
+    );
 
     return NextResponse.json(
-      { team: { id: created.id, name: created.name, tag: created.tag } },
+      {
+        team: {
+          id: created.id,
+          name: created.name,
+          battleFormat: created.battleFormat,
+          pokemon: validation.data,
+        },
+      },
       { status: 201 }
     );
   } catch (err) {
     console.error("Erro em POST /api/teams:", err);
     return NextResponse.json(
-      { error: "Erro interno ao criar equipe." },
+      { errors: ["Erro interno ao salvar o time."] },
       { status: 500 }
     );
   }
