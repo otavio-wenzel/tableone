@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { slugifyName } from "@/lib/tournament-constants";
+import { isValidCountryInput, normalizeCountryCode } from "@/lib/countries";
 
 const createLeagueSchema = z.object({
   name: z
@@ -11,7 +12,13 @@ const createLeagueSchema = z.object({
     .min(3, "O nome da liga deve ter pelo menos 3 caracteres.")
     .max(80, "O nome da liga pode ter no máximo 80 caracteres."),
   description: z.string().trim().max(400).nullable().optional(),
-  countryCode: z.string().trim().max(2).nullable().optional(),
+  countryCode: z
+  .string()
+  .trim()
+  .max(10)
+  .nullable()
+  .optional()
+  .refine((v) => isValidCountryInput(v), "Selecione um país válido."),
   region: z.string().trim().max(60).nullable().optional(),
 });
 
@@ -113,9 +120,7 @@ export async function POST(request: Request) {
       name: parsed.data.name,
       slug,
       description: parsed.data.description || null,
-      countryCode: parsed.data.countryCode
-        ? parsed.data.countryCode.toUpperCase()
-        : null,
+      countryCode: normalizeCountryCode(parsed.data.countryCode) ?? null,
       region: parsed.data.region || null,
     });
 

@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { AwardBadge } from "@/components/AwardBadge";
+import { CountryBadge } from "@/components/CountryBadge";
 import { ActionToast, type ToastMessage } from "@/components/ActionToast";
 import { OrgContextButton } from "@/components/OrgContextButton";
 import type { BestAwardBadge } from "@/lib/awards-constants";
@@ -25,15 +26,17 @@ interface LeagueDetailData {
   viewer: {
     authenticated: boolean;
     adminRole: "MASTER" | "ADMIN" | null;
+    canSeeMasterRole: boolean;
     isMember: boolean;
     viaTournament: boolean;
-    canSeeStaff?: boolean;
   };
   standings: Array<{
     id: string;
     rank: number | null;
+    teamTag: string | null;
     displayName: string;
     profileNick: string | null;
+    countryCode: string | null;
     bestAward: BestAwardBadge | null;
     points: number;
     wins: number;
@@ -43,6 +46,7 @@ interface LeagueDetailData {
   members: Array<{
     playerId: string;
     displayNick: string;
+    countryCode: string | null;
     viaTournament: boolean;
     joinedAt: string;
     bestAward: BestAwardBadge | null;
@@ -50,6 +54,7 @@ interface LeagueDetailData {
   membersCount: number;
   admins: Array<{
     displayNick: string;
+    countryCode: string | null;
     role: "MASTER" | "ADMIN";
     isSelf: boolean;
   }>;
@@ -164,11 +169,10 @@ function LeagueDetailContent() {
                 <h1 className="text-2xl sm:text-3xl font-extrabold">
                   {league.name}
                 </h1>
-                {(league.region || league.countryCode) && (
+                <CountryBadge countryCode={league.countryCode} />
+                {league.region && (
                   <span className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-xs text-zinc-300">
-                    {[league.region, league.countryCode]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {league.region}
                   </span>
                 )}
               </div>
@@ -181,9 +185,7 @@ function LeagueDetailContent() {
 
             <div className="flex flex-wrap items-center gap-2">
               {viewer.adminRole && (
-                <OrgContextButton
-                  targetHref={`/org/leagues/${league.slug}`}
-                />
+                <OrgContextButton targetHref={`/org/leagues/${league.slug}`} />
               )}
 
               {viewer.authenticated ? (
@@ -249,13 +251,13 @@ function LeagueDetailContent() {
           })}
         </div>
 
-        {/* ABA 1: RANKING CONSOLIDADO */}
+        {/* ABA 1: RANKING */}
         {activeTab === "standings" && (
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4 overflow-x-auto">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold">Ranking Geral da Liga</h2>
               <span className="text-[11px] text-zinc-400">
-                3 pts/vitória + pódio (1º +10 · 2º +6 · 3º +4 · 4º +2)
+                Atualizado automaticamente ao finalizar torneios (3 pts/vitória + pódio)
               </span>
             </div>
 
@@ -289,11 +291,19 @@ function LeagueDetailContent() {
                             >
                               {row.displayName}
                             </Link>
+                          ) : row.teamTag ? (
+                            <Link
+                              href={`/squads/${encodeURIComponent(row.teamTag)}`}
+                              className="font-semibold text-zinc-100 hover:text-emerald-300"
+                            >
+                              {row.displayName}
+                            </Link>
                           ) : (
                             <span className="font-semibold">
                               {row.displayName}
                             </span>
                           )}
+                          <CountryBadge countryCode={row.countryCode} />
                           <AwardBadge award={row.bestAward} />
                         </div>
                       </td>
@@ -314,7 +324,7 @@ function LeagueDetailContent() {
           </section>
         )}
 
-        {/* ABA 2: EDIÇÕES DE TORNEIOS */}
+        {/* ABA 2: TORNEIOS */}
         {activeTab === "tournaments" && (
           <section className="space-y-3">
             {tournaments.length === 0 ? (
@@ -356,16 +366,10 @@ function LeagueDetailContent() {
           </section>
         )}
 
-        {/* ABA 3: PARTICIPANTES DA COMUNIDADE E ORGANIZADORES */}
+        {/* ABA 3: COMUNIDADE (PARTICIPANTES + ORGANIZADORES) */}
         {activeTab === "community" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <section
-              className={`${
-                viewer.canSeeStaff && admins.length > 0
-                  ? "lg:col-span-8"
-                  : "lg:col-span-12"
-              } rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3`}
-            >
+            <section className="lg:col-span-8 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-bold">
                   Participantes ({membersCount})
@@ -377,7 +381,7 @@ function LeagueDetailContent() {
 
               {members.length === 0 ? (
                 <p className="text-sm text-zinc-500">
-                  Nenhum participante registrado ainda. Seja o primeiro clicando em &ldquo;+ Participar da Liga&rdquo;!
+                  Nenhum participante registrado ainda.
                 </p>
               ) : (
                 <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
@@ -393,6 +397,7 @@ function LeagueDetailContent() {
                         >
                           {m.displayNick}
                         </Link>
+                        <CountryBadge countryCode={m.countryCode} />
                         <AwardBadge award={m.bestAward} />
                       </div>
                       <span className="text-[11px] text-zinc-500">
@@ -404,37 +409,41 @@ function LeagueDetailContent() {
               )}
             </section>
 
-            {viewer.canSeeStaff && admins.length > 0 && (
-              <section className="lg:col-span-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3 h-fit">
-                <h2 className="text-base font-bold">
-                  Organizadores ({admins.length})
-                </h2>
-                <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
-                  {admins.map((a, idx) => (
+            <section className="lg:col-span-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3 h-fit">
+              <h2 className="text-base font-bold">
+                Organizadores ({admins.length})
+              </h2>
+              <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                {admins.map((a, idx) => {
+                  const showMaster = viewer.canSeeMasterRole && a.role === "MASTER";
+                  return (
                     <div
                       key={`${a.displayNick}-${idx}`}
                       className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
                     >
-                      <Link
-                        href={`/players/${encodeURIComponent(a.displayNick)}`}
-                        className="font-medium text-zinc-100 hover:text-emerald-300 truncate"
-                      >
-                        {a.displayNick}
-                      </Link>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Link
+                          href={`/players/${encodeURIComponent(a.displayNick)}`}
+                          className="font-medium text-zinc-100 hover:text-emerald-300 truncate"
+                        >
+                          {a.displayNick}
+                        </Link>
+                        <CountryBadge countryCode={a.countryCode} />
+                      </div>
                       <span
                         className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                          a.role === "MASTER"
+                          showMaster
                             ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
                             : "border-sky-400/40 bg-sky-500/15 text-sky-200"
                         }`}
                       >
-                        {a.role}
+                        {showMaster ? "MASTER" : "ADMIN"}
                       </span>
                     </div>
-                  ))}
-                </div>
-              </section>
-            )}
+                  );
+                })}
+              </div>
+            </section>
           </div>
         )}
       </div>

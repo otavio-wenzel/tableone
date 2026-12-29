@@ -3,12 +3,14 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { CountrySelect } from "@/components/CountrySelect";
 
 export default function RegisterPage() {
   const router = useRouter();
   const [nick, setNick] = useState("");
   const [email, setEmail] = useState("");
   const [friendCode, setFriendCode] = useState("");
+  const [countryCode, setCountryCode] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -26,6 +28,7 @@ export default function RegisterPage() {
           nick,
           email,
           friendCode: friendCode || undefined,
+          countryCode: countryCode || undefined,
           password,
         }),
       });
@@ -102,6 +105,8 @@ export default function RegisterPage() {
               className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
             />
           </div>
+
+          <CountrySelect onChange={setCountryCode} value={countryCode}/>
 
           <div>
             <label className="block text-sm font-medium text-zinc-300">

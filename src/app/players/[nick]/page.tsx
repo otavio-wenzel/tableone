@@ -10,6 +10,8 @@ import {
   BATTLE_FORMAT_LABELS,
   TOURNAMENT_STATUS_LABELS,
 } from "@/lib/tournament-constants";
+import { CountryBadge } from "@/components/CountryBadge";
+import { CountrySelect } from "@/components/CountrySelect";
 
 interface PlayerProfileData {
   player: {
@@ -60,6 +62,7 @@ function PlayerProfileContent() {
   const [data, setData] = useState<PlayerProfileData | null>(null);
   const [loading, setLoading] = useState(true);
   const [friendCodeInput, setFriendCodeInput] = useState("");
+  const [countryCodeInput, setCountryCodeInput] = useState("");
   const [regionInput, setRegionInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -78,6 +81,7 @@ function PlayerProfileContent() {
       setFriendCodeInput(
         formatFriendCode(json.player.friendCode) ?? json.player.friendCode ?? ""
       );
+      setCountryCodeInput(json.player.countryCode ?? "");
       setRegionInput(json.player.region ?? "");
     } finally {
       setLoading(false);
@@ -98,6 +102,7 @@ function PlayerProfileContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           friendCode: friendCodeInput,
+          countryCode: countryCodeInput || null,
           region: regionInput,
         }),
       });
@@ -158,6 +163,7 @@ function PlayerProfileContent() {
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-3xl font-extrabold">{player.displayNick}</h1>
+                <CountryBadge countryCode={player.countryCode} />
                 <AwardBadge award={bestAward} showLabel />
               </div>
               <p className="text-xs text-zinc-400">
@@ -262,7 +268,7 @@ function PlayerProfileContent() {
 
             <form
               onSubmit={handleSaveProfile}
-              className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end"
             >
               <div>
                 <label className="block text-xs font-medium text-zinc-400">
@@ -277,6 +283,8 @@ function PlayerProfileContent() {
                   className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
                 />
               </div>
+
+              <CountrySelect onChange={setCountryCodeInput} value={countryCodeInput}/>
 
               <div>
                 <label className="block text-xs font-medium text-zinc-400">

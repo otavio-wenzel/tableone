@@ -5,7 +5,11 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { generateNextRoundOrStage } from "@/lib/bracket-engine";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
-import { snapshotLeagueRanksForTournament, getLeagueAdminRole } from "@/lib/leagues";
+import {
+  getLeagueAdminRole,
+  recalculateLeagueStandings,
+  snapshotLeagueRanksForTournament,
+} from "@/lib/leagues";
 
 const patchTournamentSchema = z.object({
   status: z
@@ -94,8 +98,11 @@ export async function GET(
           teamId: p.teamId,
           teamTag: p.teamId ? (teamMap[p.teamId]?.tag ?? null) : null,
           displayNick: p.teamId
-            ? `[${teamMap[p.teamId]?.tag ?? "TEAM"}] ${teamMap[p.teamId]?.name ?? "Equipe"}`
+            ? `${teamMap[p.teamId]?.tag ?? "SQUAD"} ${teamMap[p.teamId]?.name ?? "Esquadrão"}`
             : (player?.displayNick ?? "Desconhecido"),
+          countryCode: p.teamId
+            ? (teamMap[p.teamId]?.countryCode ?? null)
+            : (player?.countryCode ?? null),
           hasAccount: Boolean(player?.userId),
           bestAward: p.playerId ? (bestAwards[p.playerId] ?? null) : null,
           seed: p.seed,
@@ -322,6 +329,10 @@ export async function PATCH(
     await db.orm.public.Tournament
       .where({ id: tournament.id })
       .updateFirst(updateData);
+
+    if (parsed.data.status === "COMPLETED" && tournament.leagueId) {
+      await recalculateLeagueStandings(tournament.leagueId);
+    }
 
     if (parsed.data.status === "IN_PROGRESS") {
     if (tournament.leagueId) {

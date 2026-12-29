@@ -3,10 +3,17 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { sanitizeFriendCode } from "@/lib/auth/nick";
+import { isValidCountryInput, normalizeCountryCode } from "@/lib/countries";
 
 const updateProfileSchema = z.object({
   friendCode: z.string().nullable().optional(),
-  countryCode: z.string().trim().max(2).nullable().optional(),
+  countryCode: z
+  .string()
+  .trim()
+  .max(10)
+  .nullable()
+  .optional()
+  .refine((v) => isValidCountryInput(v), "Selecione um país válido."),
   region: z.string().trim().max(50).nullable().optional(),
 });
 
@@ -41,9 +48,7 @@ export async function PATCH(request: Request) {
     }
 
     if (parsed.data.countryCode !== undefined) {
-      updateData.countryCode = parsed.data.countryCode
-        ? parsed.data.countryCode.toUpperCase()
-        : null;
+      updateData.countryCode = normalizeCountryCode(parsed.data.countryCode);
     }
 
     if (parsed.data.region !== undefined) {

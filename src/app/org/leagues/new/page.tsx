@@ -3,13 +3,14 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { CountrySelect } from "@/components/CountrySelect";
 
 export default function OrgNewLeaguePage() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [region, setRegion] = useState("");
-  const [countryCode, setCountryCode] = useState("BR");
+  const [countryCode, setCountryCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,8 +62,8 @@ export default function OrgNewLeaguePage() {
           onSubmit={handleCreate}
           className="rounded-2xl border border-amber-500/30 bg-zinc-900/70 p-5 space-y-4"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="sm:col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 Nome da Liga
               </label>
@@ -78,25 +79,21 @@ export default function OrgNewLeaguePage() {
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                País (sigla)
-              </label>
-              <input
-                type="text"
-                maxLength={2}
-                value={countryCode}
-                onChange={(e) => setCountryCode(e.target.value.toUpperCase())}
-                placeholder="BR"
-                className="mt-1.5 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm uppercase text-zinc-100 focus:border-amber-400 focus:outline-none"
-              />
-            </div>
+            <CountrySelect
+              value={countryCode}
+              onChange={setCountryCode}
+              labelVariant="uppercase"
+              accent="amber"
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Região / Comunidade (opcional)
+                Região / Comunidade{" "}
+                <span className="font-normal normal-case tracking-normal text-zinc-500">
+                  (opcional)
+                </span>
               </label>
               <input
                 type="text"
@@ -110,7 +107,10 @@ export default function OrgNewLeaguePage() {
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Descrição curta (opcional)
+                Descrição curta{" "}
+                <span className="font-normal normal-case tracking-normal text-zinc-500">
+                  (opcional)
+                </span>
               </label>
               <input
                 type="text"

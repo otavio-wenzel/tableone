@@ -5,6 +5,7 @@ import type { CatalogMove, CatalogSpecies } from "./ShowSixBuilder";
 import { ShowSixTeamCard, type TeamCardSlot } from "./ShowSixTeamCard";
 import { STAGE_FORMAT_LABELS } from "@/lib/tournament-constants";
 import { SquadSubMatchPanel } from "./SquadSubMatchPanel";
+import { CountryBadge } from "./CountryBadge";
 
 interface MatchParty {
   id: string;
@@ -34,6 +35,7 @@ interface MatchItem {
 interface StandingItem {
   participantId: string;
   displayNick: string;
+  countryCode?: string | null;
   groupNumber: number | null;
   played: number;
   wins: number;
@@ -55,6 +57,7 @@ interface StageView {
   advanceScope: string;
   matches: MatchItem[];
   standings: StandingItem[];
+  countryCode?: string | null;
 }
 
 interface TournamentBracketPanelProps {
@@ -546,6 +549,7 @@ export function TournamentBracketPanel({
                 <th className="py-2 pr-3">#</th>
                 <th className="py-2 pr-3">
                   {tournamentMode === "TEAM" ? "Equipe" : "Treinador"}
+                  <CountryBadge countryCode={currentStage.countryCode}/>
                 </th>
                 {currentStage.groupCount && <th className="py-2 pr-3">Grupo</th>}
                 <th className="py-2 pr-3">Pts</th>

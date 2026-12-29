@@ -3601,6 +3601,13 @@
           },
           "Team": {
             "fields": {
+              "countryCode": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "createdAt": {
                 "nullable": false,
                 "type": {
@@ -3619,6 +3626,13 @@
                   "typeParams": {
                     "precision": 3
                   }
+                }
+              },
+              "description": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
                 }
               },
               "id": {
@@ -3714,11 +3728,17 @@
             },
             "storage": {
               "fields": {
+                "countryCode": {
+                  "column": "countryCode"
+                },
                 "createdAt": {
                   "column": "createdAt"
                 },
                 "deletedAt": {
                   "column": "deletedAt"
+                },
+                "description": {
+                  "column": "description"
                 },
                 "id": {
                   "column": "id"
@@ -7922,6 +7942,11 @@
             },
             "Team": {
               "columns": {
+                "countryCode": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "createdAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -7941,6 +7966,11 @@
                   "typeParams": {
                     "precision": 3
                   }
+                },
+                "description": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "id": {
                   "codecId": "pg/uuid@1",
@@ -9425,7 +9455,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "46f15c002f77b78272a44f71a141e3da0deb2bce01dc31b4d62b970e69876894"
+    "storageHash": "5e1899ffb3a3f210df71bdc8b608944d956fbdbc2fb540ac7f6f45f9a4c9706d"
   },
   "execution": {
     "executionHash": "881405c2fe4274072c5fc4aa4c2edeb6b16b331cdefd517492fdf9e003083811",

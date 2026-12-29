@@ -3,12 +3,9 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
-import {
-  awardLeaguePodium,
-  getLeagueAdminRole,
-  recalculateLeagueStandings,
-} from "@/lib/leagues";
+import { awardLeaguePodium, getLeagueAdminRole } from "@/lib/leagues";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
+import { isValidCountryInput, normalizeCountryCode } from "@/lib/countries";
 
 const leagueActionSchema = z.discriminatedUnion("action", [
   z.object({
@@ -30,9 +27,6 @@ const leagueActionSchema = z.discriminatedUnion("action", [
     newMasterUserId: z.string().uuid(),
   }),
   z.object({
-    action: z.literal("recalculate_standings"),
-  }),
-  z.object({
     action: z.literal("award_podium"),
   }),
 ]);
@@ -41,7 +35,13 @@ const patchLeagueSchema = z.object({
   name: z.string().trim().min(3).max(80).optional(),
   description: z.string().trim().max(400).nullable().optional(),
   region: z.string().trim().max(60).nullable().optional(),
-  countryCode: z.string().trim().max(2).nullable().optional(),
+  countryCode: z
+    .string()
+    .trim()
+    .max(10)
+    .nullable()
+    .optional()
+    .refine((v) => isValidCountryInput(v), "Selecione um país válido."),
 });
 
 export async function GET(
@@ -86,6 +86,7 @@ export async function GET(
       .map((s) => s.teamId)
       .filter((id): id is string => Boolean(id));
     const adminUserIds = [...new Set(adminsRaw.map((a) => a.userId))];
+    const adminUserIdSet = new Set(adminUserIds);
 
     const [players, adminPlayers, teams, bestAwards] = await Promise.all([
       allPlayerIds.length > 0
@@ -115,8 +116,8 @@ export async function GET(
       ? membersRaw.find((m) => m.playerId === session.player.id) ?? null
       : null;
 
-    const canSeeStaff = Boolean(myMembership || adminRole);
-    
+    const canSeeMasterRole = Boolean(adminRole);
+
     const standings = standingsRaw
       .sort((a, b) => (a.rank ?? 9999) - (b.rank ?? 9999))
       .map((s) => {
@@ -127,9 +128,11 @@ export async function GET(
           rank: s.rank,
           playerId: s.playerId,
           teamId: s.teamId,
+          teamTag: tm?.tag ?? null,
           displayName:
-            pl?.displayNick ?? (tm ? `[${tm.tag}] ${tm.name}` : "Competidor"),
+            pl?.displayNick ?? (tm ? `${tm.tag} ${tm.name}` : "Competidor"),
           profileNick: pl?.displayNick ?? null,
+          countryCode: pl?.countryCode ?? tm?.countryCode ?? null,
           bestAward: s.playerId ? (bestAwards[s.playerId] ?? null) : null,
           points: s.points,
           wins: s.wins,
@@ -141,27 +144,39 @@ export async function GET(
 
     const members = membersRaw
       .sort((a, b) => b.joinedAt.getTime() - a.joinedAt.getTime())
-      .map((m) => ({
-        playerId: m.playerId,
-        displayNick: playerMap[m.playerId]?.displayNick ?? "Treinador",
-        viaTournament: m.viaTournament,
-        joinedAt: m.joinedAt,
-        bestAward: bestAwards[m.playerId] ?? null,
-      }));
+      .map((m) => {
+        const pl = playerMap[m.playerId];
+        return {
+          playerId: m.playerId,
+          displayNick: pl?.displayNick ?? "Treinador",
+          countryCode: pl?.countryCode ?? null,
+          hasAccount: Boolean(pl?.userId),
+          isAdmin: Boolean(pl?.userId && adminUserIdSet.has(pl.userId)),
+          viaTournament: m.viaTournament,
+          joinedAt: m.joinedAt,
+          bestAward: bestAwards[m.playerId] ?? null,
+        };
+      });
 
-    const admins = canSeeStaff
-      ? adminsRaw
-          .sort((a, b) =>
-            a.role === "MASTER" ? -1 : b.role === "MASTER" ? 1 : 0
-          )
-          .map((a) => ({
-            userId: adminRole ? a.userId : undefined,
-            displayNick:
-              playerByUserId[a.userId]?.displayNick ?? "Organizador",
-            role: a.role,
-            isSelf: session ? a.userId === session.user.id : false,
-          }))
-      : [];
+    const admins = adminsRaw
+      .map((a) => {
+        const pl = playerByUserId[a.userId];
+        return {
+          userId: canSeeMasterRole ? a.userId : undefined,
+          displayNick: pl?.displayNick ?? "Organizador",
+          countryCode: pl?.countryCode ?? null,
+          // Somente admins da liga veem a tag MASTER; visitantes e participantes veem apenas ADMIN
+          role: canSeeMasterRole ? a.role : ("ADMIN" as const),
+          isSelf: session ? a.userId === session.user.id : false,
+        };
+      })
+      .sort((a, b) => {
+        if (canSeeMasterRole) {
+          if (a.role === "MASTER" && b.role !== "MASTER") return -1;
+          if (b.role === "MASTER" && a.role !== "MASTER") return 1;
+        }
+        return a.displayNick.localeCompare(b.displayNick, "pt-BR");
+      });
 
     return NextResponse.json({
       league: {
@@ -176,9 +191,9 @@ export async function GET(
       viewer: {
         authenticated: Boolean(session),
         adminRole,
+        canSeeMasterRole,
         isMember: Boolean(myMembership),
         viaTournament: myMembership?.viaTournament ?? false,
-        canSeeStaff,
       },
       standings,
       members,
@@ -236,7 +251,7 @@ export async function POST(
 
     const d = parsed.data;
 
-    // 1. PARTICIPAR DA LIGA (QUALQUER USUÁRIO LOGADO — CONEXÃO COMUNITÁRIA)
+    // 1. PARTICIPAR DA LIGA (QUALQUER USUÁRIO LOGADO)
     if (d.action === "join_league") {
       const existing = await db.orm.public.LeagueMember
         .where({ leagueId: league.id, playerId: session.player.id })
@@ -264,7 +279,6 @@ export async function POST(
       );
     }
 
-    // A partir daqui exige ser admin ativo da liga
     const myAdminRow = await db.orm.public.LeagueAdmin
       .where({ leagueId: league.id, userId: session.user.id })
       .first();
@@ -276,7 +290,7 @@ export async function POST(
       );
     }
 
-    // 2. DEIXAR DE SER ADMIN (QUALQUER ADMIN QUE NÃO SEJA MASTER)
+    // 2. DEIXAR DE SER ADMIN (NÃO-MASTER)
     if (d.action === "step_down_admin") {
       if (myAdminRow.role === "MASTER") {
         return NextResponse.json(
@@ -414,7 +428,6 @@ export async function POST(
         });
       }
 
-      // transfer_master
       if (d.newMasterUserId === session.user.id) {
         return NextResponse.json(
           { error: "Você já é o Master desta liga." },
@@ -461,15 +474,7 @@ export async function POST(
       });
     }
 
-    // 4. RECALCULAR RANKING E PREMIAR TOP 4 (MASTER / ADMIN)
-    if (d.action === "recalculate_standings") {
-      const res = await recalculateLeagueStandings(league.id);
-      return NextResponse.json({
-        ok: true,
-        message: `Ranking da liga atualizado (${res.count} competidor(es) ranqueados).`,
-      });
-    }
-
+    // 4. PREMIAR TOP 4 DA LIGA
     const awarded = await awardLeaguePodium(league.id);
     await db.orm.public.AuditLog.create({
       actorUserId: session.user.id,
@@ -537,9 +542,7 @@ export async function PATCH(
       updateData.region = parsed.data.region || null;
     }
     if (parsed.data.countryCode !== undefined) {
-      updateData.countryCode = parsed.data.countryCode
-        ? parsed.data.countryCode.toUpperCase()
-        : null;
+      updateData.countryCode = normalizeCountryCode(parsed.data.countryCode);
     }
 
     await db.orm.public.League

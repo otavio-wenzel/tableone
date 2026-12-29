@@ -6,7 +6,6 @@ import { getTournamentAdminRole } from "@/lib/tournaments";
 import {
   computeStageStandings,
   generateNextRoundOrStage,
-  type StandingRow,
 } from "@/lib/bracket-engine";
 import { recalculateLeagueStandings } from "@/lib/leagues";
 
@@ -68,13 +67,20 @@ export async function GET(
 
     const participantById: Record<string, (typeof participantsRaw)[number]> = {};
     const nickByParticipantId: Record<string, string> = {};
+    const countryCodeByParticipantId: Record<string, string | null> = {};
+
     for (const p of participantsRaw) {
       participantById[p.id] = p;
       nickByParticipantId[p.id] = p.teamId
-        ? `[${teamMap[p.teamId]?.tag ?? "TEAM"}] ${teamMap[p.teamId]?.name ?? "Equipe"}`
+        ? `${teamMap[p.teamId]?.tag ?? "SQUAD"} ${teamMap[p.teamId]?.name ?? "Esquadrão"}`
         : p.playerId
         ? (playerById[p.playerId]?.displayNick ?? "Desconhecido")
         : "Desconhecido";
+      countryCodeByParticipantId[p.id] = p.teamId
+        ? (teamMap[p.teamId]?.countryCode ?? null)
+        : p.playerId
+        ? (playerById[p.playerId]?.countryCode ?? null)
+        : null;
     }
 
     const myParticipant = session
@@ -158,12 +164,15 @@ export async function GET(
             (a.groupNumber ?? 0) - (b.groupNumber ?? 0)
         );
 
-      const standings: StandingRow[] = computeStageStandings({
+      const standings = computeStageStandings({
         participants: participantsRaw,
         nickByParticipantId,
         stageMatches: stMatches,
         tiebreakerRules: tournament.tiebreakerRules,
-      });
+      }).map((s) => ({
+        ...s,
+        countryCode: countryCodeByParticipantId[s.participantId] ?? null,
+      }));
 
       const matchesPayload = stMatches.map((m) => {
         const pA = m.participantAId ? participantById[m.participantAId] : null;
@@ -382,13 +391,11 @@ export async function POST(
       ok: true,
       message: "Torneio encerrado e medalhas de pódio (1º ao 4º) emitidas!",
     });
-      
-
-    return NextResponse.json({
-      ok: true,
-      message: "Torneio encerrado e medalhas de pódio (1º ao 4º) emitidas!",
-    });
   } catch (err) {
     console.error("Erro em POST /api/tournaments/[slug]/matches:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao gerenciar partidas." },
+      { status: 500 }
+    );
   }
 }

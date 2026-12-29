@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
+import { isValidCountryInput, normalizeCountryCode } from "@/lib/countries";
 
 const createTeamSchema = z.object({
   name: z
@@ -16,6 +17,14 @@ const createTeamSchema = z.object({
     .max(5, "A TAG deve ter entre 2 e 5 caracteres.")
     .regex(/^[a-zA-Z0-9]+$/, "Use apenas letras e números na TAG."),
   logoUrl: z.string().url("Informe uma URL válida para o escudo.").nullable().optional(),
+  description: z.string().trim().max(400).nullable().optional(),
+  countryCode: z
+    .string()
+    .trim()
+    .max(10)
+    .nullable()
+    .optional()
+    .refine((v) => isValidCountryInput(v), "Selecione um país válido."),
 });
 
 export async function GET(request: Request) {
@@ -157,7 +166,7 @@ export async function POST(request: Request) {
     const existing = await db.orm.public.Team.where({ tag: upperTag }).first();
     if (existing) {
       return NextResponse.json(
-        { error: `A TAG [${upperTag}] já está em uso por outra equipe.` },
+        { error: `A TAG ${upperTag} já está em uso por outro esquadrão.` },
         { status: 409 }
       );
     }
@@ -166,6 +175,8 @@ export async function POST(request: Request) {
       name: parsed.data.name,
       tag: upperTag,
       logoUrl: parsed.data.logoUrl ?? null,
+      description: parsed.data.description || null,
+      countryCode: normalizeCountryCode(parsed.data.countryCode) ?? null,
     });
 
     await db.orm.public.TeamMember.create({

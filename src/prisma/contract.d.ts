@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'46f15c002f77b78272a44f71a141e3da0deb2bce01dc31b4d62b970e69876894'>;
+  StorageHashBase<'5e1899ffb3a3f210df71bdc8b608944d956fbdbc2fb540ac7f6f45f9a4c9706d'>;
 export type ExecutionHash =
   ExecutionHashBase<'881405c2fe4274072c5fc4aa4c2edeb6b16b331cdefd517492fdf9e003083811'>;
 export type ProfileHash =
@@ -1076,8 +1076,10 @@ export namespace Models {
     readonly [RelationKeys]?: 'match' | 'playerA' | 'playerB' | 'winnerPlayer';
   };
   export type public_Team = {
+    countryCode: FieldOutputTypes['public']['Team']['countryCode'];
     createdAt: FieldOutputTypes['public']['Team']['createdAt'];
     deletedAt: FieldOutputTypes['public']['Team']['deletedAt'];
+    description: FieldOutputTypes['public']['Team']['description'];
     id: FieldOutputTypes['public']['Team']['id'];
     logoUrl: FieldOutputTypes['public']['Team']['logoUrl'];
     name: FieldOutputTypes['public']['Team']['name'];
@@ -3415,6 +3417,12 @@ type ContractBase = Omit<
             };
             readonly Team: {
               columns: {
+                readonly countryCode: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly createdAt: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
@@ -3428,6 +3436,12 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly nullable: true;
                   readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
+                readonly description: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly id: {
@@ -6572,6 +6586,10 @@ type ContractBase = Omit<
           };
           readonly Team: {
             readonly fields: {
+              readonly countryCode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly createdAt: {
                 readonly nullable: false;
                 readonly type: {
@@ -6587,6 +6605,10 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly typeParams: { readonly precision: 3 };
                 };
+              };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly id: {
                 readonly nullable: false;
@@ -6655,8 +6677,10 @@ type ContractBase = Omit<
               readonly table: 'Team';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly countryCode: { readonly column: 'countryCode' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly deletedAt: { readonly column: 'deletedAt' };
+                readonly description: { readonly column: 'description' };
                 readonly id: { readonly column: 'id' };
                 readonly logoUrl: { readonly column: 'logoUrl' };
                 readonly name: { readonly column: 'name' };

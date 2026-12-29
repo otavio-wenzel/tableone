@@ -23,6 +23,7 @@ import { ActionToast, type ToastMessage } from "@/components/ActionToast";
 import { OrgContextButton } from "@/components/OrgContextButton";
 import type { BestAwardBadge } from "@/lib/awards-constants";
 import type { BattleFormatCode } from "@/lib/battle-formats";
+import { CountryBadge } from "@/components/CountryBadge";
 
 interface TournamentDetailResponse {
   tournament: {
@@ -65,6 +66,7 @@ interface TournamentDetailResponse {
     teamId?: string | null;
     teamTag?: string | null;
     displayNick: string;
+    countryCode?: string | null;
     hasAccount: boolean;
     hasShowSix: boolean;
     showSixLocked: boolean;
@@ -639,6 +641,7 @@ function TournamentDetailContent() {
                         className="font-semibold text-zinc-100 hover:text-emerald-300"
                       >
                         {p.displayNick}
+                        <CountryBadge countryCode={p.countryCode}/>
                       </Link>
                     ) : (
                       <Link
@@ -646,6 +649,7 @@ function TournamentDetailContent() {
                         className="font-semibold text-zinc-100 hover:text-emerald-300"
                       >
                         {p.displayNick}
+                        <CountryBadge countryCode={p.countryCode}/>
                       </Link>
                     )}
                     <AwardBadge award={p.bestAward ?? null} />

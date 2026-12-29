@@ -107,7 +107,7 @@ export default function SquadsPage() {
                 >
                   <span>
                     <strong className="font-mono text-amber-200">
-                      [{inv.teamTag}]
+                      {inv.teamTag}
                     </strong>{" "}
                     {inv.teamName} convidou você
                   </span>
@@ -176,7 +176,7 @@ export default function SquadsPage() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="shrink-0 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 font-mono text-xs font-bold text-sky-200">
-                      [{sq.tag}]
+                      {sq.tag}
                     </span>
                     <h2 className="truncate text-base font-bold text-zinc-100">
                       {sq.name}

@@ -15,6 +15,7 @@ import { AwardBadge } from "@/components/AwardBadge";
 import { ActionToast, type ToastMessage } from "@/components/ActionToast";
 import { OrgContextButton } from "@/components/OrgContextButton";
 import type { BestAwardBadge } from "@/lib/awards-constants";
+import { CountryBadge } from "@/components/CountryBadge";
 
 interface OrgTournamentDetail {
   tournament: {
@@ -39,6 +40,7 @@ interface OrgTournamentDetail {
     playerId: string | null;
     teamId?: string | null;
     displayNick: string;
+    countryCode?: string | null;
     hasAccount: boolean;
     hasShowSix: boolean;
     showSixLocked: boolean;
@@ -594,6 +596,7 @@ function OrgTournamentManageContent() {
                         </span>
                         <span className="font-semibold text-zinc-100">
                           {p.displayNick}
+                          <CountryBadge countryCode={p.countryCode}/>
                         </span>
                         <AwardBadge award={p.bestAward ?? null} />
                         {!p.hasAccount && !p.teamId && (

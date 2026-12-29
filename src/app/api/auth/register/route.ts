@@ -4,6 +4,7 @@ import { db } from "@/prisma/db";
 import { hashPassword } from "@/lib/auth/password";
 import { createSessionCookie } from "@/lib/auth/session";
 import { normalizeNick, sanitizeFriendCode } from "@/lib/auth/nick";
+import { isValidCountryInput, normalizeCountryCode } from "@/lib/countries";
 
 const registerSchema = z.object({
   email: z.string().trim().email("Informe um e-mail válido."),
@@ -17,7 +18,13 @@ const registerSchema = z.object({
     .string()
     .min(8, "A senha deve ter no mínimo 8 caracteres."),
   friendCode: z.string().optional(),
-  countryCode: z.string().trim().length(2).toUpperCase().optional(),
+  countryCode: z
+    .string()
+    .trim()
+    .max(10)
+    .nullable()
+    .optional()
+    .refine((v) => isValidCountryInput(v), "Selecione um país válido."),
   region: z.string().trim().max(50).optional(),
 });
 
@@ -98,14 +105,14 @@ export async function POST(request: Request) {
         displayNick,
         normalizedNick,
         friendCode,
-        countryCode: parsed.data.countryCode ?? null,
+        countryCode: normalizeCountryCode(parsed.data.countryCode) ?? null,
         region: parsed.data.region ?? null,
         userId: createdUser.id,
       },
       update: {
         displayNick,
         friendCode: friendCode ?? existingPlayer?.friendCode ?? null,
-        countryCode: parsed.data.countryCode ?? existingPlayer?.countryCode ?? null,
+        countryCode: normalizeCountryCode(parsed.data.countryCode) ?? existingPlayer?.countryCode ?? null,
         region: parsed.data.region ?? existingPlayer?.region ?? null,
         userId: createdUser.id,
       },

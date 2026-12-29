@@ -156,7 +156,7 @@ function SquadCard({ s }: { s: OrgSquadItem }) {
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 font-mono text-xs font-bold text-amber-200">
-            [{s.tag}]
+            {s.tag}
           </span>
           <h3 className="font-bold text-zinc-100 truncate">{s.name}</h3>
         </div>

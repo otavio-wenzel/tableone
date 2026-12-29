@@ -5,8 +5,11 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
 import { getSquadMembership, isSquadAdmin } from "@/lib/squads";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
+import { isValidCountryInput, normalizeCountryCode } from "@/lib/countries";
 
-const teamActionSchema = z.discriminatedUnion("action", [
+type SquadRole = "MASTER" | "ADMIN" | "MEMBER";
+
+const squadActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("invite_player"),
     nick: z.string().trim().min(3).max(15),
@@ -40,10 +43,30 @@ const teamActionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
-function getMemberSortPriority(m: { role: string; isCaptain: boolean }): number {
-  if (m.role === "MASTER") return 0;
-  if (m.role === "ADMIN") return 1;
-  if (m.isCaptain) return 2;
+const patchSquadSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(3, "O nome do esquadrão deve ter pelo menos 3 caracteres.")
+    .max(50, "O nome do esquadrão pode ter no máximo 50 caracteres.")
+    .optional(),
+  description: z.string().trim().max(400).nullable().optional(),
+  countryCode: z
+    .string()
+    .trim()
+    .max(10)
+    .nullable()
+    .optional()
+    .refine((v) => isValidCountryInput(v), "Selecione um país válido."),
+});
+
+function getVisibleRoleSortPriority(
+  visibleRole: SquadRole | null,
+  isCaptain: boolean
+): number {
+  if (visibleRole === "MASTER") return 0;
+  if (visibleRole === "ADMIN") return 1;
+  if (isCaptain) return 2;
   return 3;
 }
 
@@ -107,6 +130,12 @@ export async function GET(
       ? membersRaw.find((m) => m.playerId === session.player.id) ?? null
       : null;
 
+    const canSeeAdminRole = myMembership?.status === "ACCEPTED";
+    const viewerIsAcceptedAdmin =
+      canSeeAdminRole &&
+      (myMembership?.role === "MASTER" || myMembership?.role === "ADMIN");
+    const canSeeMasterRole = Boolean(viewerIsAcceptedAdmin);
+
     const myParticipantIdSet = new Set(participantIds);
     const seenMatches = new Set<string>();
     let wins = 0;
@@ -119,42 +148,53 @@ export async function GET(
       else losses++;
     }
 
-    const canSeeStaffRoles = myMembership?.status === "ACCEPTED";
-
+    // Mapeia o cargo visível ANTES de ordenar para não vazar quem é MASTER pela posição
     const acceptedMembers = membersRaw
       .filter((m) => m.status === "ACCEPTED")
+      .map((m) => {
+        const visibleRole: SquadRole | null = !canSeeAdminRole
+          ? null
+          : canSeeMasterRole
+          ? m.role
+          : m.role === "MASTER"
+          ? "ADMIN"
+          : m.role;
+
+        const pl = playerById[m.playerId];
+        return {
+          playerId: m.playerId,
+          displayNick: pl?.displayNick ?? "Treinador",
+          countryCode: pl?.countryCode ?? null,
+          role: visibleRole,
+          isCaptain: m.isCaptain,
+          joinedAt: m.joinedAt,
+          bestAward: bestAwards[m.playerId] ?? null,
+        };
+      })
       .sort((a, b) => {
-        if (canSeeStaffRoles) {
-          const diff = getMemberSortPriority(a) - getMemberSortPriority(b);
-          if (diff !== 0) return diff;
-        }
+        const diff =
+          getVisibleRoleSortPriority(a.role, a.isCaptain) -
+          getVisibleRoleSortPriority(b.role, b.isCaptain);
+        if (diff !== 0) return diff;
         if (a.isCaptain !== b.isCaptain) return a.isCaptain ? -1 : 1;
         return a.joinedAt.getTime() - b.joinedAt.getTime();
-      })
-      .map((m) => ({
-        playerId: m.playerId,
-        displayNick: playerById[m.playerId]?.displayNick ?? "Treinador",
-        role: canSeeStaffRoles ? m.role : null,
-        isCaptain: m.isCaptain,
-        joinedAt: m.joinedAt,
-        bestAward: bestAwards[m.playerId] ?? null,
-      }));
-
-    const viewerIsAcceptedAdmin =
-      myMembership?.status === "ACCEPTED" &&
-      (myMembership.role === "MASTER" || myMembership.role === "ADMIN");
+      });
 
     const pendingInvites = viewerIsAcceptedAdmin
       ? membersRaw
           .filter((m) => m.status === "PENDING")
-          .map((m) => ({
-            playerId: m.playerId,
-            displayNick: playerById[m.playerId]?.displayNick ?? "Treinador",
-            joinedAt: m.joinedAt,
-          }))
+          .map((m) => {
+            const pl = playerById[m.playerId];
+            return {
+              playerId: m.playerId,
+              displayNick: pl?.displayNick ?? "Treinador",
+              countryCode: pl?.countryCode ?? null,
+              joinedAt: m.joinedAt,
+            };
+          })
       : [];
 
-    const history = participations
+    const allHistory = participations
       .map((p) => {
         const t = tournamentById[p.tournamentId];
         if (!t || t.deletedAt) return null;
@@ -175,6 +215,8 @@ export async function GET(
         id: team.id,
         name: team.name,
         tag: team.tag,
+        description: team.description,
+        countryCode: team.countryCode,
         logoUrl: team.logoUrl,
         createdAt: team.createdAt,
       },
@@ -183,17 +225,19 @@ export async function GET(
         role: myMembership?.status === "ACCEPTED" ? myMembership.role : null,
         isCaptain:
           myMembership?.status === "ACCEPTED" ? myMembership.isCaptain : false,
-        canSeeStaffRoles,
+        canSeeStaffRoles: canSeeAdminRole,
+        canSeeMasterRole,
         hasPendingInvite: myMembership?.status === "PENDING",
       },
       stats: {
-        tournamentsPlayed: history.length,
+        tournamentsPlayed: allHistory.length,
         wins,
         losses,
       },
       members: acceptedMembers,
       pendingInvites,
-      history,
+      // Visitantes externos veem apenas a página principal (resumo + elenco)
+      history: canSeeAdminRole ? allHistory : [],
     });
   } catch (err) {
     console.error("Erro em GET /api/squads/[tag]:", err);
@@ -227,7 +271,7 @@ export async function POST(
     }
 
     const body = await request.json();
-    const parsed = teamActionSchema.safeParse(body);
+    const parsed = squadActionSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message ?? "Ação inválida." },
@@ -261,7 +305,7 @@ export async function POST(
       return NextResponse.json({
         ok: true,
         message: d.accept
-          ? `Você agora faz parte do esquadrão [${team.tag}] ${team.name}!`
+          ? `Você agora faz parte do esquadrão ${team.tag} ${team.name}!`
           : "Convite recusado.",
       });
     }
@@ -316,7 +360,6 @@ export async function POST(
       });
     }
 
-    // A partir daqui, o usuário precisa ser membro ativo do esquadrão
     const myMembership = await getSquadMembership(team.id, session.player.id);
     if (!myMembership) {
       return NextResponse.json(
@@ -325,7 +368,7 @@ export async function POST(
       );
     }
 
-    // 3. DEIXAR DE SER ADMIN (QUALQUER ADMIN QUE NÃO SEJA MASTER)
+    // 3. DEIXAR DE SER ADMIN (NÃO-MASTER)
     if (d.action === "step_down_admin") {
       if (myMembership.role === "MASTER") {
         return NextResponse.json(
@@ -644,7 +687,6 @@ export async function POST(
       );
     }
 
-    // Se o membro removido era o Capitão, devolve a capitania ao Master
     if (targetRow.status === "ACCEPTED" && targetRow.isCaptain) {
       const masterRow = await db.orm.public.TeamMember
         .where({ teamId: team.id, role: "MASTER", status: "ACCEPTED" })
@@ -674,6 +716,77 @@ export async function POST(
     console.error("Erro em POST /api/squads/[tag]:", err);
     return NextResponse.json(
       { error: "Erro interno ao atualizar esquadrão." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ tag: string }> }
+) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+    }
+
+    const { tag } = await context.params;
+    const team = await db.orm.public.Team
+      .where({ tag: decodeURIComponent(tag).toUpperCase() })
+      .first();
+
+    if (!team || team.deletedAt) {
+      return NextResponse.json(
+        { error: "Esquadrão não encontrado." },
+        { status: 404 }
+      );
+    }
+
+    const myMembership = await getSquadMembership(team.id, session.player.id);
+    if (!isSquadAdmin(myMembership)) {
+      return NextResponse.json(
+        { error: "Apenas Master ou Admin pode editar as configurações do esquadrão." },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json();
+    const parsed = patchSquadSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Dados inválidos." },
+        { status: 400 }
+      );
+    }
+
+    const updateData: Record<string, unknown> = {};
+    if (parsed.data.name !== undefined) updateData.name = parsed.data.name;
+    if (parsed.data.description !== undefined) {
+      updateData.description = parsed.data.description || null;
+    }
+    if (parsed.data.countryCode !== undefined) {
+      updateData.countryCode = normalizeCountryCode(parsed.data.countryCode);
+    }
+
+    await db.orm.public.Team.where({ id: team.id }).updateFirst(updateData);
+
+    await db.orm.public.AuditLog.create({
+      actorUserId: session.user.id,
+      entityType: "TEAM",
+      entityId: team.id,
+      action: "UPDATE_SQUAD",
+      payload: parsed.data,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      message: "Configurações do esquadrão salvas!",
+    });
+  } catch (err) {
+    console.error("Erro em PATCH /api/squads/[tag]:", err);
+    return NextResponse.json(
+      { error: "Erro interno ao editar esquadrão." },
       { status: 500 }
     );
   }

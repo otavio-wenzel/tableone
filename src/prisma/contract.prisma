@@ -119,12 +119,14 @@ enum InviteStatus {
 }
 
 model Team {
-  id        Uuid      @id @onCreate(uuid(7))
-  name      String
-  tag       String    @unique
-  logoUrl   String?
-  createdAt DateTime  @default(now()) @onCreate(now())
-  deletedAt DateTime?
+  id          Uuid      @id @onCreate(uuid(7))
+  name        String
+  tag         String    @unique
+  description String?
+  countryCode String?
+  logoUrl     String?
+  createdAt   DateTime  @default(now()) @onCreate(now())
+  deletedAt   DateTime?
 
   members         TeamMember[]
   participations  Participant[]

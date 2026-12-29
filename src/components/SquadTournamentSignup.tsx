@@ -135,7 +135,7 @@ export function SquadTournamentSignup({
         >
           {squads.map((sq) => (
             <option key={sq.id} value={sq.id}>
-              [{sq.tag}] {sq.name} ({sq.members.length} membros)
+              {sq.tag} {sq.name} ({sq.members.length} membros)
             </option>
           ))}
         </select>
