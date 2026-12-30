@@ -170,6 +170,9 @@ export async function POST(
             enforceSpeciesClause: true,
             allowMegas: tournament.allowMegas,
             maxMegasPerTeam: tournament.maxMegasPerTeam,
+            battleFormat: tournament.battleFormat,
+            allowedTags: tournament.allowedTags,
+            bannedTags: tournament.bannedTags,
           });
 
           if (!validation.ok) {
@@ -184,6 +187,8 @@ export async function POST(
             playerId: session.player.id,
             name: parsed.data.teamName,
             battleFormat: tournament.battleFormat,
+            allowedTags: [...tournament.allowedTags],
+            bannedTags: [...tournament.bannedTags],
           });
 
           await db.orm.public.SavedShowSixPokemon.createAll(
@@ -246,6 +251,9 @@ export async function POST(
               enforceSpeciesClause: true,
               allowMegas: tournament.allowMegas,
               maxMegasPerTeam: tournament.maxMegasPerTeam,
+              battleFormat: tournament.battleFormat,
+              allowedTags: tournament.allowedTags,
+              bannedTags: tournament.bannedTags,
             }
           );
 

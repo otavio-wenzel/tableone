@@ -8,6 +8,8 @@ import {
   getBattleFormatBadgeClass,
   STAGE_FORMAT_LABELS,
   TOURNAMENT_STATUS_LABELS,
+  formatBestOfShort,
+  formatDurationMinutes,
 } from "@/lib/tournament-constants";
 import {
   ShowSixBuilder,
@@ -48,6 +50,7 @@ interface TournamentDetailResponse {
     chatEnabled: boolean;
     teamMatchSize?: number | null;
     teamMaxRosterSize?: number | null;
+    cupRulesSummary?: string | null;
   };
   stages: Array<{
     id: string;
@@ -59,6 +62,7 @@ interface TournamentDetailResponse {
   boardConfigs: Array<{
     boardNumber: number;
     battleFormat: string;
+    summary?: string;
   }>;
   participants: Array<{
     id: string;
@@ -71,6 +75,7 @@ interface TournamentDetailResponse {
     hasShowSix: boolean;
     showSixLocked: boolean;
     bestAward?: BestAwardBadge | null;
+    disqualified?: boolean;
   }>;
   viewer: {
     authenticated: boolean;
@@ -88,6 +93,8 @@ interface TournamentDetailResponse {
         chargedMove2Id: string | null;
         chargedMove3Id: string | null;
       }>;
+      canChangeThisRound?: boolean;
+      roundNumber?: number;
     } | null;
   };
 }
@@ -280,6 +287,33 @@ function TournamentDetailContent() {
     }
   }
 
+  async function handleSwapRoundTeam() {
+    if (!selectedTeamId) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/tournaments/${slug}/show-six`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ savedShowSixId: selectedTeamId }),
+      });
+      const json = await safeJson(res);
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "Erro ao trocar time.",
+        });
+        return;
+      }
+      setToast({
+        type: "success",
+        text: json.message ?? "Time atualizado!",
+      });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loading) {
     return (
       <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
@@ -370,7 +404,8 @@ function TournamentDetailContent() {
               </span>
             )}
             <span className="rounded-full bg-zinc-900 border border-zinc-800 px-2.5 py-0.5">
-              MD{tournament.bestOf} · {tournament.roundDurationMinutes} min
+              {formatBestOfShort(tournament.bestOf)} ·{" "}
+              {formatDurationMinutes(tournament.roundDurationMinutes)}
             </span>
             <span className="rounded-full bg-zinc-900 border border-zinc-800 px-2.5 py-0.5">
               {tournament.allowMegas ? "Mega Permitida (1)" : "Sem Megas"}
@@ -384,6 +419,12 @@ function TournamentDetailContent() {
             </span>
           </div>
 
+          {tournament.cupRulesSummary && (
+            <p className="text-xs text-emerald-300">
+              Regras da Copa: {tournament.cupRulesSummary}
+            </p>
+          )}
+
           {tournament.isHybridFormat && boardConfigs.length > 0 && (
             <div className="flex flex-wrap gap-2 pt-1 text-xs">
               {boardConfigs.map((b) => (
@@ -392,7 +433,9 @@ function TournamentDetailContent() {
                   className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-sky-200"
                 >
                   Mesa {b.boardNumber}:{" "}
-                  {BATTLE_FORMAT_LABELS[b.battleFormat] ?? b.battleFormat}
+                  {b.summary ??
+                    BATTLE_FORMAT_LABELS[b.battleFormat] ??
+                    b.battleFormat}
                 </span>
               ))}
             </div>
@@ -573,22 +616,57 @@ function TournamentDetailContent() {
           viewer.myShowSix &&
           catalog && (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold">
-                  Seu Time Show 6 Registrado
-                </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-bold">
+                    Seu Time Show 6 Registrado
+                  </h2>
+                  {viewer.myShowSix.roundNumber ? (
+                    <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                      Rodada {viewer.myShowSix.roundNumber}
+                    </span>
+                  ) : null}
+                </div>
                 {viewer.myShowSix.lockedAt && (
                   <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 text-xs text-amber-300">
                     🔒 Travado
                   </span>
                 )}
               </div>
+
               <ShowSixTeamCard
                 slots={viewer.myShowSix.pokemon}
                 speciesMap={speciesMap}
                 movesMap={catalog.moves}
                 compact
               />
+
+              {viewer.myShowSix.canChangeThisRound && savedTeams.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-zinc-800">
+                  <select
+                    value={selectedTeamId}
+                    onChange={(e) => setSelectedTeamId(e.target.value)}
+                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs"
+                  >
+                    {savedTeams.map((team) => (
+                      <option key={team.id} value={team.id}>
+                        {team.name} (
+                        {BATTLE_FORMAT_LABELS[team.battleFormat] ??
+                          team.battleFormat}
+                        )
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={busy || !selectedTeamId}
+                    onClick={handleSwapRoundTeam}
+                    className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                  >
+                    {busy ? "Atualizando..." : "Usar este time na rodada"}
+                  </button>
+                </div>
+              )}
             </section>
           )}
 
@@ -631,31 +709,44 @@ function TournamentDetailContent() {
                   key={p.id}
                   className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
                 >
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="w-6 text-xs font-mono text-zinc-500">
                       #{idx + 1}
                     </span>
                     {p.teamTag ? (
                       <Link
                         href={`/squads/${encodeURIComponent(p.teamTag)}`}
-                        className="font-semibold text-zinc-100 hover:text-emerald-300"
+                        className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
+                          p.disqualified
+                            ? "text-zinc-500 line-through"
+                            : "text-zinc-100"
+                        }`}
                       >
-                        {p.displayNick}
-                        <CountryBadge countryCode={p.countryCode}/>
+                        <span>{p.displayNick}</span>
+                        <CountryBadge countryCode={p.countryCode} />
                       </Link>
                     ) : (
                       <Link
                         href={`/players/${encodeURIComponent(p.displayNick)}`}
-                        className="font-semibold text-zinc-100 hover:text-emerald-300"
+                        className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
+                          p.disqualified
+                            ? "text-zinc-500 line-through"
+                            : "text-zinc-100"
+                        }`}
                       >
-                        {p.displayNick}
-                        <CountryBadge countryCode={p.countryCode}/>
+                        <span>{p.displayNick}</span>
+                        <CountryBadge countryCode={p.countryCode} />
                       </Link>
                     )}
                     <AwardBadge award={p.bestAward ?? null} />
                     {!p.hasAccount && !p.teamId && (
                       <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
                         Sem conta
+                      </span>
+                    )}
+                    {p.disqualified && (
+                      <span className="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                        DQ
                       </span>
                     )}
                   </div>

@@ -27,6 +27,7 @@ interface SubMatchResponse {
     boardNumber: number;
     battleFormat: string;
     allowMegas: boolean;
+    summary?: string;
   }>;
   rosterA: Array<{ playerId: string; displayNick: string }>;
   rosterB: Array<{ playerId: string; displayNick: string }>;
@@ -189,6 +190,13 @@ export function SquadSubMatchPanel({
   const defaultWin = Math.floor(data.bestOf / 2) + 1;
   const showAdminOverride = Boolean((isAdmin ?? data.isAdmin) && data.isAdmin);
 
+  const boardSummaryByNum = new Map(
+    data.boards.map((b) => [
+      b.boardNumber,
+      b.summary ?? BATTLE_FORMAT_LABELS[b.battleFormat] ?? b.battleFormat,
+    ])
+  );
+
   return (
     <div className="mt-3 border-t border-zinc-800 pt-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -229,7 +237,7 @@ export function SquadSubMatchPanel({
               className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs"
             >
               <span className="sm:col-span-3 font-semibold text-zinc-300">
-                Mesa {b.boardNumber} · {BATTLE_FORMAT_LABELS[b.battleFormat]}
+                boardSummaryByNum.get(b.boardNumber)
               </span>
               <select
                 value={lineupDraft[b.boardNumber]?.a ?? ""}
@@ -313,7 +321,7 @@ export function SquadSubMatchPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
-                      M{sm.boardNumber} · {BATTLE_FORMAT_LABELS[sm.battleFormat]}
+                      boardSummaryByNum.get(sm.boardNumber)
                     </span>
                     <span
                       className={

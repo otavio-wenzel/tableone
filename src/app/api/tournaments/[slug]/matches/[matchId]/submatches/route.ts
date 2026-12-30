@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { getSquadMembership, canManageSquadCompetition } from "@/lib/squads";
 import { type BattleFormatCode } from "@/lib/battle-formats";
+import { formatBoardFormatSummary } from "@/lib/battle-formats";
 
 const setLineupSchema = z.discriminatedUnion("action", [
   z.object({
@@ -102,10 +103,23 @@ export async function GET(
     const boards = Array.from({ length: boardCount }, (_, idx) => {
       const boardNumber = idx + 1;
       const cfg = boardConfigByNum[boardNumber];
+      const battleFormat = cfg?.battleFormat ?? tournament.battleFormat;
+      const allowedTags = cfg ? [...cfg.allowedTags] : [...tournament.allowedTags];
+      const bannedTags = cfg ? [...cfg.bannedTags] : [...tournament.bannedTags];
+      const customLabel = cfg ? cfg.customLabel : tournament.customFormatName;
       return {
         boardNumber,
-        battleFormat: cfg?.battleFormat ?? tournament.battleFormat,
+        battleFormat,
         allowMegas: cfg ? cfg.allowMegas : tournament.allowMegas,
+        allowedTags,
+        bannedTags,
+        customLabel,
+        summary: formatBoardFormatSummary({
+          battleFormat,
+          allowedTags,
+          bannedTags,
+          customLabel,
+        }),
       };
     });
 

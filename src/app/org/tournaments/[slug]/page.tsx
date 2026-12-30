@@ -1,50 +1,108 @@
 "use client";
 
-import { FormEvent, Suspense, useCallback, useEffect, useState } from "react";
+import {
+  FormEvent,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   BATTLE_FORMAT_LABELS,
+  BEST_OF_OPTIONS,
+  computeRecommendedSwissRounds,
+  formatBestOfShort,
+  formatDurationMinutes,
+  getAllowedStageFormats,
   getBattleFormatBadgeClass,
+  getStageFormatLabel,
   TOURNAMENT_STATUS_LABELS,
+  type StageFormatCode,
 } from "@/lib/tournament-constants";
 import type { CatalogMove, CatalogSpecies } from "@/components/ShowSixBuilder";
 import { TournamentBracketPanel } from "@/components/TournamentBracketPanel";
-import { TournamentChatPanel } from "@/components/TournamentChatPanel";
 import { AwardBadge } from "@/components/AwardBadge";
-import { ActionToast, type ToastMessage } from "@/components/ActionToast";
-import { OrgContextButton } from "@/components/OrgContextButton";
-import type { BestAwardBadge } from "@/lib/awards-constants";
 import { CountryBadge } from "@/components/CountryBadge";
+import { ActionToast, type ToastMessage } from "@/components/ActionToast";
+import type { BestAwardBadge } from "@/lib/awards-constants";
 
-interface OrgTournamentDetail {
+type OrgTab = "control" | "participants" | "settings";
+
+interface StageDetail {
+  id: string;
+  order: number;
+  name: string;
+  format: StageFormatCode;
+  autoRounds: boolean;
+  maxRounds: number | null;
+  groupCount: number | null;
+  playersPerGroup: number | null;
+  advanceCount: number | null;
+  advanceScope: "OVERALL" | "PER_GROUP";
+  timeControlScope: "PER_ROUND" | "PER_STAGE";
+  durationMinutes: number;
+  releaseAllRoundsAtOnce: boolean;
+  matchCount: number;
+}
+
+interface TournamentDetailData {
   tournament: {
     id: string;
-    leagueId?: string | null;
+    leagueId: string | null;
     name: string;
     slug: string;
     status: string;
     mode: string;
-    registrationMode: string;
+    registrationMode: "OPEN_SIGNUP" | "MANUAL_ONLY";
+    seedingMode: "RANDOM" | "MANUAL" | "LEAGUE_RANK";
     maxParticipants: number | null;
     bestOf: number;
     battleFormat: string;
     isHybridFormat: boolean;
     allowMegas: boolean;
+    cupRulesSummary: string | null;
     requireShowSix: boolean;
-    roundDurationMinutes: number;
+    showSixVisibility: "OPPONENT_ONLY" | "PUBLIC";
+    showSixLockPolicy: "FIXED_TOURNAMENT" | "PER_ROUND";
+    isAtomic: boolean;
+    autoAdvanceRound: boolean;
+    autoAdvancePhase: boolean;
     chatEnabled: boolean;
+    chatExpiresAt: string | null;
+    startMode: "MANUAL" | "AUTOMATIC";
+    startsAt: string | null;
+    endsAt: string | null;
+    registrationOpensAt: string | null;
+    registrationClosesAt: string | null;
   };
+  activeStage: {
+    id: string;
+    order: number;
+    name: string;
+    format: string;
+    currentRound: number;
+  } | null;
+  stages: StageDetail[];
+  boardConfigs: Array<{
+    boardNumber: number;
+    battleFormat: string;
+    summary: string;
+  }>;
   participants: Array<{
     id: string;
     playerId: string | null;
-    teamId?: string | null;
+    teamId: string | null;
+    teamTag: string | null;
     displayNick: string;
-    countryCode?: string | null;
+    countryCode: string | null;
     hasAccount: boolean;
     hasShowSix: boolean;
     showSixLocked: boolean;
-    bestAward?: BestAwardBadge | null;
+    disqualified: boolean;
+    bestAward: BestAwardBadge | null;
   }>;
   viewer: {
     authenticated: boolean;
@@ -52,28 +110,32 @@ interface OrgTournamentDetail {
   };
 }
 
-interface TournamentAdminItem {
+interface TournamentAdminRow {
   userId: string;
   displayNick: string;
   role: "MASTER" | "ADMIN";
   isSelf: boolean;
 }
 
-interface MyLeagueOption {
+interface ManagedLeagueOption {
   id: string;
   name: string;
-  slug: string;
 }
 
-type OrgTournamentTab = "control" | "participants" | "chat" | "admins";
+function toLocalDateTimeInput(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
 
-async function safeJson(res: Response) {
-  const raw = await res.text();
-  try {
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return { error: `Erro HTTP ${res.status}.` };
-  }
+function toIsoOrNull(localStr: string): string | null {
+  if (!localStr.trim()) return null;
+  const d = new Date(localStr);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 function OrgTournamentManageContent() {
@@ -81,80 +143,163 @@ function OrgTournamentManageContent() {
   const router = useRouter();
   const slug = params.slug;
 
-  const [data, setData] = useState<OrgTournamentDetail | null>(null);
+  const [tab, setTab] = useState<OrgTab>("control");
+  const [data, setData] = useState<TournamentDetailData | null>(null);
+  const [admins, setAdmins] = useState<TournamentAdminRow[]>([]);
+  const [myLeagues, setMyLeagues] = useState<ManagedLeagueOption[]>([]);
   const [catalog, setCatalog] = useState<{
     species: CatalogSpecies[];
     moves: Record<string, CatalogMove>;
   } | null>(null);
-  const [admins, setAdmins] = useState<TournamentAdminItem[]>([]);
-  const [myLeagues, setMyLeagues] = useState<MyLeagueOption[]>([]);
-  const [selectedLeagueId, setSelectedLeagueId] = useState("");
 
-  const [activeTab, setActiveTab] = useState<OrgTournamentTab>("control");
-  const [manualNicks, setManualNicks] = useState("");
-  const [newAdminNick, setNewAdminNick] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  // Participantes
+  const [manualNicks, setManualNicks] = useState("");
+  const [dqTarget, setDqTarget] = useState<{
+    id: string;
+    displayNick: string;
+  } | null>(null);
+
+  // Configurações gerais editáveis
+  const [editName, setEditName] = useState("");
+  const [editBestOf, setEditBestOf] = useState(3);
+  const [editRegMode, setEditRegMode] = useState<"OPEN_SIGNUP" | "MANUAL_ONLY">(
+    "OPEN_SIGNUP"
+  );
+  const [editSeeding, setEditSeeding] = useState<
+    "RANDOM" | "MANUAL" | "LEAGUE_RANK"
+  >("RANDOM");
+  const [editMaxParticipants, setEditMaxParticipants] = useState("");
+  const [editRequireShowSix, setEditRequireShowSix] = useState(true);
+  const [editVisibility, setEditVisibility] = useState<
+    "OPPONENT_ONLY" | "PUBLIC"
+  >("OPPONENT_ONLY");
+  const [editLockPolicy, setEditLockPolicy] = useState<
+    "FIXED_TOURNAMENT" | "PER_ROUND"
+  >("FIXED_TOURNAMENT");
+  const [editAutoAdvance, setEditAutoAdvance] = useState(false);
+  const [editChatEnabled, setEditChatEnabled] = useState(false);
+  const [editStartMode, setEditStartMode] = useState<"MANUAL" | "AUTOMATIC">(
+    "MANUAL"
+  );
+  const [editStartsAt, setEditStartsAt] = useState("");
+  const [editEndsAt, setEditEndsAt] = useState("");
+  const [editRegOpensAt, setEditRegOpensAt] = useState("");
+  const [editRegClosesAt, setEditRegClosesAt] = useState("");
+  const [editLeagueId, setEditLeagueId] = useState("");
+
+  // Edição de fase futura
+  const [editingStageId, setEditingStageId] = useState<string | null>(null);
+  const [stageDraft, setStageDraft] = useState<{
+    name: string;
+    format: StageFormatCode;
+    autoRounds: boolean;
+    maxRounds: number;
+    playersPerGroup: number;
+    advanceCount: number;
+    advanceScope: "OVERALL" | "PER_GROUP";
+    timeControlScope: "PER_ROUND" | "PER_STAGE";
+    durationMinutes: number;
+  } | null>(null);
+
+  // Equipe de admins
+  const [newAdminNick, setNewAdminNick] = useState("");
+
   const clearToast = useCallback(() => setToast(null), []);
+
+  const syncSettingsFromTournament = useCallback(
+    (t: TournamentDetailData["tournament"]) => {
+      setEditName(t.name);
+      setEditBestOf(t.bestOf);
+      setEditRegMode(t.registrationMode);
+      setEditSeeding(t.seedingMode);
+      setEditMaxParticipants(t.maxParticipants ? String(t.maxParticipants) : "");
+      setEditRequireShowSix(t.requireShowSix);
+      setEditVisibility(t.showSixVisibility);
+      setEditLockPolicy(t.showSixLockPolicy);
+      setEditAutoAdvance(t.autoAdvanceRound || t.autoAdvancePhase);
+      setEditChatEnabled(t.chatEnabled);
+      setEditStartMode(t.startMode);
+      setEditStartsAt(toLocalDateTimeInput(t.startsAt));
+      setEditEndsAt(toLocalDateTimeInput(t.endsAt));
+      setEditRegOpensAt(toLocalDateTimeInput(t.registrationOpensAt));
+      setEditRegClosesAt(toLocalDateTimeInput(t.registrationClosesAt));
+      setEditLeagueId(t.leagueId ?? "");
+    },
+    []
+  );
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [tRes, cRes, aRes, lRes] = await Promise.all([
+      const [tRes, aRes, lRes, cRes] = await Promise.all([
         fetch(`/api/tournaments/${slug}`),
-        fetch("/api/catalog"),
         fetch(`/api/tournaments/${slug}/admins`),
         fetch("/api/leagues?mine=1"),
+        fetch("/api/catalog"),
       ]);
 
       if (tRes.ok) {
-        const tJson: OrgTournamentDetail = await tRes.json();
+        const tJson: TournamentDetailData = await tRes.json();
         setData(tJson);
-        setSelectedLeagueId(tJson.tournament.leagueId ?? "");
+        syncSettingsFromTournament(tJson.tournament);
       } else {
         setData(null);
       }
 
-      if (cRes.ok) setCatalog(await cRes.json());
       if (aRes.ok) {
         const aJson = await aRes.json();
         setAdmins(aJson.admins ?? []);
       }
+
       if (lRes.ok) {
         const lJson = await lRes.json();
         setMyLeagues(lJson.leagues ?? []);
       }
+
+      if (cRes.ok) {
+        setCatalog(await cRes.json());
+      }
     } finally {
       setLoading(false);
     }
-  }, [slug]);
+  }, [slug, syncSettingsFromTournament]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
-  async function handlePatchTournament(
-    payload: Record<string, unknown>,
-    successMsg: string
-  ) {
+  const activeStageIsRoundRobin = useMemo(
+    () => data?.activeStage?.format === "ROUND_ROBIN",
+    [data?.activeStage?.format]
+  );
+
+  async function handleStatusChange(nextStatus: string) {
+    if (
+      nextStatus === "CANCELLED" &&
+      !window.confirm("Tem certeza que deseja cancelar este torneio?")
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       const res = await fetch(`/api/tournaments/${slug}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ status: nextStatus }),
       });
-      const json = await safeJson(res);
+      const json = await res.json();
       if (!res.ok) {
-        setToast({
-          type: "error",
-          text: json.error ?? "Erro ao atualizar torneio.",
-        });
+        setToast({ type: "error", text: json.error ?? "Erro ao mudar status." });
         return;
       }
-      setToast({ type: "success", text: successMsg });
+      setToast({
+        type: "success",
+        text: `Status alterado para ${TOURNAMENT_STATUS_LABELS[nextStatus] ?? nextStatus}!`,
+      });
       await loadAll();
     } finally {
       setBusy(false);
@@ -165,7 +310,7 @@ function OrgTournamentManageContent() {
     e.preventDefault();
     const nicks = manualNicks
       .split(/[\n,;]+/)
-      .map((s) => s.trim())
+      .map((n) => n.trim())
       .filter(Boolean);
     if (nicks.length === 0) return;
 
@@ -176,188 +321,346 @@ function OrgTournamentManageContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "manual_add", nicks }),
       });
-      const json = await safeJson(res);
+      const json = await res.json();
       if (!res.ok) {
-        setToast({
-          type: "error",
-          text: json.error ?? "Erro ao adicionar jogadores.",
-        });
+        setToast({ type: "error", text: json.error ?? "Erro ao adicionar." });
         return;
       }
-
-      const summary = [
-        json.added?.length ? `Adicionados: ${json.added.join(", ")}` : null,
-        json.skipped?.length ? `Ignorados: ${json.skipped.join(", ")}` : null,
-      ]
-        .filter(Boolean)
-        .join(" | ");
-
       setManualNicks("");
-      setToast({ type: "success", text: summary || "Lista atualizada!" });
+      const addedCount = (json.added ?? []).length;
+      const skippedCount = (json.skipped ?? []).length;
+      setToast({
+        type: "success",
+        text: `${addedCount} adicionado(s)${
+          skippedCount > 0 ? ` · ${skippedCount} ignorado(s)` : ""
+        }.`,
+      });
       await loadAll();
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleRemoveParticipant(participantId: string, nick: string) {
-    if (!window.confirm(`Remover "${nick}" deste torneio?`)) return;
+  async function handleRemoveBeforeStart(participantId: string, nick: string) {
+    if (!window.confirm(`Remover "${nick}" da lista de inscritos?`)) return;
     setBusy(true);
     try {
       const res = await fetch(
-        `/api/tournaments/${slug}/participants?participantId=${participantId}`,
+        `/api/tournaments/${slug}/participants?participantId=${encodeURIComponent(
+          participantId
+        )}`,
         { method: "DELETE" }
       );
-      const json = await safeJson(res);
+      const json = await res.json();
       if (!res.ok) {
-        setToast({
-          type: "error",
-          text: json.error ?? "Erro ao remover participante.",
-        });
+        setToast({ type: "error", text: json.error ?? "Erro ao remover." });
         return;
       }
-      setToast({ type: "success", text: `${nick} removido do torneio.` });
+      setToast({ type: "success", text: `${nick} removido da inscrição.` });
       await loadAll();
     } finally {
       setBusy(false);
     }
   }
 
-  async function sendAdminAction(payload: Record<string, unknown>) {
+  async function handleConfirmDisqualify() {
+    if (!dqTarget) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/tournaments/${slug}/participants`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "disqualify",
+          participantId: dqTarget.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "Não foi possível desqualificar.",
+        });
+        return;
+      }
+      setDqTarget(null);
+      setToast({
+        type: "success",
+        text: json.message ?? "Participante desqualificado.",
+      });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveSettings(e: FormEvent) {
+    e.preventDefault();
+    if (!data) return;
+    const isPreStart =
+      data.tournament.status === "DRAFT" ||
+      data.tournament.status === "REGISTRATION_OPEN";
+
+    setBusy(true);
+    try {
+      const payload: Record<string, unknown> = {
+        endsAt: toIsoOrNull(editEndsAt),
+        registrationOpensAt: toIsoOrNull(editRegOpensAt),
+        registrationClosesAt: toIsoOrNull(editRegClosesAt),
+        chatEnabled: editChatEnabled,
+        autoAdvanceRound: data.tournament.isAtomic ? true : editAutoAdvance,
+        autoAdvancePhase: data.tournament.isAtomic ? true : editAutoAdvance,
+      };
+
+      if (isPreStart) {
+        payload.name = editName;
+        payload.bestOf = editBestOf;
+        payload.registrationMode = editRegMode;
+        payload.seedingMode = editSeeding;
+        payload.maxParticipants = editMaxParticipants
+          ? Number(editMaxParticipants)
+          : null;
+        payload.requireShowSix = editRequireShowSix;
+        payload.showSixVisibility = editVisibility;
+        payload.showSixLockPolicy = editLockPolicy;
+        payload.startMode = editStartMode;
+        payload.startsAt = toIsoOrNull(editStartsAt);
+      }
+
+      const res = await fetch(`/api/tournaments/${slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "Erro ao salvar configurações.",
+        });
+        return;
+      }
+      setToast({
+        type: "success",
+        text: json.message ?? "Configurações salvas!",
+      });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveLeagueLink() {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/tournaments/${slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leagueId: editLeagueId || null }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "Erro ao atualizar vínculo com liga.",
+        });
+        return;
+      }
+      setToast({ type: "success", text: "Vínculo com liga atualizado!" });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openStageEditor(st: StageDetail) {
+    setEditingStageId(st.id);
+    setStageDraft({
+      name: st.name,
+      format: st.format,
+      autoRounds: st.autoRounds,
+      maxRounds: st.maxRounds ?? 4,
+      playersPerGroup: st.playersPerGroup ?? 4,
+      advanceCount: st.advanceCount ?? 2,
+      advanceScope: st.advanceScope,
+      timeControlScope: st.timeControlScope,
+      durationMinutes: st.durationMinutes,
+    });
+  }
+
+  async function handleSaveStageUpdate() {
+    if (!editingStageId || !stageDraft) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/tournaments/${slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          stageUpdate: {
+            stageId: editingStageId,
+            ...stageDraft,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "Erro ao atualizar fase.",
+        });
+        return;
+      }
+      setEditingStageId(null);
+      setStageDraft(null);
+      setToast({ type: "success", text: json.message ?? "Fase atualizada!" });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAdminAction(body: Record<string, unknown>) {
     setBusy(true);
     try {
       const res = await fetch(`/api/tournaments/${slug}/admins`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       });
-      const json = await safeJson(res);
+      const json = await res.json();
       if (!res.ok) {
         setToast({ type: "error", text: json.error ?? "Erro na operação." });
-        return false;
+        return;
       }
+      setNewAdminNick("");
       setToast({ type: "success", text: json.message ?? "Atualizado!" });
+      if (body.action === "step_down_admin") {
+        router.push("/org?area=tournaments");
+        return;
+      }
       await loadAll();
-      return true;
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function handleAddAdmin(e: FormEvent) {
-    e.preventDefault();
-    if (!newAdminNick.trim()) return;
-    const ok = await sendAdminAction({
-      action: "add_admin",
-      nick: newAdminNick.trim(),
-    });
-    if (ok) setNewAdminNick("");
-  }
-
-  async function handleStepDown() {
-    if (
-      !window.confirm(
-        "Você deixará a administração deste torneio. Continuar?"
-      )
-    ) {
-      return;
-    }
-    const ok = await sendAdminAction({ action: "step_down_admin" });
-    if (ok) {
-      router.push("/org?area=tournaments");
     }
   }
 
   if (loading) {
     return (
       <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
-        Carregando gestão do torneio...
+        Carregando painel do torneio...
       </main>
     );
   }
 
-  if (!data) {
+  if (!data || !data.viewer.adminRole) {
     return (
       <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center space-y-4">
-        <p className="text-zinc-300">Torneio não encontrado.</p>
+        <p className="text-lg font-bold text-amber-300">Acesso Restrito</p>
+        <p className="text-sm text-zinc-400">
+          Apenas administradores ativos deste torneio podem acessar este painel.
+        </p>
         <Link
           href="/org?area=tournaments"
-          className="text-amber-300 underline text-sm"
+          className="inline-block rounded-xl border border-zinc-700 px-4 py-2 text-xs text-zinc-200"
         >
-          Voltar para meus torneios
+          ← Voltar para Meus Torneios
         </Link>
       </main>
     );
   }
 
-  const { tournament, participants, viewer } = data;
+  const { tournament, stages, boardConfigs, participants, viewer } = data;
   const isMaster = viewer.adminRole === "MASTER";
-  const isAdmin = viewer.adminRole === "ADMIN";
-
-  // BLINDAGEM DE TELA (403)
-  if (!viewer.adminRole) {
-    return (
-      <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8">
-        <div className="mx-auto max-w-lg rounded-2xl border border-red-500/40 bg-red-500/10 p-6 text-center space-y-4">
-          <h1 className="text-lg font-bold text-red-200">Acesso Restrito</h1>
-          <p className="text-sm text-zinc-300">
-            Você não possui permissão ativa de administrador no torneio{" "}
-            <strong>{tournament.name}</strong>.
-          </p>
-          <div className="flex flex-wrap justify-center gap-2.5">
-            <Link
-              href={`/tournaments/${tournament.slug}`}
-              className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950"
-            >
-              Ver página do torneio
-            </Link>
-            <Link
-              href="/org?area=tournaments"
-              className="rounded-xl border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-200"
-            >
-              Voltar à Organização
-            </Link>
-          </div>
-        </div>
-      </main>
-    );
-  }
-
-  const canEditParticipants =
+  const isPreStart =
     tournament.status === "DRAFT" || tournament.status === "REGISTRATION_OPEN";
-  const showBracket =
-    tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
+  const isInProgress = tournament.status === "IN_PROGRESS";
+  const isEnded =
+    tournament.status === "COMPLETED" || tournament.status === "CANCELLED";
 
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100">
       <ActionToast toast={toast} onClose={clearToast} />
 
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:py-8 space-y-5">
-        <header className="border-b border-amber-500/25 pb-5 space-y-3">
-          <Link
-            href="/org?area=tournaments"
-            className="text-xs font-semibold uppercase tracking-wider text-amber-300 hover:underline"
-          >
-            ← Meus Torneios
-          </Link>
+      {/* MODAL DE CONFIRMAÇÃO DE DESQUALIFICAÇÃO */}
+      {dqTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-red-500/40 bg-zinc-900 p-5 space-y-4 shadow-2xl">
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-red-300">
+                Desqualificar {dqTarget.displayNick}?
+              </h3>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                {activeStageIsRoundRobin ? (
+                  <>
+                    Na fase atual (<strong>Grupos / Pontos Corridos</strong>),{" "}
+                    <strong>todos os confrontos</strong> deste participante
+                    serão definidos como derrota por W.O., concedendo vitória
+                    técnica (2 pts) aos adversários.
+                  </>
+                ) : (
+                  <>
+                    Na fase atual (
+                    <strong>
+                      {getStageFormatLabel(data.activeStage?.format ?? "SWISS")}
+                    </strong>
+                    ), a derrota por W.O. será aplicada{" "}
+                    <strong>
+                      apenas no confronto em aberto (ou no último confronto com
+                      resultado reportado)
+                    </strong>
+                    , concedendo vitória técnica (2 pts) ao adversário e
+                    removendo o participante das próximas rodadas.
+                  </>
+                )}
+              </p>
+              <p className="text-[11px] text-zinc-500">
+                Esta ação não pode ser desfeita.
+              </p>
+            </div>
 
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setDqTarget(null)}
+                className="rounded-xl border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-500"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleConfirmDisqualify}
+                className="rounded-xl bg-red-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-red-400 disabled:opacity-40"
+              >
+                {busy ? "Desqualificando..." : "Confirmar Desqualificação"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:py-8 space-y-5">
+        {/* CABEÇALHO COMPACTO */}
+        <header className="border-b border-amber-500/25 pb-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1 min-w-0">
+            <div className="space-y-1.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-extrabold truncate">
+                <h1 className="text-2xl sm:text-3xl font-extrabold truncate">
                   {tournament.name}
                 </h1>
-                <span className="rounded-full border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
                   {viewer.adminRole}
                 </span>
-                <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-[11px] font-medium text-zinc-200">
+                <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-[11px] text-zinc-200">
                   {TOURNAMENT_STATUS_LABELS[tournament.status] ??
                     tournament.status}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
                 <span
-                  className={`rounded-full border px-2 py-0.5 font-semibold ${getBattleFormatBadgeClass(
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${getBattleFormatBadgeClass(
                     tournament.battleFormat
                   )}`}
                 >
@@ -366,164 +669,118 @@ function OrgTournamentManageContent() {
                     : BATTLE_FORMAT_LABELS[tournament.battleFormat] ??
                       tournament.battleFormat}
                 </span>
-                <span className="text-zinc-400">
-                  · {participants.length} inscrito(s) · MD{tournament.bestOf}
-                </span>
+                <span>· {participants.length} inscrito(s)</span>
+                <span>· {formatBestOfShort(tournament.bestOf)}</span>
+                {tournament.cupRulesSummary && (
+                  <span className="text-emerald-300">
+                    · {tournament.cupRulesSummary}
+                  </span>
+                )}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <OrgContextButton
-                direction="to-user"
-                targetHref={`/tournaments/${tournament.slug}`}
-                label="Ver como Usuário"
-              />
-              {isAdmin && (
+            <Link
+              href={`/tournaments/${tournament.slug}`}
+              className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+            >
+              🎮 Ver como Usuário
+            </Link>
+          </div>
+
+          {/* 3 ABAS LIMPAS */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
+            {[
+              { id: "control" as const, label: "Controle & Chaves" },
+              {
+                id: "participants" as const,
+                label: `Participantes (${participants.length})`,
+              },
+              { id: "settings" as const, label: "Configurações" },
+            ].map((item) => {
+              const active = tab === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  disabled={busy}
-                  onClick={handleStepDown}
-                  className="rounded-xl border border-red-500/40 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                  onClick={() => setTab(item.id)}
+                  className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? "border-amber-400/70 bg-amber-500/15 text-amber-200"
+                      : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                  }`}
                 >
-                  Deixar de ser Admin
+                  {item.label}
                 </button>
-              )}
-            </div>
+              );
+            })}
           </div>
         </header>
 
-        {/* ABAS DO PAINEL DE GESTÃO */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          {[
-            { id: "control" as const, label: "Controle & Chaves" },
-            {
-              id: "participants" as const,
-              label: `Participantes (${participants.length})`,
-            },
-            { id: "chat" as const, label: "Chat" },
-            {
-              id: "admins" as const,
-              label: `Equipe & Liga (${admins.length})`,
-            },
-          ].map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
-                  active
-                    ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
-                    : "border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* ABA 1: CONTROLE DE STATUS E CHAVES (isAdmin={true}) */}
-        {activeTab === "control" && (
+        {/* ABA 1: CONTROLE & CHAVES */}
+        {tab === "control" && (
           <div className="space-y-5">
-            <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 sm:p-5 space-y-3">
-              <h2 className="text-sm font-bold text-amber-200">
-                Controle de Ciclo do Torneio
-              </h2>
+            {!isEnded && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-zinc-900/60 p-4">
+                <div className="text-xs text-zinc-300">
+                  <p className="font-semibold text-amber-200">
+                    Controle de Ciclo do Torneio
+                  </p>
+                  <p className="text-zinc-400">
+                    {isPreStart
+                      ? "Ao iniciar o torneio, o chaveamento da Fase 1 é gerado automaticamente e as regras estruturais travam."
+                      : "Gerencie placares, disputas e avanço de rodadas/fases abaixo."}
+                  </p>
+                </div>
 
-              <div className="flex flex-wrap gap-2">
-                {tournament.status === "DRAFT" && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      handlePatchTournament(
-                        { status: "REGISTRATION_OPEN" },
-                        "Inscrições abertas!"
-                      )
-                    }
-                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-                  >
-                    Abrir Inscrições
-                  </button>
-                )}
-
-                {tournament.status === "REGISTRATION_OPEN" && (
-                  <button
-                    type="button"
-                    disabled={busy || participants.length < 2}
-                    onClick={() =>
-                      handlePatchTournament(
-                        { status: "IN_PROGRESS" },
-                        "Torneio iniciado e Rodada 1 gerada!"
-                      )
-                    }
-                    className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
-                  >
-                    Iniciar Torneio (Travar Show 6)
-                  </button>
-                )}
-
-                {tournament.status === "IN_PROGRESS" && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "Encerrar manualmente este torneio agora?"
-                        )
-                      ) {
-                        handlePatchTournament(
-                          { status: "COMPLETED" },
-                          "Torneio encerrado!"
-                        );
-                      }
-                    }}
-                    className="rounded-xl bg-sky-400 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-sky-300 disabled:opacity-40"
-                  >
-                    Encerrar Torneio
-                  </button>
-                )}
-
-                {tournament.status !== "COMPLETED" &&
-                  tournament.status !== "CANCELLED" && (
+                <div className="flex flex-wrap gap-2">
+                  {tournament.status === "DRAFT" && (
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            "Cancelar este torneio? Esta ação interrompe o andamento."
-                          )
-                        ) {
-                          handlePatchTournament(
-                            { status: "CANCELLED" },
-                            "Torneio cancelado."
-                          );
-                        }
-                      }}
-                      className="rounded-xl border border-red-500/40 px-3.5 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                      onClick={() => handleStatusChange("REGISTRATION_OPEN")}
+                      className="rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-sky-400 disabled:opacity-40"
                     >
-                      Cancelar Torneio
+                      Abrir Inscrições
                     </button>
                   )}
 
-                {tournament.requireShowSix && showBracket && (
-                  <Link
-                    href={`/metagame?tournament=${encodeURIComponent(
-                      tournament.slug
-                    )}`}
-                    className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
-                  >
-                    📊 Ver Metagame
-                  </Link>
-                )}
-              </div>
-            </section>
+                  {isPreStart && (
+                    <button
+                      type="button"
+                      disabled={busy || participants.length < 2}
+                      onClick={() => handleStatusChange("IN_PROGRESS")}
+                      className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                    >
+                      ▶ Iniciar Torneio
+                    </button>
+                  )}
 
-            {showBracket ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleStatusChange("CANCELLED")}
+                    className="rounded-xl border border-red-500/40 px-3.5 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                  >
+                    Cancelar Torneio
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {tournament.isHybridFormat && boardConfigs.length > 0 && (
+              <div className="flex flex-wrap gap-2 text-xs">
+                {boardConfigs.map((b) => (
+                  <span
+                    key={b.boardNumber}
+                    className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-sky-200"
+                  >
+                    <strong>Mesa {b.boardNumber}:</strong> {b.summary}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {isInProgress || tournament.status === "COMPLETED" ? (
               <TournamentBracketPanel
                 slug={tournament.slug}
                 bestOf={tournament.bestOf}
@@ -534,31 +791,32 @@ function OrgTournamentManageContent() {
                 onTournamentUpdated={loadAll}
               />
             ) : (
-              <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-8 text-center text-sm text-zinc-500">
-                As chaves e controles de rodada aparecem aqui assim que o torneio for iniciado (mínimo 2 inscritos).
+              <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-8 text-center text-xs text-zinc-500">
+                As chaves e grupos aparecerão aqui assim que você iniciar o torneio (mínimo de 2 inscritos).
               </div>
             )}
           </div>
         )}
 
-        {/* ABA 2: GESTÃO DE PARTICIPANTES */}
-        {activeTab === "participants" && (
+        {/* ABA 2: PARTICIPANTES (REMOVER ANTES DE INICIAR / DESQUALIFICAR EM ANDAMENTO) */}
+        {tab === "participants" && (
           <div className="space-y-5">
-            {canEditParticipants && tournament.mode === "SOLO" && (
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
-                <h2 className="text-base font-bold">
-                  Adicionar Jogadores Manualmente
+            {isPreStart && tournament.mode === "SOLO" && (
+              <form
+                onSubmit={handleManualAdd}
+                className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3"
+              >
+                <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Adicionar Participantes Manualmente
                 </h2>
-                <form onSubmit={handleManualAdd} className="space-y-2.5">
-                  <textarea
-                    rows={3}
-                    value={manualNicks}
-                    onChange={(e) => setManualNicks(e.target.value)}
-                    placeholder={
-                      "Informe 1 nick do Pokémon GO por linha ou separados por vírgula..."
-                    }
-                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  />
+                <textarea
+                  rows={2}
+                  value={manualNicks}
+                  onChange={(e) => setManualNicks(e.target.value)}
+                  placeholder="Digite um ou mais nicks separados por vírgula ou quebra de linha..."
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
+                />
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={busy || !manualNicks.trim()}
@@ -566,65 +824,100 @@ function OrgTournamentManageContent() {
                   >
                     + Adicionar à Lista
                   </button>
-                </form>
-              </section>
+                </div>
+              </form>
             )}
 
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
-              <h2 className="text-base font-bold">
-                Inscritos ({participants.length}
-                {tournament.maxParticipants
-                  ? `/${tournament.maxParticipants}`
-                  : ""}
-                )
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold">
+                  Inscritos ({participants.length}
+                  {tournament.maxParticipants
+                    ? `/${tournament.maxParticipants}`
+                    : ""}
+                  )
+                </h2>
+                {isInProgress && (
+                  <span className="text-[11px] text-zinc-500">
+                    Após iniciar, participantes não são excluídos — use Desqualificar para preservar o histórico.
+                  </span>
+                )}
+              </div>
 
               {participants.length === 0 ? (
-                <p className="text-sm text-zinc-500">
+                <p className="text-xs text-zinc-500 py-4 text-center">
                   Nenhum participante inscrito ainda.
                 </p>
               ) : (
-                <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/60">
                   {participants.map((p, idx) => (
                     <div
                       key={p.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs sm:text-sm"
                     >
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="w-6 text-xs font-mono text-zinc-500">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="w-6 font-mono text-xs text-zinc-500">
                           #{idx + 1}
                         </span>
-                        <span className="font-semibold text-zinc-100">
+                        <span
+                          className={`font-semibold ${
+                            p.disqualified
+                              ? "text-zinc-500 line-through"
+                              : "text-zinc-100"
+                          }`}
+                        >
                           {p.displayNick}
-                          <CountryBadge countryCode={p.countryCode}/>
                         </span>
-                        <AwardBadge award={p.bestAward ?? null} />
+                        <CountryBadge countryCode={p.countryCode} />
+                        <AwardBadge award={p.bestAward} />
                         {!p.hasAccount && !p.teamId && (
-                          <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
+                          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
                             Sem conta
                           </span>
                         )}
-                        {p.hasShowSix && (
-                          <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] text-emerald-300">
-                            {p.showSixLocked
-                              ? "🔒 Show 6 travado"
-                              : "✔ Show 6 enviado"}
+                        {p.disqualified && (
+                          <span className="rounded bg-red-500/20 border border-red-500/35 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                            DESQUALIFICADO
                           </span>
                         )}
                       </div>
 
-                      {canEditParticipants && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            handleRemoveParticipant(p.id, p.displayNick)
-                          }
-                          className="rounded-lg border border-red-500/35 px-2.5 py-1 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-40"
-                        >
-                          Remover
-                        </button>
-                      )}
+                      <div className="flex items-center gap-2 shrink-0">
+                        {p.hasShowSix && (
+                          <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                            {p.showSixLocked ? "🔒 Show 6" : "✔ Show 6"}
+                          </span>
+                        )}
+
+                        {isPreStart && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleRemoveBeforeStart(p.id, p.displayNick)
+                            }
+                            className="rounded-lg border border-red-500/35 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-500/10"
+                          >
+                            Remover
+                          </button>
+                        )}
+
+                        {isInProgress && !p.disqualified && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              setDqTarget({
+                                id: p.id,
+                                displayNick: p.displayNick,
+                              })
+                            }
+                            className="rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/20"
+                          >
+                            Desqualificar
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -633,64 +926,521 @@ function OrgTournamentManageContent() {
           </div>
         )}
 
-        {/* ABA 3: CHAT E MODERAÇÃO */}
-        {activeTab === "chat" && (
-          <div className="space-y-4">
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 flex flex-wrap items-center justify-between gap-3">
+        {/* ABA 3: CONFIGURAÇÕES UNIFICADAS (REGRAS + FASES FUTURAS + LIGA + ADMINS) */}
+        {tab === "settings" && (
+          <div className="space-y-6">
+            {/* A. CONFIGURAÇÕES GERAIS E AUTOMAÇÃO */}
+            <form
+              onSubmit={handleSaveSettings}
+              className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-amber-200">
+                    Regras, Prazos e Automação
+                  </h2>
+                  <p className="text-[11px] text-zinc-400">
+                    {isPreStart
+                      ? "Antes de iniciar, você pode ajustar praticamente todas as regras abaixo."
+                      : "Torneio já iniciado: campos com 🔒 ficam travados para preservar a justiça competitiva."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Nome do Torneio {!isPreStart && "🔒"}
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!isPreStart || isEnded}
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Formato da Série {!isPreStart && "🔒"}
+                  </label>
+                  <select
+                    disabled={!isPreStart || isEnded}
+                    value={editBestOf}
+                    onChange={(e) => setEditBestOf(Number(e.target.value))}
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
+                  >
+                    {BEST_OF_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Inscrição {!isPreStart && "🔒"}
+                  </label>
+                  <select
+                    disabled={!isPreStart || isEnded || tournament.isAtomic}
+                    value={editRegMode}
+                    onChange={(e) =>
+                      setEditRegMode(
+                        e.target.value as "OPEN_SIGNUP" | "MANUAL_ONLY"
+                      )
+                    }
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
+                  >
+                    <option value="OPEN_SIGNUP">Aberta (com conta)</option>
+                    <option value="MANUAL_ONLY">Manual pelo Admin</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Distribuição {!isPreStart && "🔒"}
+                  </label>
+                  <select
+                    disabled={!isPreStart || isEnded}
+                    value={editSeeding}
+                    onChange={(e) =>
+                      setEditSeeding(
+                        e.target.value as "RANDOM" | "MANUAL" | "LEAGUE_RANK"
+                      )
+                    }
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
+                  >
+                    <option value="RANDOM">Sorteio Automático</option>
+                    {tournament.leagueId && (
+                      <option value="LEAGUE_RANK">Ranking da Liga</option>
+                    )}
+                    <option value="MANUAL">Seed Manual</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Limite de Vagas {!isPreStart && "🔒"}
+                  </label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={512}
+                    disabled={!isPreStart || isEnded}
+                    value={editMaxParticipants}
+                    onChange={(e) => setEditMaxParticipants(e.target.value)}
+                    placeholder="Sem limite"
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              {/* PRAZOS */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-zinc-800/80">
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Abertura Inscrições
+                  </label>
+                  <input
+                    type="datetime-local"
+                    disabled={isEnded}
+                    value={editRegOpensAt}
+                    onChange={(e) => setEditRegOpensAt(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Fechamento Inscrições
+                  </label>
+                  <input
+                    type="datetime-local"
+                    disabled={isEnded}
+                    value={editRegClosesAt}
+                    onChange={(e) => setEditRegClosesAt(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Início {!isPreStart && "🔒"}
+                  </label>
+                  <input
+                    type="datetime-local"
+                    disabled={!isPreStart || isEnded}
+                    value={editStartsAt}
+                    onChange={(e) => setEditStartsAt(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400">
+                    Prazo Final (estendível)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    disabled={isEnded}
+                    value={editEndsAt}
+                    onChange={(e) => setEditEndsAt(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              {/* SHOW 6, AUTOMAÇÃO E CHAT */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-800/80">
+                <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs">
+                  <input
+                    type="checkbox"
+                    disabled={!isPreStart || isEnded}
+                    checked={editRequireShowSix}
+                    onChange={(e) => setEditRequireShowSix(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-500"
+                  />
+                  <span>Exigir cadastro de Show 6 {!isPreStart && "🔒"}</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs">
+                  <input
+                    type="checkbox"
+                    disabled={isEnded || tournament.isAtomic}
+                    checked={tournament.isAtomic ? true : editAutoAdvance}
+                    onChange={(e) => setEditAutoAdvance(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-500"
+                  />
+                  <span>
+                    Avanço automático de rodadas e fases{" "}
+                    {tournament.isAtomic && "(Atômico)"}
+                  </span>
+                </label>
+
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 space-y-1.5 sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2.5 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={isEnded}
+                        checked={editChatEnabled}
+                        onChange={(e) => setEditChatEnabled(e.target.checked)}
+                        className="h-4 w-4 accent-emerald-500"
+                      />
+                      <span className="font-semibold">
+                        Ativar chat do torneio
+                      </span>
+                    </label>
+
+                    {tournament.chatEnabled && (
+                      <a
+                        href={`/api/tournaments/${slug}/chat/export`}
+                        className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-200 hover:border-amber-400"
+                      >
+                        ⬇ Exportar histórico (.json)
+                      </a>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-500">
+                    O chat permanece ativo durante todo o torneio e é removido automaticamente 7 dias após o encerramento.
+                  </p>
+                </div>
+              </div>
+
+              {editRequireShowSix && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs text-zinc-400">
+                      Visibilidade do Show 6 {!isPreStart && "🔒"}
+                    </label>
+                    <select
+                      disabled={!isPreStart || isEnded}
+                      value={editVisibility}
+                      onChange={(e) =>
+                        setEditVisibility(
+                          e.target.value as "OPPONENT_ONLY" | "PUBLIC"
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs disabled:opacity-50"
+                    >
+                      <option value="OPPONENT_ONLY">
+                        Apenas adversário da rodada
+                      </option>
+                      <option value="PUBLIC">Público após início</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400">
+                      Troca de Time {!isPreStart && "🔒"}
+                    </label>
+                    <select
+                      disabled={!isPreStart || isEnded}
+                      value={editLockPolicy}
+                      onChange={(e) =>
+                        setEditLockPolicy(
+                          e.target.value as "FIXED_TOURNAMENT" | "PER_ROUND"
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs disabled:opacity-50"
+                    >
+                      <option value="FIXED_TOURNAMENT">
+                        Fixo no torneio inteiro
+                      </option>
+                      <option value="PER_ROUND">
+                        Permitir troca entre rodadas
+                      </option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {!isEnded && (
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="rounded-xl bg-amber-400 px-5 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
+                  >
+                    {busy ? "Salvando..." : "Salvar Configurações"}
+                  </button>
+                </div>
+              )}
+            </form>
+
+            {/* B. ESTRUTURA DE FASES (EDITÁVEL SOMENTE PARA FASES FUTURAS COM 0 PARTIDAS) */}
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
               <div>
-                <h2 className="text-sm font-bold text-zinc-100">
-                  Chat do Torneio
+                <h2 className="text-sm font-bold text-amber-200">
+                  Estrutura de Fases
                 </h2>
-                <p className="text-xs text-zinc-400">
-                  Ative para os participantes combinarem batalhas e trocarem códigos de amizade.
+                <p className="text-[11px] text-zinc-400">
+                  Fases que já iniciaram ficam travadas (🔒). Fases futuras que ainda não geraram partidas podem ser ajustadas.
                 </p>
               </div>
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  handlePatchTournament(
-                    { chatEnabled: !tournament.chatEnabled },
-                    tournament.chatEnabled
-                      ? "Chat desativado."
-                      : "Chat ativado!"
-                  )
-                }
-                className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition disabled:opacity-40 ${
-                  tournament.chatEnabled
-                    ? "border-red-500/40 bg-red-500/10 text-red-200 hover:bg-red-500/20"
-                    : "border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-                }`}
-              >
-                {tournament.chatEnabled ? "Desativar Chat" : "Ativar Chat"}
-              </button>
+              <div className="space-y-3">
+                {stages.map((st, idx) => {
+                  const locked = st.matchCount > 0 || isEnded;
+                  const isEditingThis = editingStageId === st.id && stageDraft;
+                  const allowedFormats = getAllowedStageFormats(
+                    stages.length,
+                    idx
+                  );
+
+                  return (
+                    <div
+                      key={st.id}
+                      className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-zinc-100">
+                            Fase {st.order}: {st.name}
+                          </span>
+                          <p className="text-[11px] text-zinc-400">
+                            {getStageFormatLabel(st.format, stages.length, idx)} ·{" "}
+                            {formatDurationMinutes(st.durationMinutes)}{" "}
+                            {st.timeControlScope === "PER_STAGE"
+                              ? "(fase inteira)"
+                              : "(por rodada)"}
+                            {st.format === "SWISS" &&
+                              (st.autoRounds && !st.maxRounds
+                                ? " · Rodadas automáticas"
+                                : st.maxRounds
+                                ? ` · ${st.maxRounds} rodadas`
+                                : "")}
+                          </p>
+                        </div>
+
+                        {locked ? (
+                          <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-500">
+                            🔒 Fase iniciada
+                          </span>
+                        ) : isEditingThis ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStageId(null);
+                              setStageDraft(null);
+                            }}
+                            className="text-xs text-zinc-400 hover:text-zinc-200"
+                          >
+                            Cancelar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openStageEditor(st)}
+                            className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+                          >
+                            Editar Fase Futura
+                          </button>
+                        )}
+                      </div>
+
+                      {isEditingThis && stageDraft && (
+                        <div className="space-y-3 border-t border-zinc-800 pt-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] text-zinc-400">
+                                Nome da Fase
+                              </label>
+                              <input
+                                type="text"
+                                value={stageDraft.name}
+                                onChange={(e) =>
+                                  setStageDraft({
+                                    ...stageDraft,
+                                    name: e.target.value,
+                                  })
+                                }
+                                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-zinc-400">
+                                Formato
+                              </label>
+                              <select
+                                value={stageDraft.format}
+                                onChange={(e) =>
+                                  setStageDraft({
+                                    ...stageDraft,
+                                    format: e.target.value as StageFormatCode,
+                                  })
+                                }
+                                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                              >
+                                {allowedFormats.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            {stageDraft.format === "SWISS" && (
+                              <div>
+                                <label className="block text-[11px] text-zinc-400">
+                                  Rodadas Suíço
+                                </label>
+                                <select
+                                  value={stageDraft.autoRounds ? "AUTO" : "MANUAL"}
+                                  onChange={(e) =>
+                                    setStageDraft({
+                                      ...stageDraft,
+                                      autoRounds: e.target.value === "AUTO",
+                                    })
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="AUTO">
+                                    Automático (~
+                                    {computeRecommendedSwissRounds(
+                                      Math.max(4, participants.length)
+                                    )}{" "}
+                                    rod.)
+                                  </option>
+                                  <option value="MANUAL">Manual</option>
+                                </select>
+                              </div>
+                            )}
+
+                            {stageDraft.format === "SWISS" &&
+                              !stageDraft.autoRounds && (
+                                <div>
+                                  <label className="block text-[11px] text-zinc-400">
+                                    Nº Rodadas
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={20}
+                                    value={stageDraft.maxRounds}
+                                    onChange={(e) =>
+                                      setStageDraft({
+                                        ...stageDraft,
+                                        maxRounds: Number(e.target.value),
+                                      })
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                                  />
+                                </div>
+                              )}
+
+                            <div>
+                              <label className="block text-[11px] text-zinc-400">
+                                Duração (minutos)
+                              </label>
+                              <input
+                                type="number"
+                                min={5}
+                                max={129600}
+                                value={stageDraft.durationMinutes}
+                                onChange={(e) =>
+                                  setStageDraft({
+                                    ...stageDraft,
+                                    durationMinutes: Number(e.target.value),
+                                  })
+                                }
+                                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+
+                            {idx < stages.length - 1 && (
+                              <div>
+                                <label className="block text-[11px] text-zinc-400">
+                                  Classificados
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={256}
+                                  value={stageDraft.advanceCount}
+                                  onChange={(e) =>
+                                    setStageDraft({
+                                      ...stageDraft,
+                                      advanceCount: Number(e.target.value),
+                                    })
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={handleSaveStageUpdate}
+                              className="rounded-lg bg-amber-400 px-4 py-1.5 text-xs font-bold text-zinc-950"
+                            >
+                              Salvar Fase
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </section>
 
-            {tournament.chatEnabled && (
-              <TournamentChatPanel slug={tournament.slug} />
-            )}
-          </div>
-        )}
-
-        {/* ABA 4: EQUIPE DE ADMINS E VÍNCULO COM LIGA */}
-        {activeTab === "admins" && (
-          <div className="space-y-5">
-            {/* VÍNCULO COM LIGA (EXCLUSIVO MASTER DO TORNEIO E APENAS LIGAS ONDE É ADMIN) */}
+            {/* C. VÍNCULO COM LIGA (MASTER) */}
             {isMaster && (
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
-                <div>
-                  <h2 className="text-base font-bold">Vínculo com Liga</h2>
-                  <p className="text-xs text-zinc-400">
-                    Vincule este torneio a uma liga onde você possui permissão de administrador.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
+              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
+                <h2 className="text-sm font-bold text-amber-200">
+                  Vínculo com Liga
+                </h2>
+                <div className="flex flex-wrap gap-2">
                   <select
-                    value={selectedLeagueId}
-                    onChange={(e) => setSelectedLeagueId(e.target.value)}
-                    className="flex-1 min-w-56 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
+                    value={editLeagueId}
+                    onChange={(e) => setEditLeagueId(e.target.value)}
+                    className="flex-1 min-w-56 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
                   >
                     <option value="">Torneio avulso (sem liga)</option>
                     {myLeagues.map((lg) => (
@@ -699,21 +1449,10 @@ function OrgTournamentManageContent() {
                       </option>
                     ))}
                   </select>
-
                   <button
                     type="button"
-                    disabled={
-                      busy ||
-                      selectedLeagueId === (tournament.leagueId ?? "")
-                    }
-                    onClick={() =>
-                      handlePatchTournament(
-                        { leagueId: selectedLeagueId || null },
-                        selectedLeagueId
-                          ? "Torneio vinculado à liga!"
-                          : "Torneio desvinculado da liga."
-                      )
-                    }
+                    disabled={busy}
+                    onClick={handleSaveLeagueLink}
                     className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
                   >
                     Salvar Vínculo
@@ -722,105 +1461,56 @@ function OrgTournamentManageContent() {
               </section>
             )}
 
-            {/* EQUIPE DE ADMINISTRADORES DO TORNEIO */}
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
-              <div>
-                <h2 className="text-base font-bold">
-                  Administradores do Torneio ({admins.length})
-                </h2>
-                <p className="text-xs text-zinc-400">
-                  Apenas usuários listados aqui podem operar chaves, participantes e resultados deste torneio.
-                </p>
-              </div>
+            {/* D. EQUIPE DE ADMINISTRADORES */}
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-amber-200">
+                    Administradores do Torneio ({admins.length})
+                  </h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Admins podem aprovar placares, resolver disputas e gerenciar rodadas.
+                  </p>
+                </div>
 
-              <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
-                {admins.map((a) => (
-                  <div
-                    key={a.userId}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                {!isMaster && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Deseja deixar a administração deste torneio?"
+                        )
+                      ) {
+                        handleAdminAction({ action: "step_down_admin" });
+                      }
+                    }}
+                    className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10"
                   >
-                    <div className="flex items-center gap-2">
-                      <Link
-                        href={`/players/${encodeURIComponent(a.displayNick)}`}
-                        className="font-semibold text-zinc-100 hover:text-amber-300"
-                      >
-                        {a.displayNick}
-                      </Link>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                          a.role === "MASTER"
-                            ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
-                            : "border-sky-400/40 bg-sky-500/15 text-sky-200"
-                        }`}
-                      >
-                        {a.role}
-                      </span>
-                      {a.isSelf && (
-                        <span className="text-[11px] text-zinc-500">
-                          (você)
-                        </span>
-                      )}
-                    </div>
-
-                    {isMaster && !a.isSelf && (
-                      <div className="flex flex-wrap gap-2 text-xs">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                `Transferir o cargo de MASTER deste torneio para ${a.displayNick}? Você passará a ser Admin.`
-                              )
-                            ) {
-                              sendAdminAction({
-                                action: "transfer_master",
-                                newMasterUserId: a.userId,
-                              });
-                            }
-                          }}
-                          className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-2.5 py-1 text-amber-200 hover:bg-amber-500/20 disabled:opacity-40"
-                        >
-                          Passar Master
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                `Remover ${a.displayNick} da administração deste torneio?`
-                              )
-                            ) {
-                              sendAdminAction({
-                                action: "remove_admin",
-                                userId: a.userId,
-                              });
-                            }
-                          }}
-                          className="rounded-lg border border-red-500/35 px-2.5 py-1 text-red-300 hover:bg-red-500/10 disabled:opacity-40"
-                        >
-                          Remover
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                    Deixar de ser Admin
+                  </button>
+                )}
               </div>
 
               {isMaster && (
                 <form
-                  onSubmit={handleAddAdmin}
-                  className="flex flex-wrap gap-2 pt-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newAdminNick.trim()) return;
+                    handleAdminAction({
+                      action: "add_admin",
+                      nick: newAdminNick.trim(),
+                    });
+                  }}
+                  className="flex flex-wrap gap-2"
                 >
                   <input
                     type="text"
-                    minLength={3}
-                    maxLength={15}
                     value={newAdminNick}
                     onChange={(e) => setNewAdminNick(e.target.value)}
-                    placeholder="Adicionar admin pelo nick do Pokémon GO..."
-                    className="flex-1 min-w-52 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
+                    placeholder="Nick do jogador com conta..."
+                    className="flex-1 min-w-52 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
                   />
                   <button
                     type="submit"
@@ -831,6 +1521,67 @@ function OrgTournamentManageContent() {
                   </button>
                 </form>
               )}
+
+              <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/60">
+                {admins.map((a) => (
+                  <div
+                    key={a.userId}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-zinc-100">
+                        {a.displayNick}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          a.role === "MASTER"
+                            ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                            : "border-sky-400/40 bg-sky-500/15 text-sky-200"
+                        }`}
+                      >
+                        {a.role}
+                      </span>
+                    </div>
+
+                    {isMaster && !a.isSelf && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Transferir o cargo de MASTER para ${a.displayNick}?`
+                              )
+                            ) {
+                              handleAdminAction({
+                                action: "transfer_master",
+                                newMasterUserId: a.userId,
+                              });
+                            }
+                          }}
+                          className="rounded border border-amber-400/40 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-500/10"
+                        >
+                          Passar Master
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            handleAdminAction({
+                              action: "remove_admin",
+                              userId: a.userId,
+                            })
+                          }
+                          className="rounded border border-red-500/40 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </section>
           </div>
         )}
@@ -844,7 +1595,7 @@ export default function OrgTournamentManagePage() {
     <Suspense
       fallback={
         <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
-          Carregando gestão do torneio...
+          Carregando painel do torneio...
         </main>
       }
     >

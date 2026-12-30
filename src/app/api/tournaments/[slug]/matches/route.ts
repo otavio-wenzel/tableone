@@ -89,13 +89,68 @@ export async function GET(
       ? participantsRaw.find((p) => p.playerId === session.player.id) ?? null
       : null;
 
+    const stages = stagesRaw.sort((a, b) => a.order - b.order);
+
+    // Identifica fase e rodada mais recente para seleção de Show 6 em PER_ROUND
+    let latestStageOrder = 0;
+    let latestRoundNumber = 0;
+    for (let i = stages.length - 1; i >= 0; i--) {
+      const stMatches = matchesRaw.filter((m) => m.stageId === stages[i].id);
+      if (stMatches.length > 0) {
+        latestStageOrder = stages[i].order;
+        latestRoundNumber = Math.max(...stMatches.map((m) => m.roundNumber));
+        break;
+      }
+    }
+
+    const pickEntryForPlayer = (playerId: string) => {
+      const list = showSixEntries.filter((e) => e.playerId === playerId);
+      if (list.length === 0) return null;
+      if (tournament.showSixLockPolicy === "PER_ROUND" && latestRoundNumber > 0) {
+        const exact = list.find(
+          (e) =>
+            e.stageOrder === latestStageOrder &&
+            e.roundNumber === latestRoundNumber
+        );
+        if (exact) return exact;
+      }
+      return list.sort(
+        (a, b) =>
+          b.stageOrder - a.stageOrder || b.roundNumber - a.roundNumber
+      )[0];
+    };
+
+    const viewerHasCurrentRoundEntry = Boolean(
+      myParticipant?.playerId &&
+        showSixEntries.some(
+          (e) =>
+            e.playerId === myParticipant.playerId &&
+            (tournament.showSixLockPolicy !== "PER_ROUND" ||
+              (e.stageOrder === latestStageOrder &&
+                e.roundNumber === latestRoundNumber))
+        )
+    );
+
     // Descobre quais adversários o viewer tem direito de ver o Show 6
     const visiblePlayerIds = new Set<string>();
-    if (tournament.showSixVisibility === "PUBLIC" || adminRole) {
+    const isStartedOrEnded =
+      tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
+
+    if (adminRole || (tournament.showSixVisibility === "PUBLIC" && isStartedOrEnded)) {
       for (const pid of playerIds) visiblePlayerIds.add(pid);
-    } else if (myParticipant) {
+    } else if (myParticipant && isStartedOrEnded) {
       if (myParticipant.playerId) visiblePlayerIds.add(myParticipant.playerId);
       for (const m of matchesRaw) {
+        const isCurrentRoundMatch =
+          m.roundNumber === latestRoundNumber && m.status !== "COMPLETED";
+        // Em PER_ROUND, só revela o time do oponente da rodada atual depois que você também enviou o seu
+        if (
+          tournament.showSixLockPolicy === "PER_ROUND" &&
+          isCurrentRoundMatch &&
+          !viewerHasCurrentRoundEntry
+        ) {
+          continue;
+        }
         if (m.participantAId === myParticipant.id && m.participantBId) {
           const opp = participantById[m.participantBId];
           if (opp?.playerId) visiblePlayerIds.add(opp.playerId);
@@ -106,10 +161,17 @@ export async function GET(
       }
     }
 
-    const visibleEntries = showSixEntries.filter((e) =>
-      visiblePlayerIds.has(e.playerId)
-    );
-    const visibleEntryIds = visibleEntries.map((e) => e.id);
+    const chosenEntries: typeof showSixEntries = [];
+    const chosenEntryByPlayerId = new Map<string, (typeof showSixEntries)[number]>();
+    for (const pid of visiblePlayerIds) {
+      const entry = pickEntryForPlayer(pid);
+      if (entry) {
+        chosenEntries.push(entry);
+        chosenEntryByPlayerId.set(pid, entry);
+      }
+    }
+
+    const visibleEntryIds = chosenEntries.map((e) => e.id);
     const visiblePokemon =
       visibleEntryIds.length > 0
         ? await db.orm.public.ShowSixPokemon
@@ -140,7 +202,7 @@ export async function GET(
 
     for (const p of participantsRaw) {
       if (!p.playerId) continue;
-      const entry = visibleEntries.find((e) => e.playerId === p.playerId);
+      const entry = chosenEntryByPlayerId.get(p.playerId);
       if (!entry) continue;
       showSixByParticipantId[p.id] = (pokemonByEntryId[entry.id] ?? [])
         .sort((a, b) => a.slot - b.slot)
@@ -154,8 +216,6 @@ export async function GET(
           chargedMove3Id: pk.chargedMove3Id,
         }));
     }
-
-    const stages = stagesRaw.sort((a, b) => a.order - b.order);
 
     const stageViews = stages.map((st, stageIdx) => {
       const stMatches = matchesRaw

@@ -10,6 +10,32 @@ import {
   recalculateLeagueStandings,
   snapshotLeagueRanksForTournament,
 } from "@/lib/leagues";
+import {
+  formatBoardFormatSummary,
+  formatCupRulesSummary,
+} from "@/lib/battle-formats";
+import { getAllowedStageFormats } from "@/lib/tournament-constants";
+
+const stagePatchSchema = z.object({
+  stageId: z.string().uuid(),
+  name: z.string().trim().min(2).max(50).optional(),
+  format: z
+    .enum([
+      "SWISS",
+      "SINGLE_ELIMINATION",
+      "DOUBLE_ELIMINATION",
+      "ROUND_ROBIN",
+      "DOUBLE_ELIM_GROUPS",
+    ])
+    .optional(),
+  autoRounds: z.boolean().optional(),
+  maxRounds: z.number().int().min(1).max(20).nullable().optional(),
+  playersPerGroup: z.number().int().min(3).max(64).nullable().optional(),
+  advanceCount: z.number().int().min(1).max(256).nullable().optional(),
+  advanceScope: z.enum(["OVERALL", "PER_GROUP"]).optional(),
+  timeControlScope: z.enum(["PER_ROUND", "PER_STAGE"]).optional(),
+  durationMinutes: z.number().int().min(5).max(129600).optional(),
+});
 
 const patchTournamentSchema = z.object({
   status: z
@@ -21,11 +47,29 @@ const patchTournamentSchema = z.object({
       "CANCELLED",
     ])
     .optional(),
+  // Sempre editáveis antes do encerramento
   leagueId: z.string().uuid().nullable().optional(),
-  startsAt: z.string().datetime().nullable().optional(),
   endsAt: z.string().datetime().nullable().optional(),
+  registrationOpensAt: z.string().datetime().nullable().optional(),
   registrationClosesAt: z.string().datetime().nullable().optional(),
   chatEnabled: z.boolean().optional(),
+  autoAdvanceRound: z.boolean().optional(),
+  autoAdvancePhase: z.boolean().optional(),
+  // Travados após iniciar (IN_PROGRESS)
+  name: z.string().trim().min(3).max(80).optional(),
+  bestOf: z.number().int().min(1).max(7).optional(),
+  registrationMode: z.enum(["MANUAL_ONLY", "OPEN_SIGNUP"]).optional(),
+  seedingMode: z.enum(["RANDOM", "MANUAL", "LEAGUE_RANK"]).optional(),
+  maxParticipants: z.number().int().min(2).max(512).nullable().optional(),
+  requireShowSix: z.boolean().optional(),
+  showSixVisibility: z.enum(["PUBLIC", "OPPONENT_ONLY"]).optional(),
+  showSixLockPolicy: z.enum(["FIXED_TOURNAMENT", "PER_ROUND"]).optional(),
+  startMode: z.enum(["MANUAL", "AUTOMATIC"]).optional(),
+  startsAt: z.string().datetime().nullable().optional(),
+  isAtomic: z.boolean().optional(),
+  autoAdvanceDelayMinutes: z.number().int().min(1).max(30).optional(),
+  // Edição de fase futura (0 partidas geradas)
+  stageUpdate: stagePatchSchema.optional(),
 });
 
 export async function GET(
@@ -48,7 +92,7 @@ export async function GET(
       ? await getTournamentAdminRole(tournament.id, session.user.id)
       : null;
 
-    const [stages, boardConfigs, participants, showSixEntries] =
+    const [stagesRaw, boardConfigsRaw, participants, showSixEntries, matchesRaw] =
       await Promise.all([
         db.orm.public.TournamentStage
           .where({ tournamentId: tournament.id })
@@ -58,7 +102,34 @@ export async function GET(
           .all(),
         db.orm.public.Participant.where({ tournamentId: tournament.id }).all(),
         db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
+        db.orm.public.Match.where({ tournamentId: tournament.id }).all(),
       ]);
+
+    const stages = stagesRaw.sort((a, b) => a.order - b.order);
+    const matchCountByStage = new Map<string, number>();
+    for (const m of matchesRaw) {
+      matchCountByStage.set(
+        m.stageId,
+        (matchCountByStage.get(m.stageId) ?? 0) + 1
+      );
+    }
+
+    // Identifica fase ativa e rodada atual
+    let activeStageObj = stages[0] ?? null;
+    for (let i = stages.length - 1; i >= 0; i--) {
+      if ((matchCountByStage.get(stages[i].id) ?? 0) > 0) {
+        activeStageObj = stages[i];
+        break;
+      }
+    }
+
+    const activeStageMatches = activeStageObj
+      ? matchesRaw.filter((m) => m.stageId === activeStageObj.id)
+      : [];
+    const activeRoundNumber =
+      activeStageMatches.length > 0
+        ? Math.max(...activeStageMatches.map((m) => m.roundNumber))
+        : 0;
 
     const playerIds = participants
       .map((p) => p.playerId)
@@ -66,9 +137,7 @@ export async function GET(
 
     const players =
       playerIds.length > 0
-        ? await db.orm.public.Player
-            .where((p) => p.id.in(playerIds))
-            .all()
+        ? await db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
         : [];
 
     const teamIds = participants
@@ -83,15 +152,31 @@ export async function GET(
     for (const tm of teams) teamMap[tm.id] = tm;
 
     const bestAwards = await getBestAwardByPlayerIds(playerIds);
-
     const playerMap = new Map(players.map((p) => [p.id, p]));
-    const showSixByPlayer = new Map(showSixEntries.map((e) => [e.playerId, e]));
+
+    // Mapeia Show 6 mais recente por jogador
+    const latestShowSixByPlayer = new Map<string, (typeof showSixEntries)[number]>();
+    for (const entry of showSixEntries) {
+      const prev = latestShowSixByPlayer.get(entry.playerId);
+      if (
+        !prev ||
+        entry.stageOrder > prev.stageOrder ||
+        (entry.stageOrder === prev.stageOrder &&
+          entry.roundNumber > prev.roundNumber)
+      ) {
+        latestShowSixByPlayer.set(entry.playerId, entry);
+      }
+    }
 
     const participantList = participants
-      .sort((a, b) => (a.seed ?? 9999) - (b.seed ?? 9999) || a.createdAt.getTime() - b.createdAt.getTime())
+      .sort(
+        (a, b) =>
+          (a.seed ?? 9999) - (b.seed ?? 9999) ||
+          a.createdAt.getTime() - b.createdAt.getTime()
+      )
       .map((p) => {
         const player = p.playerId ? playerMap.get(p.playerId) : null;
-        const entry = p.playerId ? showSixByPlayer.get(p.playerId) : null;
+        const entry = p.playerId ? latestShowSixByPlayer.get(p.playerId) : null;
         return {
           id: p.id,
           playerId: p.playerId,
@@ -108,28 +193,84 @@ export async function GET(
           seed: p.seed,
           checkedIn: p.checkedIn,
           dropped: p.dropped,
+          disqualified: p.disqualified,
           hasShowSix: Boolean(entry),
           showSixLocked: Boolean(entry?.lockedAt),
         };
       });
 
-    // Verifica se o jogador logado já está inscrito e carrega seu Show 6 (se existir)
     const myParticipant = session
       ? participants.find((p) => p.playerId === session.player.id) ?? null
       : null;
 
     let myShowSix = null;
     if (session && myParticipant) {
-      const myEntry = showSixByPlayer.get(session.player.id);
-      if (myEntry) {
+      const myEntries = showSixEntries.filter(
+        (e) => e.playerId === session.player.id
+      );
+
+      let chosenEntry =
+        tournament.showSixLockPolicy === "PER_ROUND" &&
+        activeStageObj &&
+        activeRoundNumber > 0
+          ? myEntries.find(
+              (e) =>
+                e.stageOrder === activeStageObj.order &&
+                e.roundNumber === activeRoundNumber
+            ) ?? null
+          : null;
+
+      if (!chosenEntry) {
+        chosenEntry = latestShowSixByPlayer.get(session.player.id) ?? null;
+      }
+
+      // Verifica se o jogador pode trocar o time na rodada atual (PER_ROUND)
+      let canChangeThisRound = false;
+      if (
+        tournament.requireShowSix &&
+        !myParticipant.disqualified &&
+        !myParticipant.dropped
+      ) {
+        if (
+          tournament.status === "DRAFT" ||
+          tournament.status === "REGISTRATION_OPEN"
+        ) {
+          canChangeThisRound = true;
+        } else if (
+          tournament.status === "IN_PROGRESS" &&
+          tournament.showSixLockPolicy === "PER_ROUND" &&
+          activeStageObj &&
+          activeRoundNumber > 0
+        ) {
+          const myCurrentMatch = activeStageMatches.find(
+            (m) =>
+              m.roundNumber === activeRoundNumber &&
+              (m.participantAId === myParticipant.id ||
+                m.participantBId === myParticipant.id)
+          );
+          const matchAlreadyReported = Boolean(
+            myCurrentMatch &&
+              (myCurrentMatch.status === "COMPLETED" ||
+                myCurrentMatch.status === "BYE" ||
+                myCurrentMatch.reportedScoreAByA !== null ||
+                myCurrentMatch.reportedScoreAByB !== null)
+          );
+          canChangeThisRound = !matchAlreadyReported;
+        }
+      }
+
+      if (chosenEntry) {
         const myPokemon = await db.orm.public.ShowSixPokemon
-          .where({ showSixEntryId: myEntry.id })
+          .where({ showSixEntryId: chosenEntry.id })
           .all();
 
         myShowSix = {
-          entryId: myEntry.id,
-          savedShowSixId: myEntry.savedShowSixId,
-          lockedAt: myEntry.lockedAt,
+          entryId: chosenEntry.id,
+          savedShowSixId: chosenEntry.savedShowSixId,
+          stageOrder: chosenEntry.stageOrder,
+          roundNumber: chosenEntry.roundNumber,
+          lockedAt: chosenEntry.lockedAt,
+          canChangeThisRound,
           pokemon: myPokemon
             .sort((a, b) => a.slot - b.slot)
             .map((pk) => ({
@@ -144,6 +285,15 @@ export async function GET(
         };
       }
     }
+
+    const cupRulesSummary =
+      !tournament.isHybridFormat && tournament.battleFormat === "LIMITED_CUP"
+        ? formatCupRulesSummary(
+            tournament.allowedTags,
+            tournament.bannedTags,
+            tournament.customFormatName
+          )
+        : null;
 
     return NextResponse.json({
       tournament: {
@@ -161,25 +311,60 @@ export async function GET(
         isHybridFormat: tournament.isHybridFormat,
         allowMegas: tournament.allowMegas,
         maxMegasPerTeam: tournament.maxMegasPerTeam,
+        allowedTags: [...tournament.allowedTags],
+        bannedTags: [...tournament.bannedTags],
+        customFormatName: tournament.customFormatName,
+        cupRulesSummary,
         requireShowSix: tournament.requireShowSix,
         showSixVisibility: tournament.showSixVisibility,
         showSixLockPolicy: tournament.showSixLockPolicy,
+        tiebreakerRules: [...tournament.tiebreakerRules],
         isAtomic: tournament.isAtomic,
         roundDurationMinutes: tournament.roundDurationMinutes,
         autoAdvanceRound: tournament.autoAdvanceRound,
+        autoAdvancePhase: tournament.autoAdvancePhase,
         autoAdvanceDelayMinutes: tournament.autoAdvanceDelayMinutes,
         chatEnabled: tournament.chatEnabled,
+        chatExpiresAt: tournament.chatExpiresAt,
         teamMatchSize: tournament.teamMatchSize,
         teamMaxRosterSize: tournament.teamMaxRosterSize,
         teamLineupMode: tournament.teamLineupMode,
         startsAt: tournament.startsAt,
         endsAt: tournament.endsAt,
+        registrationOpensAt: tournament.registrationOpensAt,
         registrationClosesAt: tournament.registrationClosesAt,
         startMode: tournament.startMode,
-        registrationOpensAt: tournament.registrationOpensAt,
       },
-      stages: stages.sort((a, b) => a.order - b.order),
-      boardConfigs: boardConfigs.sort((a, b) => a.boardNumber - b.boardNumber),
+      activeStage: activeStageObj
+        ? {
+            id: activeStageObj.id,
+            order: activeStageObj.order,
+            name: activeStageObj.name,
+            format: activeStageObj.format,
+            currentRound: activeRoundNumber,
+          }
+        : null,
+      stages: stages.map((st) => ({
+        ...st,
+        matchCount: matchCountByStage.get(st.id) ?? 0,
+      })),
+      boardConfigs: boardConfigsRaw
+        .sort((a, b) => a.boardNumber - b.boardNumber)
+        .map((b) => ({
+          boardNumber: b.boardNumber,
+          battleFormat: b.battleFormat,
+          allowMegas: b.allowMegas,
+          maxMegasPerTeam: b.maxMegasPerTeam,
+          allowedTags: [...b.allowedTags],
+          bannedTags: [...b.bannedTags],
+          customLabel: b.customLabel,
+          summary: formatBoardFormatSummary({
+            battleFormat: b.battleFormat,
+            allowedTags: b.allowedTags,
+            bannedTags: b.bannedTags,
+            customLabel: b.customLabel,
+          }),
+        })),
       participants: participantList,
       viewer: {
         authenticated: Boolean(session),
@@ -228,17 +413,166 @@ export async function PATCH(
     const body = await request.json();
     const parsed = patchTournamentSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Dados inválidos." }, { status: 400 });
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Dados inválidos." },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
+    const isPreStart =
+      tournament.status === "DRAFT" ||
+      tournament.status === "REGISTRATION_OPEN";
+    const isEnded =
+      tournament.status === "COMPLETED" || tournament.status === "CANCELLED";
+
+    if (isEnded && !d.status) {
+      return NextResponse.json(
+        { error: "Torneios encerrados ou cancelados não podem ser editados." },
+        { status: 409 }
+      );
+    }
+
+    // 1. EDIÇÃO DE FASE FUTURA (PERMITIDA SOMENTE SE A FASE TEM 0 PARTIDAS)
+    if (d.stageUpdate) {
+      const stagesAll = (
+        await db.orm.public.TournamentStage
+          .where({ tournamentId: tournament.id })
+          .all()
+      ).sort((a, b) => a.order - b.order);
+
+      const stageIdx = stagesAll.findIndex(
+        (s) => s.id === d.stageUpdate!.stageId
+      );
+      if (stageIdx === -1) {
+        return NextResponse.json(
+          { error: "Fase não encontrada neste torneio." },
+          { status: 404 }
+        );
+      }
+
+      const stageMatches = await db.orm.public.Match
+        .where({ stageId: d.stageUpdate.stageId })
+        .all();
+
+      if (stageMatches.length > 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Esta fase já iniciou e possui partidas geradas; suas regras não podem mais ser alteradas.",
+          },
+          { status: 409 }
+        );
+      }
+
+      const targetStage = stagesAll[stageIdx];
+      const nextFormat = d.stageUpdate.format ?? targetStage.format;
+      const allowed = getAllowedStageFormats(stagesAll.length, stageIdx);
+      const option = allowed.find((o) => o.value === nextFormat);
+      if (!option) {
+        return NextResponse.json(
+          {
+            error: `O formato "${nextFormat}" não é permitido na Fase ${targetStage.order}.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const stagePatch: Record<string, unknown> = {};
+      if (d.stageUpdate.name !== undefined) stagePatch.name = d.stageUpdate.name;
+      if (d.stageUpdate.format !== undefined) stagePatch.format = nextFormat;
+
+      if (nextFormat === "SWISS") {
+        const useAuto =
+          d.stageUpdate.autoRounds ?? targetStage.autoRounds ?? false;
+        stagePatch.autoRounds = useAuto;
+        stagePatch.maxRounds = useAuto
+          ? null
+          : (d.stageUpdate.maxRounds ?? targetStage.maxRounds ?? 4);
+      } else {
+        stagePatch.autoRounds = false;
+        stagePatch.maxRounds = null;
+      }
+
+      if (option.isGroupFormat) {
+        const minPerGroup = nextFormat === "DOUBLE_ELIM_GROUPS" ? 4 : 3;
+        const perGroup = Math.max(
+          minPerGroup,
+          d.stageUpdate.playersPerGroup ?? targetStage.playersPerGroup ?? minPerGroup
+        );
+        stagePatch.playersPerGroup = perGroup;
+        if (d.stageUpdate.advanceScope !== undefined) {
+          stagePatch.advanceScope = d.stageUpdate.advanceScope;
+        }
+      } else {
+        stagePatch.playersPerGroup = null;
+        stagePatch.advanceScope = "OVERALL";
+      }
+
+      const isLastStage = stageIdx === stagesAll.length - 1;
+      if (!isLastStage && d.stageUpdate.advanceCount !== undefined) {
+        stagePatch.advanceCount = d.stageUpdate.advanceCount;
+      }
+
+      if (d.stageUpdate.timeControlScope !== undefined) {
+        stagePatch.timeControlScope = d.stageUpdate.timeControlScope;
+        stagePatch.releaseAllRoundsAtOnce =
+          d.stageUpdate.timeControlScope === "PER_STAGE";
+      }
+
+      if (d.stageUpdate.durationMinutes !== undefined) {
+        stagePatch.durationMinutes = d.stageUpdate.durationMinutes;
+      }
+
+      await db.orm.public.TournamentStage
+        .where({ id: targetStage.id })
+        .updateFirst(stagePatch);
+
+      await db.orm.public.AuditLog.create({
+        actorUserId: session.user.id,
+        entityType: "TOURNAMENT",
+        entityId: tournament.id,
+        action: "UPDATE_FUTURE_STAGE",
+        payload: JSON.parse(JSON.stringify(d.stageUpdate)),
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: `Fase "${d.stageUpdate.name ?? targetStage.name}" atualizada!`,
+      });
+    }
+
+    // 2. VALIDA CAMPOS TRAVADOS APÓS INÍCIO
+    const touchesPreStartFields =
+      d.name !== undefined ||
+      d.bestOf !== undefined ||
+      d.registrationMode !== undefined ||
+      d.seedingMode !== undefined ||
+      d.maxParticipants !== undefined ||
+      d.requireShowSix !== undefined ||
+      d.showSixVisibility !== undefined ||
+      d.showSixLockPolicy !== undefined ||
+      d.startMode !== undefined ||
+      d.startsAt !== undefined ||
+      d.isAtomic !== undefined;
+
+    if (touchesPreStartFields && !isPreStart) {
+      return NextResponse.json(
+        {
+          error:
+            "Regras estruturais (nome, Bo3/Bo5, Show 6, vagas, seeding e modo de início) ficam travadas após o torneio iniciar.",
+        },
+        { status: 409 }
+      );
     }
 
     const updateData: Record<string, unknown> = {};
     const now = new Date();
     const isStartingNow =
-      parsed.data.status === "IN_PROGRESS" &&
-      tournament.status !== "IN_PROGRESS";
+      d.status === "IN_PROGRESS" && tournament.status !== "IN_PROGRESS";
 
-    if (parsed.data.status) {
-      updateData.status = parsed.data.status;
+    if (d.status) {
+      updateData.status = d.status;
 
       if (isStartingNow) {
         const countParticipants = await db.orm.public.Participant
@@ -256,7 +590,6 @@ export async function PATCH(
 
         if (!tournament.startsAt) updateData.startsAt = now;
 
-        // Trava automaticamente todos os Show 6 inscritos quando o torneio exige time fixo
         if (
           tournament.requireShowSix &&
           tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
@@ -267,7 +600,7 @@ export async function PATCH(
         }
       }
 
-      if (parsed.data.status === "COMPLETED") {
+      if (d.status === "COMPLETED") {
         updateData.completedAt = now;
         if (tournament.chatEnabled) {
           updateData.chatExpiresAt = new Date(
@@ -277,36 +610,83 @@ export async function PATCH(
       }
     }
 
-    if (parsed.data.startsAt !== undefined) {
-      updateData.startsAt = parsed.data.startsAt
-        ? new Date(parsed.data.startsAt)
-        : null;
+    // Campos pré-início
+    if (d.name !== undefined) updateData.name = d.name;
+    if (d.bestOf !== undefined) updateData.bestOf = d.bestOf;
+    if (d.registrationMode !== undefined) {
+      updateData.registrationMode = d.registrationMode;
     }
-    if (parsed.data.endsAt !== undefined) {
-      updateData.endsAt = parsed.data.endsAt
-        ? new Date(parsed.data.endsAt)
-        : null;
+    if (d.seedingMode !== undefined) updateData.seedingMode = d.seedingMode;
+    if (d.maxParticipants !== undefined) {
+      updateData.maxParticipants = d.maxParticipants;
     }
-    if (parsed.data.registrationClosesAt !== undefined) {
-      updateData.registrationClosesAt = parsed.data.registrationClosesAt
-        ? new Date(parsed.data.registrationClosesAt)
-        : null;
+    if (d.requireShowSix !== undefined) {
+      updateData.requireShowSix = d.requireShowSix;
     }
-    if (parsed.data.chatEnabled !== undefined) {
-      updateData.chatEnabled = parsed.data.chatEnabled;
+    if (d.showSixVisibility !== undefined) {
+      updateData.showSixVisibility = d.showSixVisibility;
+    }
+    if (d.showSixLockPolicy !== undefined) {
+      updateData.showSixLockPolicy = d.showSixLockPolicy;
+    }
+    if (d.startMode !== undefined) updateData.startMode = d.startMode;
+    if (d.startsAt !== undefined) {
+      updateData.startsAt = d.startsAt ? new Date(d.startsAt) : null;
+    }
+    if (d.isAtomic !== undefined) {
+      updateData.isAtomic = d.isAtomic;
+      if (d.isAtomic) {
+        updateData.registrationMode = "OPEN_SIGNUP";
+        updateData.autoAdvanceRound = true;
+        updateData.autoAdvancePhase = true;
+      }
+    }
+    if (d.autoAdvanceDelayMinutes !== undefined) {
+      updateData.autoAdvanceDelayMinutes = d.autoAdvanceDelayMinutes;
     }
 
-    if (parsed.data.leagueId !== undefined) {
+    // Campos sempre editáveis antes de encerrar
+    if (d.endsAt !== undefined) {
+      updateData.endsAt = d.endsAt ? new Date(d.endsAt) : null;
+    }
+    if (d.registrationOpensAt !== undefined) {
+      updateData.registrationOpensAt = d.registrationOpensAt
+        ? new Date(d.registrationOpensAt)
+        : null;
+    }
+    if (d.registrationClosesAt !== undefined) {
+      updateData.registrationClosesAt = d.registrationClosesAt
+        ? new Date(d.registrationClosesAt)
+        : null;
+    }
+    if (d.chatEnabled !== undefined) {
+      updateData.chatEnabled = d.chatEnabled;
+    }
+    if (d.autoAdvanceRound !== undefined) {
+      updateData.autoAdvanceRound = tournament.isAtomic
+        ? true
+        : d.autoAdvanceRound;
+    }
+    if (d.autoAdvancePhase !== undefined) {
+      updateData.autoAdvancePhase = tournament.isAtomic
+        ? true
+        : d.autoAdvancePhase;
+    }
+
+    if (d.leagueId !== undefined) {
       if (role !== "MASTER") {
         return NextResponse.json(
-          { error: "Apenas o Master do torneio pode alterar o vínculo com liga." },
+          {
+            error:
+              "Apenas o Master do torneio pode alterar o vínculo com liga.",
+          },
           { status: 403 }
         );
       }
 
-      if (parsed.data.leagueId !== null) {
+      if (d.leagueId !== null) {
         const league = await db.orm.public.League
-          .where({ id: parsed.data.leagueId })
+          .where({ id: d.leagueId })
           .first();
         if (!league || league.deletedAt) {
           return NextResponse.json(
@@ -326,19 +706,19 @@ export async function PATCH(
         }
       }
 
-      updateData.leagueId = parsed.data.leagueId;
+      updateData.leagueId = d.leagueId;
     }
 
-    await db.orm.public.Tournament
-      .where({ id: tournament.id })
-      .updateFirst(updateData);
+    if (Object.keys(updateData).length > 0) {
+      await db.orm.public.Tournament
+        .where({ id: tournament.id })
+        .updateFirst(updateData);
+    }
 
     const effectiveLeagueId =
-      parsed.data.leagueId !== undefined
-        ? parsed.data.leagueId
-        : tournament.leagueId;
+      d.leagueId !== undefined ? d.leagueId : tournament.leagueId;
 
-    if (parsed.data.status === "COMPLETED" && effectiveLeagueId) {
+    if (d.status === "COMPLETED" && effectiveLeagueId) {
       await recalculateLeagueStandings(effectiveLeagueId);
     }
 
@@ -356,10 +736,13 @@ export async function PATCH(
       entityType: "TOURNAMENT",
       entityId: tournament.id,
       action: "UPDATE_TOURNAMENT",
-      payload: parsed.data,
+      payload: JSON.parse(JSON.stringify(d)),
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({
+      ok: true,
+      message: "Configurações atualizadas!",
+    });
   } catch (err) {
     console.error("Erro em PATCH /api/tournaments/[slug]:", err);
     return NextResponse.json(
