@@ -240,6 +240,22 @@ export async function GET(
       ),
     ];
 
+    // Trava multi-squad no mesmo confronto: quem escalar primeiro fixa o jogador para o seu lado
+    const lockedByOtherSideForA = [
+      ...new Set(
+        subMatchesRaw
+          .map((sm) => sm.playerBId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+    const lockedByOtherSideForB = [
+      ...new Set(
+        subMatchesRaw
+          .map((sm) => sm.playerAId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+
     // Resolve visibilidade do Show 6 por mesa/jogador
     const stageOrder = stage?.order ?? 1;
     const roundNumber = match.roundNumber;
@@ -279,8 +295,12 @@ export async function GET(
       tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
 
     for (const sm of subMatchesRaw) {
-      const entryA = sm.playerAId ? pickEntry(sm.playerAId, sm.boardNumber) : null;
-      const entryB = sm.playerBId ? pickEntry(sm.playerBId, sm.boardNumber) : null;
+      const entryA = sm.playerAId
+        ? pickEntry(sm.playerAId, sm.boardNumber)
+        : null;
+      const entryB = sm.playerBId
+        ? pickEntry(sm.playerBId, sm.boardNumber)
+        : null;
 
       const viewerIsA = Boolean(session && sm.playerAId === session.player.id);
       const viewerIsB = Boolean(session && sm.playerBId === session.player.id);
@@ -393,6 +413,8 @@ export async function GET(
       canEditTiebreakerSideB,
       usedPlayerIdsA,
       usedPlayerIdsB,
+      lockedByOtherSideForA,
+      lockedByOtherSideForB,
       isAdmin: Boolean(adminRole),
       myPlayerId: session?.player.id ?? null,
       boards,
@@ -574,20 +596,28 @@ export async function POST(
       (boardConfigByNum[boardNumber]?.battleFormat ??
         tournament.battleFormat) as BattleFormatCode;
 
-    // Helper que atualiza apenas 1 lado (A ou B) sem sobrescrever o adversário nem repetir jogadores
+    // Helper que atualiza apenas 1 lado (A ou B) sem sobrescrever o adversário,
+    // sem repetir jogadores no mesmo lado e respeitando jogadores já fixados pelo lado adversário
     const upsertSideLineup = async (
       side: "A" | "B",
-      assignments: Array<{ boardNumber: number; playerId: string }>
+      assignments: Array<{ boardNumber: number; playerId: string }>,
+      extraBlockedByOpponent?: ReadonlySet<string>
     ) => {
       const allowedSet = side === "A" ? rosterASet : rosterBSet;
       const targetBoardSet = new Set(assignments.map((a) => a.boardNumber));
 
-      // Jogadores já escalados em OUTRAS mesas deste mesmo confronto não podem ser reutilizados
+      // Jogadores já escalados em OUTRAS mesas pelo mesmo lado
       const lockedPlayersOnOtherBoards = new Set<string>();
+      // Jogadores já escalados em QUALQUER mesa pelo lado ADVERSÁRIO (quem escalar primeiro fixa)
+      const lockedByOppositeSide = new Set<string>(extraBlockedByOpponent);
+
       for (const sm of existingSubMatches) {
+        const oppPid = side === "A" ? sm.playerBId : sm.playerAId;
+        if (oppPid) lockedByOppositeSide.add(oppPid);
+
         if (targetBoardSet.has(sm.boardNumber)) continue;
-        const pid = side === "A" ? sm.playerAId : sm.playerBId;
-        if (pid) lockedPlayersOnOtherBoards.add(pid);
+        const ownPid = side === "A" ? sm.playerAId : sm.playerBId;
+        if (ownPid) lockedPlayersOnOtherBoards.add(ownPid);
       }
 
       const used = new Set<string>();
@@ -632,6 +662,18 @@ export async function POST(
             error: `Mesa ${item.boardNumber}: jogador não pertence ao elenco inscrito deste esquadrão.`,
           };
         }
+
+        if (lockedByOppositeSide.has(item.playerId)) {
+          const conflictPlayer = await db.orm.public.Player
+            .where({ id: item.playerId })
+            .first();
+          const nick = conflictPlayer?.displayNick ?? "Este jogador";
+          return {
+            ok: false as const,
+            error: `${nick} já foi escalado pelo esquadrão adversário neste confronto e está fixado para o outro lado.`,
+          };
+        }
+
         if (
           used.has(item.playerId) ||
           lockedPlayersOnOtherBoards.has(item.playerId)
@@ -732,8 +774,23 @@ export async function POST(
             { status: 403 }
           );
         }
-        const shuffled = [...rosterA].sort(() => Math.random() - 0.5);
+        const blockedByB = new Set(
+          existingSubMatches
+            .map((sm) => sm.playerBId)
+            .filter((id): id is string => Boolean(id))
+        );
+        const available = rosterA.filter((r) => !blockedByB.has(r.playerId));
+        const shuffled = [...available].sort(() => Math.random() - 0.5);
         const count = Math.min(baseBoardCount, shuffled.length);
+        if (count === 0) {
+          return NextResponse.json(
+            {
+              error:
+                "Não há jogadores disponíveis no elenco (todos já foram fixados pelo adversário).",
+            },
+            { status: 409 }
+          );
+        }
         const res = await upsertSideLineup(
           "A",
           shuffled.slice(0, count).map((r, i) => ({
@@ -762,8 +819,23 @@ export async function POST(
             { status: 403 }
           );
         }
-        const shuffled = [...rosterB].sort(() => Math.random() - 0.5);
+        const blockedByA = new Set(
+          existingSubMatches
+            .map((sm) => sm.playerAId)
+            .filter((id): id is string => Boolean(id))
+        );
+        const available = rosterB.filter((r) => !blockedByA.has(r.playerId));
+        const shuffled = [...available].sort(() => Math.random() - 0.5);
         const count = Math.min(baseBoardCount, shuffled.length);
+        if (count === 0) {
+          return NextResponse.json(
+            {
+              error:
+                "Não há jogadores disponíveis no elenco (todos já foram fixados pelo adversário).",
+            },
+            { status: 409 }
+          );
+        }
         const res = await upsertSideLineup(
           "B",
           shuffled.slice(0, count).map((r, i) => ({
@@ -785,21 +857,42 @@ export async function POST(
         });
       }
 
-      // Admin do torneio sorteando ambos os lados
+      // Admin do torneio sorteando ambos os lados (garantindo que nenhum jogador caia nos 2 lados)
       const listA = [...rosterA].sort(() => Math.random() - 0.5);
-      const listB = [...rosterB].sort(() => Math.random() - 0.5);
       const countA = Math.min(baseBoardCount, listA.length);
+      const chosenA = listA.slice(0, countA);
+      const chosenASet = new Set(chosenA.map((r) => r.playerId));
+
+      const listB = rosterB
+        .filter((r) => !chosenASet.has(r.playerId))
+        .sort(() => Math.random() - 0.5);
       const countB = Math.min(baseBoardCount, listB.length);
+      const chosenB = listB.slice(0, countB);
+
       if (countA === 0 || countB === 0) {
         return NextResponse.json(
-          { error: "Ambos os esquadrões precisam ter elenco inscrito." },
+          {
+            error:
+              "Ambos os esquadrões precisam ter jogadores distintos disponíveis para o sorteio.",
+          },
           { status: 400 }
         );
       }
 
+      // Limpa escalação anterior se houver conflito cruzado antes de aplicar novo sorteio do admin
+      for (const sm of existingSubMatches) {
+        if (sm.boardNumber <= baseBoardCount && sm.status === "SCHEDULED") {
+          await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({ playerAId: null, playerBId: null });
+          sm.playerAId = null;
+          sm.playerBId = null;
+        }
+      }
+
       const resA = await upsertSideLineup(
         "A",
-        listA.slice(0, countA).map((r, i) => ({
+        chosenA.map((r, i) => ({
           boardNumber: i + 1,
           playerId: r.playerId,
         }))
@@ -810,10 +903,11 @@ export async function POST(
 
       const resB = await upsertSideLineup(
         "B",
-        listB.slice(0, countB).map((r, i) => ({
+        chosenB.map((r, i) => ({
           boardNumber: i + 1,
           playerId: r.playerId,
-        }))
+        })),
+        chosenASet
       );
       if (!resB.ok) {
         return NextResponse.json({ error: resB.error }, { status: 400 });
@@ -837,6 +931,19 @@ export async function POST(
       );
     }
 
+    const sideAIds = new Set(d.boards.map((b) => b.playerAId));
+    for (const b of d.boards) {
+      if (sideAIds.has(b.playerBId)) {
+        return NextResponse.json(
+          {
+            error:
+              "Um mesmo jogador não pode ser escalado pelos dois esquadrões no mesmo confronto.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const resA = await upsertSideLineup(
       "A",
       d.boards.map((b) => ({ boardNumber: b.boardNumber, playerId: b.playerAId }))
@@ -847,7 +954,8 @@ export async function POST(
 
     const resB = await upsertSideLineup(
       "B",
-      d.boards.map((b) => ({ boardNumber: b.boardNumber, playerId: b.playerBId }))
+      d.boards.map((b) => ({ boardNumber: b.boardNumber, playerId: b.playerBId })),
+      sideAIds
     );
     if (!resB.ok) {
       return NextResponse.json({ error: resB.error }, { status: 400 });

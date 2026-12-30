@@ -34,7 +34,9 @@ export function canManageSquadCompetition(m: SquadMembership | null): boolean {
   );
 }
 
-export function isEliminationStageFormat(format: string | null | undefined): boolean {
+export function isEliminationStageFormat(
+  format: string | null | undefined
+): boolean {
   return (
     format === "SINGLE_ELIMINATION" ||
     format === "DOUBLE_ELIMINATION" ||
@@ -48,7 +50,7 @@ export function isEliminationStageFormat(format: string | null | undefined): boo
  * - Se terminar empatado:
  *   - Em Grupos / Pontos Corridos / Suíço: encerra como empate (winnerId = null, 1 pt).
  *   - Em Eliminatórias: abre automaticamente uma nova mesa de desempate se ambos os elencos
- *     ainda tiverem pelo menos 1 jogador que não atuou neste confronto.
+ *     ainda tiverem jogadores distintos disponíveis que não atuaram neste confronto.
  */
 export async function recalculateTeamMatchFromSubMatches(
   matchId: string,
@@ -102,8 +104,12 @@ export async function recalculateTeamMatchFromSubMatches(
 
   let nextStatus: "SCHEDULED" | "IN_PROGRESS" | "DISPUTED" | "COMPLETED" =
     completedCount > 0 ? "IN_PROGRESS" : "SCHEDULED";
-  let nextResolution: "NORMAL" | "BYE" | "DISQUALIFICATION" | "VOIDED" | "TIMEOUT_WO" =
-    "NORMAL";
+  let nextResolution:
+    | "NORMAL"
+    | "BYE"
+    | "DISQUALIFICATION"
+    | "VOIDED"
+    | "TIMEOUT_WO" = "NORMAL";
   let winnerId: string | null = null;
   let tiebreakerBoardCreated = false;
   let nextDeadlineAt = match.deadlineAt;
@@ -131,23 +137,25 @@ export async function recalculateTeamMatchFromSubMatches(
         nextStatus = "COMPLETED";
         nextResolution = "NORMAL";
       } else if (allowTiebreakerBoard && tournament) {
-        // Fase eliminatória: libera nova mesa se ambos os lados tiverem jogadores ainda não utilizados
-        const usedA = new Set(
-          subMatches
-            .map((sm) => sm.playerAId)
-            .filter((id): id is string => Boolean(id))
-        );
-        const usedB = new Set(
-          subMatches
-            .map((sm) => sm.playerBId)
-            .filter((id): id is string => Boolean(id))
+        // Fase eliminatória: nenhum jogador que já atuou por qualquer lado neste match pode repetir
+        const usedInMatch = new Set<string>();
+        for (const sm of subMatches) {
+          if (sm.playerAId) usedInMatch.add(sm.playerAId);
+          if (sm.playerBId) usedInMatch.add(sm.playerBId);
+        }
+
+        const unusedA = rosterA.filter((r) => !usedInMatch.has(r.playerId));
+        const unusedB = rosterB.filter((r) => !usedInMatch.has(r.playerId));
+
+        // Garante que existe ao menos um par de jogadores distintos (evita conflito de multi-squad)
+        const hasValidPair = unusedA.some((a) =>
+          unusedB.some((b) => b.playerId !== a.playerId)
         );
 
-        const unusedA = rosterA.filter((r) => !usedA.has(r.playerId));
-        const unusedB = rosterB.filter((r) => !usedB.has(r.playerId));
-
-        if (unusedA.length > 0 && unusedB.length > 0) {
-          const maxBoardNum = Math.max(...subMatches.map((sm) => sm.boardNumber));
+        if (hasValidPair) {
+          const maxBoardNum = Math.max(
+            ...subMatches.map((sm) => sm.boardNumber)
+          );
           const nextBoardNumber = maxBoardNum + 1;
 
           await db.orm.public.SubMatch.create({
@@ -166,12 +174,18 @@ export async function recalculateTeamMatchFromSubMatches(
 
           // Garante janela mínima para jogar a mesa de desempate caso o prazo esteja quase vencendo
           const now = Date.now();
-          const minExtraMs = Math.min(stage?.durationMinutes ?? 60, 60) * 60 * 1000;
-          if (!nextDeadlineAt || nextDeadlineAt.getTime() - now < 15 * 60 * 1000) {
-            nextDeadlineAt = new Date(now + Math.max(minExtraMs, 20 * 60 * 1000));
+          const minExtraMs =
+            Math.min(stage?.durationMinutes ?? 60, 60) * 60 * 1000;
+          if (
+            !nextDeadlineAt ||
+            nextDeadlineAt.getTime() - now < 15 * 60 * 1000
+          ) {
+            nextDeadlineAt = new Date(
+              now + Math.max(minExtraMs, 20 * 60 * 1000)
+            );
           }
         } else {
-          // Sem reservas disponíveis em pelo menos um esquadrão → encaminha para admin
+          // Sem reservas distintos disponíveis em ambos os esquadrões → encaminha para admin
           nextStatus = "DISPUTED";
           winnerId = null;
         }

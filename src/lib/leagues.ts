@@ -1,4 +1,9 @@
 import { db } from "@/prisma/db";
+import {
+  POINTS_DRAW,
+  POINTS_TECHNICAL_WIN,
+  POINTS_WIN,
+} from "@/lib/bracket-engine";
 
 const PLACEMENT_BONUS: Record<number, number> = {
   1: 10,
@@ -108,7 +113,10 @@ export async function recalculateLeagueStandings(leagueId: string) {
 
   const accByKey: Record<string, AccRow> = {};
 
-  function getOrCreate(playerId: string | null, teamId: string | null): AccRow | null {
+  function getOrCreate(
+    playerId: string | null,
+    teamId: string | null
+  ): AccRow | null {
     const key = playerId ? `P:${playerId}` : teamId ? `T:${teamId}` : null;
     if (!key) return null;
 
@@ -132,14 +140,27 @@ export async function recalculateLeagueStandings(leagueId: string) {
     if (!row) continue;
     row.tournaments.add(p.tournamentId);
 
-    if (p.finalPlacement && PLACEMENT_BONUS[p.finalPlacement]) {
+    if (!p.disqualified && p.finalPlacement && PLACEMENT_BONUS[p.finalPlacement]) {
       row.points += PLACEMENT_BONUS[p.finalPlacement];
     }
   }
 
-  // Contabiliza vitórias/derrotas de partidas concluídas (3 pts por vitória)
+  // Contabiliza partidas concluídas alinhado ao motor de torneios
   for (const m of matches) {
-    if (m.status !== "COMPLETED" || !m.winnerId) continue;
+    if (m.resolution === "VOIDED") continue;
+
+    // BYE conta como vitória técnica (2 pts)
+    if ((m.status === "BYE" || m.resolution === "BYE") && m.participantAId) {
+      const pA = participantById[m.participantAId];
+      if (!pA) continue;
+      const rowA = getOrCreate(pA.playerId, pA.teamId);
+      if (rowA) {
+        rowA.points += POINTS_TECHNICAL_WIN;
+      }
+      continue;
+    }
+
+    if (m.status !== "COMPLETED") continue;
     if (!m.participantAId || !m.participantBId) continue;
 
     const pA = participantById[m.participantAId];
@@ -150,14 +171,24 @@ export async function recalculateLeagueStandings(leagueId: string) {
     const rowB = getOrCreate(pB.playerId, pB.teamId);
     if (!rowA || !rowB) continue;
 
+    const isTechWin =
+      m.resolution === "DISQUALIFICATION" || m.resolution === "TIMEOUT_WO";
+    const winPts = isTechWin ? POINTS_TECHNICAL_WIN : POINTS_WIN;
+
     if (m.winnerId === pA.id) {
-      rowA.wins += 1;
-      rowA.points += 3;
+      if (!isTechWin) rowA.wins += 1;
+      rowA.points += winPts;
       rowB.losses += 1;
     } else if (m.winnerId === pB.id) {
-      rowB.wins += 1;
-      rowB.points += 3;
+      if (!isTechWin) rowB.wins += 1;
+      rowB.points += winPts;
       rowA.losses += 1;
+    } else if (!isTechWin && m.winnerId === null) {
+      // Empate válido (confronto de esquadrões em Grupos / Pontos Corridos / Suíço)
+      rowA.draws += 1;
+      rowB.draws += 1;
+      rowA.points += POINTS_DRAW;
+      rowB.points += POINTS_DRAW;
     }
   }
 

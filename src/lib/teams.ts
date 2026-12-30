@@ -1,5 +1,6 @@
 import { db } from "@/prisma/db";
 import type { ResolvedShowSixSlot } from "@/lib/show-six";
+import type { BattleFormatCode } from "@/lib/battle-formats";
 
 export interface TeamLockInfo {
   isLocked: boolean;
@@ -13,8 +14,11 @@ export interface TeamLockInfo {
     entryId: string;
     tournamentId: string;
     tournamentName: string;
+    battleFormat: BattleFormatCode;
     allowMegas: boolean;
     maxMegasPerTeam: number;
+    allowedTags: string[];
+    bannedTags: string[];
   }>;
 }
 
@@ -50,7 +54,7 @@ export async function getSavedTeamLockInfo(
     const t = tournamentMap.get(entry.tournamentId);
     if (!t || t.deletedAt) continue;
 
-    // Torneio encerrado ou cancelado nunca trava o time salvo (histórico fica preservado no snapshot)
+    // Torneio encerrado ou cancelado nunca trava o time salvo (histórico preservado no snapshot)
     if (t.status === "COMPLETED" || t.status === "CANCELLED") {
       continue;
     }
@@ -71,8 +75,11 @@ export async function getSavedTeamLockInfo(
         entryId: entry.id,
         tournamentId: t.id,
         tournamentName: t.name,
+        battleFormat: t.battleFormat,
         allowMegas: t.allowMegas,
         maxMegasPerTeam: t.maxMegasPerTeam,
+        allowedTags: [...t.allowedTags],
+        bannedTags: [...t.bannedTags],
       });
     }
   }

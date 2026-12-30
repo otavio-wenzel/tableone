@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/prisma/db";
+import { METAGAME_ENABLED } from "@/lib/feature-flags";
 
 interface MovesetAcc {
   movesetKey: string;
@@ -18,9 +19,20 @@ interface SpeciesAcc {
 }
 
 export async function GET(request: Request) {
+  if (!METAGAME_ENABLED) {
+    return NextResponse.json(
+      {
+        disabled: true,
+        error: "As estatísticas de metagame estão temporariamente desativadas.",
+      },
+      { status: 503 }
+    );
+  }
+
   try {
     const url = new URL(request.url);
     const tournamentIdParam = url.searchParams.get("tournamentId") || "";
+    const tournamentSlugParam = url.searchParams.get("tournament") || "";
     const leagueIdParam = url.searchParams.get("leagueId") || "";
     const seasonIdParam = url.searchParams.get("seasonId") || "";
     const battleFormatParam = url.searchParams.get("battleFormat") || "ALL";
@@ -34,8 +46,14 @@ export async function GET(request: Request) {
       db.orm.public.Season.all(),
     ]);
 
-    const activeTournaments = allTournaments
-      .filter((t) => !t.deletedAt && t.status !== "CANCELLED")
+    // Privacidade: apenas torneios concluídos ou em andamento com Show 6 PÚBLICO
+    const publicTournaments = allTournaments
+      .filter(
+        (t) =>
+          !t.deletedAt &&
+          (t.status === "COMPLETED" ||
+            (t.status === "IN_PROGRESS" && t.showSixVisibility === "PUBLIC"))
+      )
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
     const activeLeagues = allLeagues
@@ -46,12 +64,17 @@ export async function GET(request: Request) {
       (a, b) => b.startsAt.getTime() - a.startsAt.getTime()
     );
 
-    const dateFrom = dateFromParam ? new Date(`${dateFromParam}T00:00:00`) : null;
-    const dateTo = dateToParam ? new Date(`${dateToParam}T23:59:59.999`) : null;
+    const dateFrom = dateFromParam
+      ? new Date(`${dateFromParam}T00:00:00`)
+      : null;
+    const dateTo = dateToParam
+      ? new Date(`${dateToParam}T23:59:59.999`)
+      : null;
 
-    // 1. Filtra os torneios que compõem o escopo
-    const filteredTournaments = activeTournaments.filter((t) => {
+    // 1. Filtra os torneios públicos elegíveis que compõem o escopo
+    const filteredTournaments = publicTournaments.filter((t) => {
       if (tournamentIdParam && t.id !== tournamentIdParam) return false;
+      if (tournamentSlugParam && t.slug !== tournamentSlugParam) return false;
       if (leagueIdParam && t.leagueId !== leagueIdParam) return false;
       if (seasonIdParam && t.seasonId !== seasonIdParam) return false;
 
@@ -70,7 +93,7 @@ export async function GET(request: Request) {
     });
 
     const filterOptions = {
-      tournaments: activeTournaments.map((t) => ({
+      tournaments: publicTournaments.map((t) => ({
         id: t.id,
         name: t.name,
         slug: t.slug,
@@ -98,15 +121,30 @@ export async function GET(request: Request) {
 
     const filteredTournamentIds = filteredTournaments.map((t) => t.id);
 
-    // 2. Busca ShowSixEntry (cada inscrição de equipe conta como 1 unidade da amostra)
+    // 2. Busca ShowSixEntry e deduplica por (torneio, jogador, formato, mesa) para evitar inflar N em PER_ROUND
     const entriesRaw = await db.orm.public.ShowSixEntry
       .where((e) => e.tournamentId.in(filteredTournamentIds))
       .all();
 
-    const entries =
+    const formatFiltered =
       battleFormatParam !== "ALL"
         ? entriesRaw.filter((e) => e.battleFormat === battleFormatParam)
         : entriesRaw;
+
+    const latestByUnit = new Map<string, (typeof formatFiltered)[number]>();
+    for (const e of formatFiltered) {
+      const unitKey = `${e.tournamentId}:${e.playerId}:${e.battleFormat}:${e.boardNumber}`;
+      const prev = latestByUnit.get(unitKey);
+      if (
+        !prev ||
+        e.stageOrder > prev.stageOrder ||
+        (e.stageOrder === prev.stageOrder && e.roundNumber > prev.roundNumber)
+      ) {
+        latestByUnit.set(unitKey, e);
+      }
+    }
+
+    const entries = [...latestByUnit.values()];
 
     if (entries.length === 0) {
       return NextResponse.json({
@@ -150,7 +188,7 @@ export async function GET(request: Request) {
     const moveById: Record<string, (typeof moveRows)[number]> = {};
     for (const mv of moveRows) moveById[mv.id] = mv;
 
-    // 3. Agrega uso por espécie, Shadow vs. Normal e distribuição de movesets por movesetKey
+    // 3. Agrega uso por espécie, Shadow vs. Normal e distribuição de movesets
     const accBySpecies: Record<string, SpeciesAcc> = {};
 
     for (const slot of slots) {
@@ -169,7 +207,6 @@ export async function GET(request: Request) {
       if (slot.isShadow) acc.shadowCount++;
       else acc.normalCount++;
 
-      // Agrupamento pelo movesetKey normalizado (com 3º golpe da Mega preservado se existir)
       const fullKey = slot.chargedMove3Id
         ? `${slot.movesetKey}|${slot.chargedMove3Id}`
         : slot.movesetKey;

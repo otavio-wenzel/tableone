@@ -79,10 +79,7 @@ export function buildMovesetKey(
 
 export async function validateShowSixTeam(
   rawInput: unknown,
-  options: ShowSixValidationOptions = {},
-  battleFormat?: BattleFormatCode,
-  allowedTags?: readonly string[],
-  bannedTags?: readonly string[]
+  options: ShowSixValidationOptions = {}
 ) {
   const {
     enforceSpeciesClause = true,
@@ -203,7 +200,9 @@ export async function validateShowSixTeam(
     }
 
     // 3º golpe atribuído 100% pelo servidor quando for Mega
-    const chargedMove3Id = species.isMega ? (species.megaChargedMoveId ?? null) : null;
+    const chargedMove3Id = species.isMega
+      ? (species.megaChargedMoveId ?? null)
+      : null;
 
     resolved.push({
       slot: entry.slot,

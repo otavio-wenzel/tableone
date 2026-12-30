@@ -1,0 +1,3319 @@
+﻿
+==================== FILE: src\app\globals.css ====================
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Ergonomia Mobile-First */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+==================== FILE: src\app\layout.tsx ====================
+import type { Metadata, Viewport } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
+import "./globals.css";
+import { AppShell } from "@/components/AppShell";
+
+const geistSans = Geist({
+  variable: "--font-geist-sans",
+  subsets: ["latin"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+export const metadata: Metadata = {
+  title: "Table One â€” Torneios de PokÃ©mon GO PvP",
+  description:
+    "Plataforma de torneios competitivos de PokÃ©mon GO PvP com Show 6, ligas e estatÃ­sticas de metagame.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#09090b",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html
+      lang="pt-BR"
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+    >
+      <body className="min-h-full bg-zinc-950 text-zinc-100 antialiased">
+        <AppShell>{children}</AppShell>
+      </body>
+    </html>
+  );
+}
+
+==================== FILE: src\app\leagues\[slug]\page.tsx ====================
+"use client";
+
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import { AwardBadge } from "@/components/AwardBadge";
+import { CountryBadge } from "@/components/CountryBadge";
+import { ActionToast, type ToastMessage } from "@/components/ActionToast";
+import { OrgContextButton } from "@/components/OrgContextButton";
+import type { BestAwardBadge } from "@/lib/awards-constants";
+import {
+  BATTLE_FORMAT_LABELS,
+  getBattleFormatBadgeClass,
+  TOURNAMENT_STATUS_LABELS,
+} from "@/lib/tournament-constants";
+
+interface LeagueDetailData {
+  league: {
+    id: string;
+    name: string;
+    slug: string;
+    description: string | null;
+    countryCode: string | null;
+    region: string | null;
+  };
+  viewer: {
+    authenticated: boolean;
+    adminRole: "MASTER" | "ADMIN" | null;
+    canSeeMasterRole: boolean;
+    isMember: boolean;
+    viaTournament: boolean;
+  };
+  standings: Array<{
+    id: string;
+    rank: number | null;
+    teamTag: string | null;
+    displayName: string;
+    profileNick: string | null;
+    countryCode: string | null;
+    bestAward: BestAwardBadge | null;
+    points: number;
+    wins: number;
+    losses: number;
+    tournamentsPlayed: number;
+  }>;
+  members: Array<{
+    playerId: string;
+    displayNick: string;
+    countryCode: string | null;
+    viaTournament: boolean;
+    joinedAt: string;
+    bestAward: BestAwardBadge | null;
+  }>;
+  membersCount: number;
+  admins: Array<{
+    displayNick: string;
+    countryCode: string | null;
+    role: "MASTER" | "ADMIN";
+    isSelf: boolean;
+  }>;
+  tournaments: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    status: string;
+    mode: string;
+    battleFormat: string;
+    isHybridFormat: boolean;
+    allowMegas: boolean;
+  }>;
+}
+
+type PublicLeagueTab = "standings" | "tournaments" | "community";
+
+function LeagueDetailContent() {
+  const params = useParams<{ slug: string }>();
+  const slug = params.slug;
+
+  const [data, setData] = useState<LeagueDetailData | null>(null);
+  const [activeTab, setActiveTab] = useState<PublicLeagueTab>("standings");
+  const [loading, setLoading] = useState(true);
+  const [joining, setJoining] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const clearToast = useCallback(() => setToast(null), []);
+
+  const loadLeague = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/leagues/${slug}`);
+      if (!res.ok) {
+        setData(null);
+        return;
+      }
+      setData(await res.json());
+    } finally {
+      setLoading(false);
+    }
+  }, [slug]);
+
+  useEffect(() => {
+    loadLeague();
+  }, [loadLeague]);
+
+  async function handleJoinLeague() {
+    setJoining(true);
+    try {
+      const res = await fetch(`/api/leagues/${slug}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "join_league" }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "NÃ£o foi possÃ­vel participar da liga.",
+        });
+        return;
+      }
+      setToast({
+        type: "success",
+        text: json.message ?? "VocÃª agora participa desta liga!",
+      });
+      await loadLeague();
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+        Carregando liga...
+      </main>
+    );
+  }
+
+  if (!data) {
+    return (
+      <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center space-y-4">
+        <p className="text-zinc-300">Liga nÃ£o encontrada.</p>
+        <Link href="/leagues" className="text-emerald-400 underline text-sm">
+          Voltar para ligas
+        </Link>
+      </main>
+    );
+  }
+
+  const { league, viewer, standings, members, membersCount, admins, tournaments } =
+    data;
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <ActionToast toast={toast} onClose={clearToast} />
+
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:py-8 space-y-5">
+        <header className="border-b border-zinc-800 pb-5 space-y-3">
+          <Link
+            href="/leagues"
+            className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
+          >
+            â† Todas as Ligas
+          </Link>
+
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl sm:text-3xl font-extrabold">
+                  {league.name}
+                </h1>
+                <CountryBadge countryCode={league.countryCode} />
+                {league.region && (
+                  <span className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-xs text-zinc-300">
+                    {league.region}
+                  </span>
+                )}
+              </div>
+              {league.description && (
+                <p className="text-sm text-zinc-400 max-w-2xl">
+                  {league.description}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {viewer.adminRole && (
+                <OrgContextButton targetHref={`/org/leagues/${league.slug}`} />
+              )}
+
+              {viewer.authenticated ? (
+                viewer.isMember ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200">
+                    âœ” Participante
+                    {viewer.viaTournament && (
+                      <span className="text-[10px] font-normal text-emerald-300/80">
+                        (via torneio)
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={handleJoinLeague}
+                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                  >
+                    {joining ? "Conectando..." : "+ Participar da Liga"}
+                  </button>
+                )
+              ) : (
+                <Link
+                  href="/login"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                >
+                  Entrar para participar
+                </Link>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* ABAS DA LIGA */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          {[
+            { id: "standings" as const, label: `Ranking (${standings.length})` },
+            {
+              id: "tournaments" as const,
+              label: `Torneios (${tournaments.length})`,
+            },
+            {
+              id: "community" as const,
+              label: `Comunidade (${membersCount})`,
+            },
+          ].map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                    : "border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* ABA 1: RANKING */}
+        {activeTab === "standings" && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold">Ranking Geral da Liga</h2>
+              <span className="text-[11px] text-zinc-400">
+                Atualizado automaticamente ao finalizar torneios (3 pts/vitÃ³ria + pÃ³dio)
+              </span>
+            </div>
+
+            {standings.length === 0 ? (
+              <p className="text-sm text-zinc-500">
+                Ainda nÃ£o hÃ¡ resultados consolidados nesta liga.
+              </p>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-zinc-800 text-zinc-400 uppercase">
+                  <tr>
+                    <th className="py-2 pr-3">Pos</th>
+                    <th className="py-2 pr-3">Competidor</th>
+                    <th className="py-2 pr-3">Pontos</th>
+                    <th className="py-2 pr-3">Vâ€“D</th>
+                    <th className="py-2">EdiÃ§Ãµes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {standings.map((row) => (
+                    <tr key={row.id} className="text-zinc-200">
+                      <td className="py-2.5 pr-3 font-mono font-bold text-zinc-400">
+                        #{row.rank}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <div className="flex items-center gap-1.5">
+                          {row.profileNick ? (
+                            <Link
+                              href={`/players/${encodeURIComponent(row.profileNick)}`}
+                              className="font-semibold text-zinc-100 hover:text-emerald-300"
+                            >
+                              {row.displayName}
+                            </Link>
+                          ) : row.teamTag ? (
+                            <Link
+                              href={`/squads/${encodeURIComponent(row.teamTag)}`}
+                              className="font-semibold text-zinc-100 hover:text-emerald-300"
+                            >
+                              {row.displayName}
+                            </Link>
+                          ) : (
+                            <span className="font-semibold">
+                              {row.displayName}
+                            </span>
+                          )}
+                          <CountryBadge countryCode={row.countryCode} />
+                          <AwardBadge award={row.bestAward} />
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3 font-bold text-emerald-300">
+                        {row.points}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono">
+                        {row.wins}â€“{row.losses}
+                      </td>
+                      <td className="py-2.5 font-mono text-zinc-400">
+                        {row.tournamentsPlayed}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+        )}
+
+        {/* ABA 2: TORNEIOS */}
+        {activeTab === "tournaments" && (
+          <section className="space-y-3">
+            {tournaments.length === 0 ? (
+              <p className="rounded-2xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
+                Nenhum torneio vinculado a esta liga ainda.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {tournaments.map((t) => (
+                  <Link
+                    key={t.id}
+                    href={`/tournaments/${t.slug}`}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 hover:border-emerald-500/50 transition"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <p className="font-bold text-zinc-100 truncate">
+                        {t.name}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 font-semibold ${getBattleFormatBadgeClass(
+                            t.battleFormat
+                          )}`}
+                        >
+                          {t.isHybridFormat
+                            ? "EsquadrÃµes HÃ­brido"
+                            : BATTLE_FORMAT_LABELS[t.battleFormat] ??
+                              t.battleFormat}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300">
+                      {TOURNAMENT_STATUS_LABELS[t.status] ?? t.status}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ABA 3: COMUNIDADE (PARTICIPANTES + ORGANIZADORES) */}
+        {activeTab === "community" && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <section className="lg:col-span-8 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold">
+                  Participantes ({membersCount})
+                </h2>
+                <span className="text-[11px] text-zinc-500">
+                  Registro comunitÃ¡rio permanente
+                </span>
+              </div>
+
+              {members.length === 0 ? (
+                <p className="text-sm text-zinc-500">
+                  Nenhum participante registrado ainda.
+                </p>
+              ) : (
+                <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                  {members.map((m) => (
+                    <div
+                      key={m.playerId}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Link
+                          href={`/players/${encodeURIComponent(m.displayNick)}`}
+                          className="font-semibold text-zinc-100 hover:text-emerald-300"
+                        >
+                          {m.displayNick}
+                        </Link>
+                        <CountryBadge countryCode={m.countryCode} />
+                        <AwardBadge award={m.bestAward} />
+                      </div>
+                      <span className="text-[11px] text-zinc-500">
+                        {m.viaTournament ? "Via torneio" : "Membro da comunidade"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="lg:col-span-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3 h-fit">
+              <h2 className="text-base font-bold">
+                Organizadores ({admins.length})
+              </h2>
+              <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                {admins.map((a, idx) => {
+                  const showMaster = viewer.canSeeMasterRole && a.role === "MASTER";
+                  return (
+                    <div
+                      key={`${a.displayNick}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Link
+                          href={`/players/${encodeURIComponent(a.displayNick)}`}
+                          className="font-medium text-zinc-100 hover:text-emerald-300 truncate"
+                        >
+                          {a.displayNick}
+                        </Link>
+                        <CountryBadge countryCode={a.countryCode} />
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          showMaster
+                            ? "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                            : "border-sky-400/40 bg-sky-500/15 text-sky-200"
+                        }`}
+                      >
+                        {showMaster ? "MASTER" : "ADMIN"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+export default function LeagueDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+          Carregando liga...
+        </main>
+      }
+    >
+      <LeagueDetailContent />
+    </Suspense>
+  );
+}
+
+==================== FILE: src\app\leagues\page.tsx ====================
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+
+interface LeagueListItem {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  countryCode: string | null;
+  region: string | null;
+  tournamentCount: number;
+  rankedPlayersCount: number;
+}
+
+export default function LeaguesPage() {
+  const [leagues, setLeagues] = useState<LeagueListItem[]>([]);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const loadLeagues = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/leagues");
+      if (res.ok) {
+        const json = await res.json();
+        setLeagues(json.leagues ?? []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLeagues();
+  }, [loadLeagues]);
+
+  const filteredLeagues = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return leagues;
+    return leagues.filter(
+      (l) =>
+        l.name.toLowerCase().includes(q) ||
+        (l.region?.toLowerCase().includes(q) ?? false) ||
+        (l.countryCode?.toLowerCase().includes(q) ?? false)
+    );
+  }, [leagues, search]);
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 space-y-5">
+        <header className="border-b border-zinc-800 pb-4 space-y-1">
+          <h1 className="text-2xl font-bold">Ligas</h1>
+          <p className="text-sm text-zinc-400">
+            ConfederaÃ§Ãµes comunitÃ¡rias que consolidam torneios, rankings e medalhas oficiais.
+          </p>
+        </header>
+
+        <div className="relative">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Pesquisar liga por nome, regiÃ£o ou paÃ­s..."
+            className="w-full rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 pr-9 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+          />
+          {search.trim().length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              aria-label="Limpar busca"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            >
+              âœ•
+            </button>
+          )}
+        </div>
+
+        {loading ? (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-10 text-center text-sm text-zinc-400">
+            Carregando ligas...
+          </div>
+        ) : filteredLeagues.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-10 text-center text-sm text-zinc-500">
+            {search.trim()
+              ? `Nenhuma liga encontrada para "${search.trim()}".`
+              : "Nenhuma liga criada ainda."}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {filteredLeagues.map((lg) => (
+              <Link
+                key={lg.id}
+                href={`/leagues/${lg.slug}`}
+                className="block rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 transition hover:border-emerald-500/50 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-zinc-100 leading-snug">
+                    {lg.name}
+                  </h2>
+                  {(lg.region || lg.countryCode) && (
+                    <span className="shrink-0 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[11px] text-zinc-300">
+                      {[lg.region, lg.countryCode].filter(Boolean).join(" Â· ")}
+                    </span>
+                  )}
+                </div>
+
+                {lg.description && (
+                  <p className="text-xs text-zinc-400 line-clamp-2">
+                    {lg.description}
+                  </p>
+                )}
+
+                <div className="flex items-center gap-4 pt-1 text-xs text-zinc-400">
+                  <span>
+                    EdiÃ§Ãµes:{" "}
+                    <strong className="text-zinc-200">
+                      {lg.tournamentCount}
+                    </strong>
+                  </span>
+                  <span>
+                    Ranqueados:{" "}
+                    <strong className="text-zinc-200">
+                      {lg.rankedPlayersCount}
+                    </strong>
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+==================== FILE: src\app\login\page.tsx ====================
+"use client";
+
+import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier, password }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "NÃ£o foi possÃ­vel entrar.");
+        return;
+      }
+
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Erro de conexÃ£o ao tentar entrar.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6 shadow-xl">
+        <div className="mb-6">
+          <Link href="/" className="text-sm font-semibold tracking-wider text-emerald-400 uppercase">
+            Table One
+          </Link>
+          <h1 className="mt-1 text-2xl font-bold">Entrar na conta</h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            Acesse com seu e-mail ou com seu nick do PokÃ©mon GO.
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-zinc-300">
+              E-mail ou Nick
+            </label>
+            <input
+              type="text"
+              required
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="voce@email.com ou AshCuritiba"
+              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-zinc-300">
+              Senha
+            </label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          {error && (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+          >
+            {loading ? "Entrando..." : "Entrar"}
+          </button>
+        </form>
+
+        <p className="mt-5 text-center text-sm text-zinc-400">
+          Ainda nÃ£o tem conta?{" "}
+          <Link href="/register" className="font-medium text-emerald-400 hover:underline">
+            Criar conta
+          </Link>
+        </p>
+      </div>
+    </main>
+  );
+}
+
+==================== FILE: src\app\manifest.ts ====================
+import type { MetadataRoute } from "next";
+
+export default function manifest(): MetadataRoute.Manifest {
+  return {
+    name: "Table One â€” Torneios de PokÃ©mon GO",
+    short_name: "Table One",
+    description:
+      "Gerenciador de torneios, ligas, equipes e estatÃ­sticas de metagame para PokÃ©mon GO PvP.",
+    start_url: "/tournaments",
+    display: "standalone",
+    background_color: "#09090b",
+    theme_color: "#09090b",
+    orientation: "portrait",
+  };
+}
+
+==================== FILE: src\app\metagame\page.tsx ====================
+"use client";
+
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { BATTLE_FORMAT_LABELS } from "@/lib/tournament-constants";
+
+interface MovesetStat {
+  key: string;
+  fastMoveName: string;
+  chargedMoveNames: string[];
+  megaMoveName: string | null;
+  count: number;
+  pct: number;
+}
+
+interface PokemonMetaStat {
+  speciesId: string;
+  dex: number;
+  name: string;
+  spriteUrl: string | null;
+  types: string[];
+  isMega: boolean;
+  shadowEligible: boolean;
+  teamCount: number;
+  usagePct: number;
+  shadowCount: number;
+  normalCount: number;
+  shadowPct: number;
+  normalPct: number;
+  movesets: MovesetStat[];
+}
+
+interface MetagameResponse {
+  sample: {
+    teamsCount: number;
+    tournamentsCount: number;
+  };
+  pokemon: PokemonMetaStat[];
+  filters: {
+    tournaments: Array<{
+      id: string;
+      name: string;
+      slug: string;
+      battleFormat: string;
+      allowMegas: boolean;
+    }>;
+    leagues: Array<{ id: string; name: string; slug: string }>;
+    seasons: Array<{ id: string; name: string }>;
+  };
+}
+
+function MetagameContent() {
+  const searchParams = useSearchParams();
+
+  const [tournamentId, setTournamentId] = useState(
+    searchParams.get("tournamentId") ?? ""
+  );
+  const [leagueId, setLeagueId] = useState(searchParams.get("leagueId") ?? "");
+  const [seasonId, setSeasonId] = useState(searchParams.get("seasonId") ?? "");
+  const [battleFormat, setBattleFormat] = useState(
+    searchParams.get("battleFormat") ?? "ALL"
+  );
+  const [megaFilter, setMegaFilter] = useState("ALL");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [search, setSearch] = useState("");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const [data, setData] = useState<MetagameResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadStats = useCallback(async () => {
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (tournamentId) qs.set("tournamentId", tournamentId);
+      if (leagueId) qs.set("leagueId", leagueId);
+      if (seasonId) qs.set("seasonId", seasonId);
+      if (battleFormat !== "ALL") qs.set("battleFormat", battleFormat);
+      if (megaFilter !== "ALL") qs.set("megaFilter", megaFilter);
+      if (dateFrom) qs.set("dateFrom", dateFrom);
+      if (dateTo) qs.set("dateTo", dateTo);
+
+      const res = await fetch(`/api/metagame?${qs.toString()}`);
+      if (res.ok) {
+        setData(await res.json());
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    tournamentId,
+    leagueId,
+    seasonId,
+    battleFormat,
+    megaFilter,
+    dateFrom,
+    dateTo,
+  ]);
+
+  useEffect(() => {
+    loadStats();
+  }, [loadStats]);
+
+  function clearFilters() {
+    setTournamentId("");
+    setLeagueId("");
+    setSeasonId("");
+    setBattleFormat("ALL");
+    setMegaFilter("ALL");
+    setDateFrom("");
+    setDateTo("");
+    setSearch("");
+  }
+
+  const filteredPokemon = (data?.pokemon ?? []).filter((p) => {
+    if (!search.trim()) return true;
+    return p.name.toLowerCase().includes(search.trim().toLowerCase());
+  });
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <div className="mx-auto max-w-6xl px-4 py-8 space-y-6">
+        <header className="border-b border-zinc-800 pb-5 space-y-2">
+          <Link
+            href="/"
+            className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
+          >
+            â† Voltar para Table One
+          </Link>
+          <h1 className="text-2xl sm:text-3xl font-extrabold">
+            EstatÃ­sticas de Metagame
+          </h1>
+          <p className="text-sm text-zinc-400">
+            Taxa de uso por PokÃ©mon, proporÃ§Ã£o Shadow vs. Normal e distribuiÃ§Ã£o normalizada de movesets por torneio, liga, modalidade ou perÃ­odo.
+          </p>
+        </header>
+
+        {/* PAINEL DE FILTROS */}
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+              Filtros da Amostragem
+            </h2>
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="text-xs text-emerald-400 hover:underline"
+            >
+              Limpar filtros
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Torneio especÃ­fico
+              </label>
+              <select
+                value={tournamentId}
+                onChange={(e) => {
+                  setTournamentId(e.target.value);
+                  if (e.target.value) setLeagueId("");
+                }}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
+              >
+                <option value="">Todos os torneios</option>
+                {(data?.filters.tournaments ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Liga
+              </label>
+              <select
+                value={leagueId}
+                onChange={(e) => {
+                  setLeagueId(e.target.value);
+                  if (e.target.value) setTournamentId("");
+                }}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
+              >
+                <option value="">Todas as ligas</option>
+                {(data?.filters.leagues ?? []).map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Modalidade (BattleFormat)
+              </label>
+              <select
+                value={battleFormat}
+                onChange={(e) => setBattleFormat(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
+              >
+                <option value="ALL">Todas as modalidades</option>
+                <option value="GREAT">Great League</option>
+                <option value="ULTRA">Ultra League</option>
+                <option value="MASTER">Master League</option>
+                <option value="LIMITED_CUP">Copa TemÃ¡tica</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Regra de Megas
+              </label>
+              <select
+                value={megaFilter}
+                onChange={(e) => setMegaFilter(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
+              >
+                <option value="ALL">Com e sem Megas</option>
+                <option value="NO_MEGA">Apenas torneios sem Megas</option>
+                <option value="ONLY_MEGA">Apenas torneios com Megas</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {(data?.filters.seasons.length ?? 0) > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-400">
+                  Temporada
+                </label>
+                <select
+                  value={seasonId}
+                  onChange={(e) => setSeasonId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
+                >
+                  <option value="">Todas as temporadas</option>
+                  {(data?.filters.seasons ?? []).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                PerÃ­odo â€” De
+              </label>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                PerÃ­odo â€” AtÃ©
+              </label>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Buscar PokÃ©mon na lista
+              </label>
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Ex: Ninetales, Sableye..."
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* RESUMO DA AMOSTRAGEM */}
+        <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+            <p className="text-xs text-emerald-200/80">
+              Amostragem (Equipes Show 6)
+            </p>
+            <p className="mt-1 text-2xl font-extrabold text-emerald-300">
+              N = {data?.sample.teamsCount ?? 0}
+            </p>
+          </div>
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+            <p className="text-xs text-zinc-400">Torneios na Amostra</p>
+            <p className="mt-1 text-2xl font-bold">
+              {data?.sample.tournamentsCount ?? 0}
+            </p>
+          </div>
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+            <p className="text-xs text-zinc-400">EspÃ©cies Distintas Usadas</p>
+            <p className="mt-1 text-2xl font-bold text-sky-300">
+              {data?.pokemon.length ?? 0}
+            </p>
+          </div>
+        </section>
+
+        {/* RANKING DO METAGAME */}
+        {loading ? (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-10 text-center text-sm text-zinc-400">
+            Calculando estatÃ­sticas de metagame...
+          </div>
+        ) : filteredPokemon.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-10 text-center space-y-2">
+            <p className="text-zinc-300 font-medium">
+              Nenhum time Show 6 encontrado para os filtros selecionados.
+            </p>
+            <p className="text-xs text-zinc-500">
+              Inscreva times Show 6 em torneios para alimentar automaticamente o relatÃ³rio de metagame.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredPokemon.map((p, idx) => {
+              const isExpanded = expandedId === p.speciesId;
+              const topMoveset = p.movesets[0];
+
+              return (
+                <div
+                  key={p.speciesId}
+                  className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-7 text-xs font-mono font-bold text-zinc-500">
+                        #{idx + 1}
+                      </span>
+                      {p.spriteUrl && (
+                        <img
+                          src={p.spriteUrl}
+                          alt={p.name}
+                          className="h-12 w-12 object-contain shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-base font-bold text-zinc-100">
+                            {p.name}
+                          </h3>
+                          {p.isMega && (
+                            <span className="rounded bg-pink-500/20 border border-pink-500/40 px-1.5 py-0.5 text-[10px] font-bold text-pink-200">
+                              MEGA
+                            </span>
+                          )}
+                        </div>
+                        {topMoveset && (
+                          <p className="text-xs text-zinc-400 truncate">
+                            Principal ({topMoveset.pct}%):{" "}
+                            <span className="text-zinc-200">
+                              {topMoveset.fastMoveName} Â·{" "}
+                              {topMoveset.chargedMoveNames.join(" / ")}
+                              {topMoveset.megaMoveName
+                                ? ` Â· ðŸ”’ ${topMoveset.megaMoveName}`
+                                : ""}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-4">
+                      <div className="text-right">
+                        <p className="text-lg font-extrabold text-emerald-300">
+                          {p.usagePct}%
+                        </p>
+                        <p className="text-[11px] text-zinc-400">
+                          {p.teamCount} de {data?.sample.teamsCount} equipes
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedId(isExpanded ? null : p.speciesId)
+                        }
+                        className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:border-emerald-500"
+                      >
+                        {isExpanded
+                          ? "Ocultar"
+                          : `Movesets (${p.movesets.length})`}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* BARRA DE USO + PROPORÃ‡ÃƒO SHADOW VS NORMAL */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-zinc-400">
+                        <span>PresenÃ§a no Meta</span>
+                        <span>{p.usagePct}%</span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500 rounded-full"
+                          style={{ width: `${Math.min(100, p.usagePct)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {(p.shadowEligible || p.shadowCount > 0) && (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-purple-300">
+                            ðŸ”¥ Shadow: {p.shadowPct}% ({p.shadowCount})
+                          </span>
+                          <span className="text-zinc-400">
+                            Normal: {p.normalPct}% ({p.normalCount})
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-zinc-700 overflow-hidden flex">
+                          <div
+                            className="h-full bg-purple-500"
+                            style={{ width: `${p.shadowPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* DISTRIBUIÃ‡ÃƒO COMPLETA DE MOVESETS */}
+                  {isExpanded && (
+                    <div className="border-t border-zinc-800/80 pt-3 space-y-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                        DistribuiÃ§Ã£o de Movesets (normalizada)
+                      </p>
+                      <div className="space-y-2">
+                        {p.movesets.map((ms) => (
+                          <div
+                            key={ms.key}
+                            className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-medium text-zinc-200">
+                                {ms.fastMoveName} Â·{" "}
+                                {ms.chargedMoveNames.join(" + ")}
+                                {ms.megaMoveName && (
+                                  <span className="ml-1.5 text-pink-300">
+                                    + ðŸ”’ {ms.megaMoveName}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="font-mono text-emerald-300 font-semibold">
+                                {ms.pct}% ({ms.count})
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                              <div
+                                className="h-full bg-sky-400 rounded-full"
+                                style={{ width: `${ms.pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+export default function MetagamePage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+          Carregando estatÃ­sticas de metagame...
+        </main>
+      }
+    >
+      <MetagameContent />
+    </Suspense>
+  );
+}
+
+==================== FILE: src\app\page.tsx ====================
+import { Suspense } from "react";
+import Link from "next/link";
+import { getCurrentUser } from "@/lib/auth/session";
+import { formatFriendCode } from "@/lib/auth/nick";
+import { LogoutButton } from "@/components/LogoutButton";
+
+async function SessionPanel() {
+  const session = await getCurrentUser();
+
+  if (!session) {
+    return (
+      <div className="flex flex-wrap gap-3">
+        <Link
+          href="/register"
+          className="rounded-lg bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400"
+        >
+          Criar conta
+        </Link>
+        <Link
+          href="/login"
+          className="rounded-lg border border-zinc-700 px-5 py-2.5 text-sm font-semibold text-zinc-200 hover:border-zinc-500"
+        >
+          Entrar
+        </Link>
+      </div>
+    );
+  }
+
+  const formattedCode = formatFriendCode(session.player.friendCode);
+
+  return (
+    <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex items-center gap-2.5">
+        <Link
+          href={`/players/${encodeURIComponent(session.player.displayNick)}`}
+          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-sm font-medium text-emerald-200 hover:bg-emerald-500/20"
+        >
+          Meu Perfil
+        </Link>
+        <LogoutButton />
+      </div>
+    </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <div className="mx-auto max-w-4xl px-4 py-12 space-y-8">
+        <header className="space-y-3">
+          <span className="inline-block rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold tracking-wider text-emerald-400 uppercase">
+            PokÃ©mon GO PvP
+          </span>
+          <h1 className="text-4xl font-extrabold tracking-tight">Table One</h1>
+          <p className="max-w-xl text-zinc-400">
+            Torneios solo, ligas recorrentes, confrontos por equipes, Show 6 visual e estatÃ­sticas de metagame.
+          </p>
+        </header>
+
+        <Suspense
+          fallback={
+            <div className="h-24 rounded-2xl border border-zinc-800 bg-zinc-900/40 animate-pulse" />
+          }
+        >
+          <SessionPanel />
+        </Suspense>
+        <div className="flex flex-wrap gap-3">
+          <Link
+            href="/tournaments"
+            className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-4 py-3 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/25"
+          >
+            Explorar & Criar Torneios â†’
+          </Link>
+          <Link
+            href="/teams"
+            className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+          >
+            Meus Times â†’
+          </Link>
+          <Link
+            href="/leagues"
+            className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+          >
+            Ligas Recorrentes â†’
+          </Link>
+          <Link
+            href="/squads"
+            className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+          >
+            EsquadrÃµes â†’
+          </Link>
+          <Link
+            href="/metagame"
+            className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
+          >
+            EstatÃ­sticas de Metagame â†’
+          </Link>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+==================== FILE: src\app\players\[nick]\page.tsx ====================
+"use client";
+
+import { FormEvent, Suspense, useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import { AwardBadge } from "@/components/AwardBadge";
+import type { BestAwardBadge } from "@/lib/awards-constants";
+import { formatFriendCode } from "@/lib/auth/nick";
+import {
+  BATTLE_FORMAT_LABELS,
+  TOURNAMENT_STATUS_LABELS,
+} from "@/lib/tournament-constants";
+import { CountryBadge } from "@/components/CountryBadge";
+import { CountrySelect } from "@/components/CountrySelect";
+
+interface PlayerProfileData {
+  player: {
+    id: string;
+    displayNick: string;
+    hasAccount: boolean;
+    friendCode: string | null;
+    countryCode: string | null;
+    region: string | null;
+  };
+  isOwner: boolean;
+  bestAward: BestAwardBadge | null;
+  trophyCounts: {
+    first: number;
+    second: number;
+    third: number;
+    fourth: number;
+  };
+  stats: {
+    tournamentsPlayed: number;
+    wins: number;
+    losses: number;
+    winRate: number;
+  };
+  awards: Array<{
+    id: string;
+    awardedAt: string;
+    badge: BestAwardBadge;
+    tournamentName: string | null;
+    tournamentSlug: string | null;
+    leagueName: string | null;
+    leagueSlug: string | null;
+  }>;
+  history: Array<{
+    tournamentId: string;
+    name: string;
+    slug: string;
+    battleFormat: string;
+    status: string;
+    finalPlacement: number | null;
+  }>;
+}
+
+function PlayerProfileContent() {
+  const params = useParams<{ nick: string }>();
+  const nick = params.nick;
+
+  const [data, setData] = useState<PlayerProfileData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [friendCodeInput, setFriendCodeInput] = useState("");
+  const [countryCodeInput, setCountryCodeInput] = useState("");
+  const [regionInput, setRegionInput] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const loadProfile = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/players/${encodeURIComponent(nick)}`);
+      if (!res.ok) {
+        setData(null);
+        return;
+      }
+      const json: PlayerProfileData = await res.json();
+      setData(json);
+      setFriendCodeInput(
+        formatFriendCode(json.player.friendCode) ?? json.player.friendCode ?? ""
+      );
+      setCountryCodeInput(json.player.countryCode ?? "");
+      setRegionInput(json.player.region ?? "");
+    } finally {
+      setLoading(false);
+    }
+  }, [nick]);
+
+  useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
+
+  async function handleSaveProfile(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          friendCode: friendCodeInput,
+          countryCode: countryCodeInput || null,
+          region: regionInput,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setFeedback(json.error ?? "Erro ao salvar alteraÃ§Ãµes.");
+        return;
+      }
+      setFeedback("Perfil atualizado com sucesso!");
+      await loadProfile();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCopyFriendCode() {
+    if (!data?.player.friendCode) return;
+    await navigator.clipboard.writeText(data.player.friendCode);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+        Carregando perfil...
+      </main>
+    );
+  }
+
+  if (!data) {
+    return (
+      <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center space-y-4">
+        <p className="text-zinc-300">Treinador nÃ£o encontrado.</p>
+        <Link href="/" className="text-emerald-400 underline text-sm">
+          Voltar para Table One
+        </Link>
+      </main>
+    );
+  }
+
+  const { player, isOwner, bestAward, trophyCounts, stats, awards, history } =
+    data;
+  const formattedCode = formatFriendCode(player.friendCode);
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <div className="mx-auto max-w-5xl px-4 py-8 space-y-6">
+        <header className="border-b border-zinc-800 pb-5 space-y-3">
+          <Link
+            href="/"
+            className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
+          >
+            â† Voltar para Table One
+          </Link>
+
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-3xl font-extrabold">{player.displayNick}</h1>
+                <CountryBadge countryCode={player.countryCode} />
+                <AwardBadge award={bestAward} showLabel />
+              </div>
+              <p className="text-xs text-zinc-400">
+                {player.hasAccount
+                  ? "Conta verificada"
+                  : "Perfil sem conta vinculada (aguardando vÃ­nculo)"}
+                {player.region ? ` Â· ${player.region}` : ""}
+              </p>
+            </div>
+
+            {formattedCode && (
+              <button
+                type="button"
+                onClick={handleCopyFriendCode}
+                className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+              >
+                {copied
+                  ? "âœ” CÃ³digo copiado!"
+                  : `ðŸ“‹ CÃ³digo: ${formattedCode}`}
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* RESUMO DE ESTATÃSTICAS */}
+        <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+            <p className="text-xs text-zinc-400">Torneios</p>
+            <p className="mt-1 text-2xl font-bold">{stats.tournamentsPlayed}</p>
+          </div>
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+            <p className="text-xs text-zinc-400">VitÃ³rias</p>
+            <p className="mt-1 text-2xl font-bold text-emerald-400">
+              {stats.wins}
+            </p>
+          </div>
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+            <p className="text-xs text-zinc-400">Derrotas</p>
+            <p className="mt-1 text-2xl font-bold text-zinc-200">
+              {stats.losses}
+            </p>
+          </div>
+          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+            <p className="text-xs text-zinc-400">Aproveitamento</p>
+            <p className="mt-1 text-2xl font-bold text-sky-300">
+              {stats.winRate}%
+            </p>
+          </div>
+        </section>
+
+        {/* SALA DE TROFÃ‰US COMPLETA */}
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold">Sala de TrofÃ©us</h2>
+            <div className="flex gap-3 text-xs text-zinc-300">
+              <span>ðŸ† {trophyCounts.first}Ã— 1Âº</span>
+              <span>ðŸ¥ˆ {trophyCounts.second}Ã— 2Âº</span>
+              <span>ðŸ¥‰ {trophyCounts.third}Ã— 3Âº</span>
+              <span>ðŸŽ–ï¸ {trophyCounts.fourth}Ã— 4Âº</span>
+            </div>
+          </div>
+
+          {awards.length === 0 ? (
+            <p className="text-sm text-zinc-500">
+              Nenhuma medalha de pÃ³dio conquistada ainda.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {awards.map((aw) => (
+                <div
+                  key={aw.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5"
+                >
+                  <div className="space-y-1">
+                    <AwardBadge award={aw.badge} showLabel />
+                    <p className="text-sm font-semibold text-zinc-100">
+                      {aw.tournamentSlug ? (
+                        <Link
+                          href={`/tournaments/${aw.tournamentSlug}`}
+                          className="hover:text-emerald-300"
+                        >
+                          {aw.tournamentName}
+                        </Link>
+                      ) : (
+                        aw.leagueName ?? "CompetiÃ§Ã£o"
+                      )}
+                    </p>
+                  </div>
+                  <span className="text-[11px] text-zinc-500">
+                    {new Date(aw.awardedAt).toLocaleDateString("pt-BR")}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* CONFIGURAÃ‡Ã•ES DO PRÃ“PRIO TREINADOR */}
+        {isOwner && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
+            <h2 className="text-base font-bold">Meus Dados de Treinador</h2>
+
+            <form
+              onSubmit={handleSaveProfile}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end"
+            >
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  CÃ³digo de Amizade (12 dÃ­gitos)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={friendCodeInput}
+                  onChange={(e) => setFriendCodeInput(e.target.value)}
+                  placeholder="1234 5678 9012"
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <CountrySelect onChange={setCountryCodeInput} value={countryCodeInput}/>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Cidade / Estado (opcional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={50}
+                  value={regionInput}
+                  onChange={(e) => setRegionInput(e.target.value)}
+                  placeholder="Ex: Curitiba - PR"
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+              >
+                {saving ? "Salvando..." : "Salvar Dados"}
+              </button>
+            </form>
+
+            {feedback && (
+              <p className="text-xs text-emerald-300">{feedback}</p>
+            )}
+          </section>
+        )}
+
+        {/* HISTÃ“RICO DE TORNEIOS */}
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
+          <h2 className="text-base font-bold">HistÃ³rico de Torneios</h2>
+          {history.length === 0 ? (
+            <p className="text-sm text-zinc-500">
+              Nenhuma participaÃ§Ã£o registrada ainda.
+            </p>
+          ) : (
+            <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/60">
+              {history.map((item) => (
+                <Link
+                  key={item.tournamentId}
+                  href={`/tournaments/${item.slug}`}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-zinc-900/70"
+                >
+                  <div>
+                    <p className="font-semibold text-zinc-100">{item.name}</p>
+                    <p className="text-xs text-zinc-400">
+                      {BATTLE_FORMAT_LABELS[item.battleFormat] ??
+                        item.battleFormat}{" "}
+                      Â· {TOURNAMENT_STATUS_LABELS[item.status] ?? item.status}
+                    </p>
+                  </div>
+                  {item.finalPlacement && (
+                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                      {item.finalPlacement}Âº lugar
+                    </span>
+                  )}
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}
+
+export default function PlayerProfilePage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+          Carregando perfil...
+        </main>
+      }
+    >
+      <PlayerProfileContent />
+    </Suspense>
+  );
+}
+
+==================== FILE: src\app\register\page.tsx ====================
+"use client";
+
+import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { CountrySelect } from "@/components/CountrySelect";
+
+export default function RegisterPage() {
+  const router = useRouter();
+  const [nick, setNick] = useState("");
+  const [email, setEmail] = useState("");
+  const [friendCode, setFriendCode] = useState("");
+  const [countryCode, setCountryCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nick,
+          email,
+          friendCode: friendCode || undefined,
+          countryCode: countryCode || undefined,
+          password,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "NÃ£o foi possÃ­vel criar a conta.");
+        return;
+      }
+
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Erro de conexÃ£o ao tentar criar a conta.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6 shadow-xl">
+        <div className="mb-6">
+          <Link href="/" className="text-sm font-semibold tracking-wider text-emerald-400 uppercase">
+            Table One
+          </Link>
+          <h1 className="mt-1 text-2xl font-bold">Criar conta de Treinador</h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            Use seu nick exato do PokÃ©mon GO para vincular automaticamente seus torneios anteriores.
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-zinc-300">
+              Nick do PokÃ©mon GO
+            </label>
+            <input
+              type="text"
+              required
+              minLength={3}
+              maxLength={15}
+              value={nick}
+              onChange={(e) => setNick(e.target.value)}
+              placeholder="Ex: AshCuritiba"
+              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-zinc-300">
+              E-mail
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="voce@email.com"
+              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-zinc-300">
+              CÃ³digo de Amizade <span className="text-zinc-500">(opcional)</span>
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={friendCode}
+              onChange={(e) => setFriendCode(e.target.value)}
+              placeholder="1234 5678 9012"
+              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <CountrySelect onChange={setCountryCode} value={countryCode}/>
+
+          <div>
+            <label className="block text-sm font-medium text-zinc-300">
+              Senha
+            </label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="MÃ­nimo 8 caracteres"
+              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          {error && (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+          >
+            {loading ? "Criando conta..." : "Criar conta"}
+          </button>
+        </form>
+
+        <p className="mt-5 text-center text-sm text-zinc-400">
+          JÃ¡ tem conta?{" "}
+          <Link href="/login" className="font-medium text-emerald-400 hover:underline">
+            Entrar
+          </Link>
+        </p>
+      </div>
+    </main>
+  );
+}
+
+==================== FILE: src\app\squads\[tag]\page.tsx ====================
+"use client";
+
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import { AwardBadge } from "@/components/AwardBadge";
+import { CountryBadge } from "@/components/CountryBadge";
+import { ActionToast, type ToastMessage } from "@/components/ActionToast";
+import { OrgContextButton } from "@/components/OrgContextButton";
+import type { BestAwardBadge } from "@/lib/awards-constants";
+import { TOURNAMENT_STATUS_LABELS } from "@/lib/tournament-constants";
+
+interface SquadDetailData {
+  team: {
+    id: string;
+    name: string;
+    tag: string;
+    description: string | null;
+    countryCode: string | null;
+    logoUrl: string | null;
+  };
+  viewer: {
+    authenticated: boolean;
+    role: "MASTER" | "ADMIN" | "MEMBER" | null;
+    isCaptain: boolean;
+    canSeeStaffRoles: boolean;
+    canSeeMasterRole: boolean;
+    hasPendingInvite: boolean;
+  };
+  stats: {
+    tournamentsPlayed: number;
+    wins: number;
+    losses: number;
+  };
+  members: Array<{
+    playerId: string;
+    displayNick: string;
+    countryCode: string | null;
+    role: "MASTER" | "ADMIN" | "MEMBER" | null;
+    isCaptain: boolean;
+    bestAward: BestAwardBadge | null;
+  }>;
+  history: Array<{
+    tournamentId: string;
+    name: string;
+    slug: string;
+    status: string;
+    finalPlacement: number | null;
+  }>;
+}
+
+type MemberSquadTab = "overview" | "roster" | "history";
+
+function SquadDetailContent() {
+  const params = useParams<{ tag: string }>();
+  const tag = params.tag;
+
+  const [data, setData] = useState<SquadDetailData | null>(null);
+  const [activeTab, setActiveTab] = useState<MemberSquadTab>("overview");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const clearToast = useCallback(() => setToast(null), []);
+
+  const loadSquad = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/squads/${encodeURIComponent(tag)}`);
+      if (!res.ok) {
+        setData(null);
+        return;
+      }
+      setData(await res.json());
+    } finally {
+      setLoading(false);
+    }
+  }, [tag]);
+
+  useEffect(() => {
+    loadSquad();
+  }, [loadSquad]);
+
+  async function sendPlayerAction(payload: Record<string, unknown>) {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/squads/${encodeURIComponent(tag)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({ type: "error", text: json.error ?? "Erro na operaÃ§Ã£o." });
+        return;
+      }
+      setToast({ type: "success", text: json.message ?? "Atualizado!" });
+      await loadSquad();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+        Carregando esquadrÃ£o...
+      </main>
+    );
+  }
+
+  if (!data) {
+    return (
+      <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center space-y-4">
+        <p className="text-zinc-300">EsquadrÃ£o nÃ£o encontrado.</p>
+        <Link href="/squads" className="text-emerald-400 underline text-sm">
+          Voltar para esquadrÃµes
+        </Link>
+      </main>
+    );
+  }
+
+  const { team, viewer, stats, members, history } = data;
+  const isMember = Boolean(viewer.role);
+  const hasAdminAccess = viewer.role === "MASTER" || viewer.role === "ADMIN";
+
+  const renderRosterList = () => (
+    <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3.5">
+      <h2 className="text-base font-bold">Elenco Ativo ({members.length})</h2>
+
+      <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+        {members.map((m) => {
+          const showMaster = viewer.canSeeMasterRole && m.role === "MASTER";
+          const showAdmin = viewer.canSeeStaffRoles && m.role === "ADMIN";
+          return (
+            <div
+              key={m.playerId}
+              className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  href={`/players/${encodeURIComponent(m.displayNick)}`}
+                  className="font-semibold text-zinc-100 hover:text-emerald-300"
+                >
+                  {m.displayNick}
+                </Link>
+                <CountryBadge countryCode={m.countryCode} />
+                <AwardBadge award={m.bestAward} />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {m.isCaptain && (
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                    CAPITÃƒO
+                  </span>
+                )}
+                {showMaster && (
+                  <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                    MASTER
+                  </span>
+                )}
+                {showAdmin && (
+                  <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                    ADMIN
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+
+  const renderStatsCards = () => (
+    <section className="grid grid-cols-3 gap-2.5 sm:gap-3">
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 sm:p-4">
+        <p className="text-[11px] sm:text-xs text-zinc-400">Torneios</p>
+        <p className="mt-1 text-xl sm:text-2xl font-bold">
+          {stats.tournamentsPlayed}
+        </p>
+      </div>
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 sm:p-4">
+        <p className="text-[11px] sm:text-xs text-zinc-400">VitÃ³rias</p>
+        <p className="mt-1 text-xl sm:text-2xl font-bold text-emerald-400">
+          {stats.wins}
+        </p>
+      </div>
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 sm:p-4">
+        <p className="text-[11px] sm:text-xs text-zinc-400">Derrotas</p>
+        <p className="mt-1 text-xl sm:text-2xl font-bold text-zinc-200">
+          {stats.losses}
+        </p>
+      </div>
+    </section>
+  );
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <ActionToast toast={toast} onClose={clearToast} />
+
+      <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 space-y-5">
+        <header className="border-b border-zinc-800 pb-5 space-y-3">
+          <Link
+            href="/squads"
+            className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
+          >
+            â† Todos os EsquadrÃµes
+          </Link>
+
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="shrink-0 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1 font-mono text-base sm:text-lg font-extrabold text-sky-200">
+                  {team.tag}
+                </span>
+                <h1 className="truncate text-2xl sm:text-3xl font-extrabold">
+                  {team.name}
+                </h1>
+                <CountryBadge countryCode={team.countryCode} />
+              </div>
+              {team.description && (
+                <p className="text-sm text-zinc-400 max-w-2xl">
+                  {team.description}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {hasAdminAccess && (
+                <OrgContextButton
+                  targetHref={`/org/squads/${encodeURIComponent(team.tag)}`}
+                />
+              )}
+
+              {viewer.hasPendingInvite && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      sendPlayerAction({
+                        action: "respond_invite",
+                        accept: true,
+                      })
+                    }
+                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                  >
+                    Aceitar Convite
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      sendPlayerAction({
+                        action: "respond_invite",
+                        accept: false,
+                      })
+                    }
+                    className="rounded-xl border border-red-500/40 px-4 py-2 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                  >
+                    Recusar
+                  </button>
+                </>
+              )}
+
+              {viewer.role && viewer.role !== "MASTER" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Tem certeza que deseja sair do esquadrÃ£o ${team.tag} ${team.name}?`
+                      )
+                    ) {
+                      sendPlayerAction({ action: "leave_team" });
+                    }
+                  }}
+                  className="rounded-xl border border-red-500/40 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                >
+                  Sair do esquadrÃ£o
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* VISITANTE EXTERNO: apenas pÃ¡gina principal (sem barra de abas) */}
+        {!isMember ? (
+          <div className="space-y-5">
+            {renderStatsCards()}
+            {renderRosterList()}
+          </div>
+        ) : (
+          /* MEMBRO ACEITO / ADMIN: abas para explorar o esquadrÃ£o */
+          <>
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {[
+                { id: "overview" as const, label: "VisÃ£o Geral" },
+                { id: "roster" as const, label: `Elenco (${members.length})` },
+                { id: "history" as const, label: `HistÃ³rico (${history.length})` },
+              ].map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                        : "border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeTab === "overview" && (
+              <div className="space-y-5">
+                {renderStatsCards()}
+                <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base font-bold">Torneios Recentes</h2>
+                    {history.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("history")}
+                        className="text-xs font-semibold text-emerald-400 hover:underline"
+                      >
+                        Ver todos â†’
+                      </button>
+                    )}
+                  </div>
+                  {history.length === 0 ? (
+                    <p className="text-sm text-zinc-500">
+                      Este esquadrÃ£o ainda nÃ£o disputou nenhum torneio.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/60">
+                      {history.slice(0, 5).map((h) => (
+                        <Link
+                          key={h.tournamentId}
+                          href={`/tournaments/${h.slug}`}
+                          className="flex items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-zinc-900/70"
+                        >
+                          <span className="font-medium text-zinc-100">
+                            {h.name}
+                          </span>
+                          <span className="shrink-0 text-xs text-zinc-400">
+                            {h.finalPlacement
+                              ? `${h.finalPlacement}Âº lugar`
+                              : TOURNAMENT_STATUS_LABELS[h.status]}
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {activeTab === "roster" && renderRosterList()}
+
+            {activeTab === "history" && (
+              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+                <h2 className="text-base font-bold">
+                  HistÃ³rico em Torneios ({history.length})
+                </h2>
+                {history.length === 0 ? (
+                  <p className="text-sm text-zinc-500">
+                    Este esquadrÃ£o ainda nÃ£o disputou nenhum torneio.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/60">
+                    {history.map((h) => (
+                      <Link
+                        key={h.tournamentId}
+                        href={`/tournaments/${h.slug}`}
+                        className="flex items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-zinc-900/70"
+                      >
+                        <span className="font-medium text-zinc-100">
+                          {h.name}
+                        </span>
+                        <span className="shrink-0 text-xs text-zinc-400">
+                          {h.finalPlacement
+                            ? `${h.finalPlacement}Âº lugar`
+                            : TOURNAMENT_STATUS_LABELS[h.status]}
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </main>
+  );
+}
+
+export default function SquadDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+          Carregando esquadrÃ£o...
+        </main>
+      }
+    >
+      <SquadDetailContent />
+    </Suspense>
+  );
+}
+
+==================== FILE: src\app\squads\page.tsx ====================
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { ActionToast, type ToastMessage } from "@/components/ActionToast";
+
+interface SquadListItem {
+  id: string;
+  name: string;
+  tag: string;
+  memberCount: number;
+  isMyCaptainTeam: boolean;
+}
+
+interface PendingInvite {
+  inviteId: string;
+  teamId: string;
+  teamName: string;
+  teamTag: string;
+}
+
+export default function SquadsPage() {
+  const [squads, setSquads] = useState<SquadListItem[]>([]);
+  const [invites, setInvites] = useState<PendingInvite[]>([]);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busyTag, setBusyTag] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const clearToast = useCallback(() => setToast(null), []);
+
+  const loadSquads = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/squads")
+      if (res.ok) {
+        const json = await res.json();
+        setSquads(json.teams ?? []);
+        setInvites(json.pendingInvites ?? []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSquads();
+  }, [loadSquads]);
+
+  async function handleRespondInvite(squadTag: string, accept: boolean) {
+    setBusyTag(squadTag);
+    try {
+      const res = await fetch(`/api/squads/${encodeURIComponent(squadTag)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "respond_invite", accept }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "NÃ£o foi possÃ­vel responder ao convite.",
+        });
+        return;
+      }
+      setToast({
+        type: "success",
+        text: json.message ?? (accept ? "Convite aceito!" : "Convite recusado."),
+      });
+      await loadSquads();
+    } finally {
+      setBusyTag(null);
+    }
+  }
+
+  const filteredSquads = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return squads;
+    return squads.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) || s.tag.toLowerCase().includes(q)
+    );
+  }, [squads, search]);
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <ActionToast toast={toast} onClose={clearToast} />
+
+      <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 space-y-5">
+        <header className="border-b border-zinc-800 pb-4 space-y-1">
+          <h1 className="text-2xl font-bold">EsquadrÃµes</h1>
+          <p className="text-sm text-zinc-400">
+            Explore os esquadrÃµes da comunidade, acompanhe elencos e responda a convites recebidos.
+          </p>
+        </header>
+
+        {invites.length > 0 && (
+          <section className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+            <h2 className="text-sm font-bold text-amber-200">
+              ðŸ“© Convites Pendentes ({invites.length})
+            </h2>
+            <div className="space-y-2">
+              {invites.map((inv) => (
+                <div
+                  key={inv.inviteId}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/75 px-4 py-2.5 text-sm"
+                >
+                  <span>
+                    <strong className="font-mono text-amber-200">
+                      {inv.teamTag}
+                    </strong>{" "}
+                    {inv.teamName} convidou vocÃª
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={busyTag === inv.teamTag}
+                      onClick={() => handleRespondInvite(inv.teamTag, true)}
+                      className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                    >
+                      Aceitar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyTag === inv.teamTag}
+                      onClick={() => handleRespondInvite(inv.teamTag, false)}
+                      className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                    >
+                      Recusar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <div className="relative">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Pesquisar esquadrÃ£o por nome ou TAG..."
+            className="w-full rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 pr-9 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
+          />
+          {search.trim().length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              aria-label="Limpar busca"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            >
+              âœ•
+            </button>
+          )}
+        </div>
+
+        {loading ? (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-10 text-center text-sm text-zinc-400">
+            Carregando esquadrÃµes...
+          </div>
+        ) : filteredSquads.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-800 p-10 text-center text-sm text-zinc-500">
+            {search.trim()
+              ? `Nenhum esquadrÃ£o encontrado para "${search.trim()}".`
+              : "Nenhum esquadrÃ£o cadastrado ainda."}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {filteredSquads.map((sq) => (
+              <Link
+                key={sq.id}
+                href={`/squads/${encodeURIComponent(sq.tag)}`}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 transition hover:border-emerald-500/50"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="shrink-0 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 font-mono text-xs font-bold text-sky-200">
+                      {sq.tag}
+                    </span>
+                    <h2 className="truncate text-base font-bold text-zinc-100">
+                      {sq.name}
+                    </h2>
+                  </div>
+                  <p className="mt-1.5 text-xs text-zinc-400">
+                    {sq.memberCount} membro(s) ativo(s)
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs text-zinc-500">â†’</span>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+==================== FILE: src\app\teams\page.tsx ====================
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  ALL_CUP_FILTER_TAGS,
+  BATTLE_FORMATS,
+  BATTLE_FORMAT_LABELS,
+  BATTLE_FORMAT_META,
+  getBattleFormatBadgeClass,
+  getFormatMegaRules,
+  type BattleFormatCode,
+} from "@/lib/battle-formats";
+import {
+  ShowSixBuilder,
+  createEmptySlots,
+  type CatalogMove,
+  type CatalogSpecies,
+  type ShowSixSubmitSlot,
+  type SlotDraft,
+} from "@/components/ShowSixBuilder";
+import { ShowSixTeamCard } from "@/components/ShowSixTeamCard";
+import { ActionToast, type ToastMessage } from "@/components/ActionToast";
+
+interface SavedTeamItem {
+  id: string;
+  name: string;
+  battleFormat: BattleFormatCode;
+  allowedTags: string[];
+  bannedTags: string[];
+  isLocked: boolean;
+  lockedByTournaments: Array<{ id: string; name: string; slug: string }>;
+  pokemon: Array<{
+    slot: number;
+    speciesId: string;
+    isShadow: boolean;
+    fastMoveId: string;
+    chargedMove1Id: string;
+    chargedMove2Id: string | null;
+    chargedMove3Id: string | null;
+  }>;
+}
+
+const TAG_LABEL_MAP: Record<string, string> = Object.fromEntries(
+  ALL_CUP_FILTER_TAGS.map((t) => [t.id, t.label])
+);
+
+const TYPE_TAGS = ALL_CUP_FILTER_TAGS.filter((t) => t.group === "type");
+const CATEGORY_TAGS = ALL_CUP_FILTER_TAGS.filter((t) => t.group === "category");
+
+export default function MyShowSixTeamsPage() {
+  const [catalog, setCatalog] = useState<{
+    species: CatalogSpecies[];
+    moves: Record<string, CatalogMove>;
+  } | null>(null);
+  const [teams, setTeams] = useState<SavedTeamItem[]>([]);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const [editorMode, setEditorMode] = useState<null | "new" | string>(null);
+  const [editorKey, setEditorKey] = useState(0);
+  const [teamName, setTeamName] = useState("");
+  const [battleFormat, setBattleFormat] = useState<BattleFormatCode>("GREAT");
+  const [allowedTags, setAllowedTags] = useState<string[]>([]);
+  const [bannedTags, setBannedTags] = useState<string[]>([]);
+  const [cupTagsExpanded, setCupTagsExpanded] = useState(true);
+  const [expandedTeamIds, setExpandedTeamIds] = useState<
+    Record<string, boolean>
+  >({});
+
+  function toggleExpandTeam(teamId: string) {
+    setExpandedTeamIds((prev) => ({
+      ...prev,
+      [teamId]: !prev[teamId],
+    }));
+  }
+  const [initialSlots, setInitialSlots] =
+    useState<SlotDraft[]>(createEmptySlots);
+
+  const clearToast = useCallback(() => setToast(null), []);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [catRes, teamsRes] = await Promise.all([
+        fetch("/api/catalog"),
+        fetch("/api/teams"),
+      ]);
+
+      if (catRes.ok) {
+        setCatalog(await catRes.json());
+      }
+
+      if (teamsRes.status === 401) {
+        setAuthRequired(true);
+      } else if (teamsRes.ok) {
+        const data = await teamsRes.json();
+        setTeams(data.teams ?? []);
+        setAuthRequired(false);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const speciesMap = useMemo(
+    () => new Map((catalog?.species ?? []).map((s) => [s.id, s])),
+    [catalog]
+  );
+
+  function openNewTeam() {
+    setTeamName("");
+    setBattleFormat("GREAT");
+    setAllowedTags([]);
+    setBannedTags([]);
+    setInitialSlots(createEmptySlots());
+    setEditorMode("new");
+    setEditorKey((k) => k + 1);
+  }
+
+  function openEditTeam(team: SavedTeamItem) {
+    if (team.isLocked) return;
+    setTeamName(team.name);
+    setBattleFormat(team.battleFormat);
+    setAllowedTags(team.allowedTags ?? []);
+    setBannedTags(team.bannedTags ?? []);
+    setInitialSlots(
+      team.pokemon.map((p) => ({
+        slot: p.slot,
+        speciesId: p.speciesId,
+        isShadow: p.isShadow,
+        fastMoveId: p.fastMoveId,
+        chargedMove1Id: p.chargedMove1Id,
+        chargedMove2Id: p.chargedMove2Id ?? "",
+      }))
+    );
+    setEditorMode(team.id);
+    setEditorKey((k) => k + 1);
+  }
+
+  function openDuplicateTeam(team: SavedTeamItem) {
+    setTeamName(`${team.name} (CÃ³pia)`);
+    setBattleFormat(team.battleFormat);
+    setAllowedTags(team.allowedTags ?? []);
+    setBannedTags(team.bannedTags ?? []);
+    setInitialSlots(
+      team.pokemon.map((p) => ({
+        slot: p.slot,
+        speciesId: p.speciesId,
+        isShadow: p.isShadow,
+        fastMoveId: p.fastMoveId,
+        chargedMove1Id: p.chargedMove1Id,
+        chargedMove2Id: p.chargedMove2Id ?? "",
+      }))
+    );
+    setEditorMode("new");
+    setEditorKey((k) => k + 1);
+  }
+
+  function toggleAllowedTag(tagId: string) {
+    setAllowedTags((prev) =>
+      prev.includes(tagId) ? prev.filter((t) => t !== tagId) : [...prev, tagId]
+    );
+    setBannedTags((prev) => prev.filter((t) => t !== tagId));
+  }
+
+  function toggleBannedTag(tagId: string) {
+    setBannedTags((prev) =>
+      prev.includes(tagId) ? prev.filter((t) => t !== tagId) : [...prev, tagId]
+    );
+    setAllowedTags((prev) => prev.filter((t) => t !== tagId));
+  }
+
+  async function handleSaveTeam(
+    slots: ShowSixSubmitSlot[]
+  ): Promise<string[] | null> {
+    if (teamName.trim().length < 2) {
+      return ["Informe um nome com pelo menos 2 caracteres para o time."];
+    }
+
+    const isCreating = editorMode === "new";
+    const endpoint = isCreating
+      ? "/api/teams"
+      : `/api/teams/${editorMode}`;
+
+    const res = await fetch(endpoint, {
+      method: isCreating ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: teamName.trim(),
+        battleFormat,
+        allowedTags: battleFormat === "LIMITED_CUP" ? allowedTags : [],
+        bannedTags: battleFormat === "LIMITED_CUP" ? bannedTags : [],
+        team: slots,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      return data.errors ?? [data.error ?? "NÃ£o foi possÃ­vel salvar o time."];
+    }
+
+    setToast({
+      type: "success",
+      text: isCreating
+        ? `Time "${teamName.trim()}" salvo na sua biblioteca!`
+        : `Time "${teamName.trim()}" atualizado com sucesso!`,
+    });
+    setEditorMode(null);
+    await loadData();
+    return null;
+  }
+
+  async function handleDeleteTeam(team: SavedTeamItem) {
+    if (team.isLocked) return;
+    const confirmed = window.confirm(`Excluir o time "${team.name}"?`);
+    if (!confirmed) return;
+
+    const res = await fetch(`/api/teams/${team.id}`, {
+      method: "DELETE",
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      setToast({
+        type: "error",
+        text: data.error ?? "NÃ£o foi possÃ­vel excluir o time.",
+      });
+      return;
+    }
+
+    setToast({ type: "success", text: `Time "${team.name}" excluÃ­do.` });
+    await loadData();
+  }
+
+  const megaRules = getFormatMegaRules(
+    battleFormat,
+    battleFormat === "LIMITED_CUP" ? bannedTags : []
+  );
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <ActionToast toast={toast} onClose={clearToast} />
+
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:py-8 space-y-6">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
+          <div>
+            <Link
+              href="/"
+              className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
+            >
+              â† Voltar para Table One
+            </Link>
+            <h1 className="mt-1 text-2xl font-bold">Meus Times</h1>
+            <p className="text-sm text-zinc-400">
+              Monte e salve seus times para usar rapidamente nos torneios.
+            </p>
+          </div>
+
+          {!authRequired && editorMode === null && (
+            <button
+              type="button"
+              onClick={openNewTeam}
+              className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400"
+            >
+              + Novo Time
+            </button>
+          )}
+
+          {editorMode !== null && (
+            <button
+              type="button"
+              onClick={() => setEditorMode(null)}
+              className="rounded-xl border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:border-zinc-500"
+            >
+              Cancelar ediÃ§Ã£o
+            </button>
+          )}
+        </header>
+
+        {loading ? (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-10 text-center text-sm text-zinc-400">
+            Carregando seus times...
+          </div>
+        ) : authRequired ? (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 text-center space-y-4">
+            <p className="text-zinc-300">
+              Entre na sua conta para salvar, renomear e reutilizar seus times Show 6 nos torneios.
+            </p>
+            <div className="flex justify-center gap-3">
+              <Link
+                href="/login"
+                className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950"
+              >
+                Entrar
+              </Link>
+              <Link
+                href="/register"
+                className="rounded-xl border border-zinc-700 px-5 py-2.5 text-sm font-semibold text-zinc-200"
+              >
+                Criar conta
+              </Link>
+            </div>
+          </div>
+        ) : editorMode !== null && catalog ? (
+          <div className="space-y-5">
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                <div className="md:col-span-7">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Nome do Time
+                  </label>
+                  <input
+                    type="text"
+                    value={teamName}
+                    onChange={(e) => setTeamName(e.target.value)}
+                    placeholder="Ex: GL PadrÃ£o - Temporada Atual"
+                    maxLength={60}
+                    className="mt-1.5 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="md:col-span-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                      Meta / Modalidade
+                    </label>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getBattleFormatBadgeClass(
+                        battleFormat
+                      )}`}
+                    >
+                      {BATTLE_FORMAT_META[battleFormat].label}
+                    </span>
+                  </div>
+                  <select
+                    value={battleFormat}
+                    onChange={(e) =>
+                      setBattleFormat(e.target.value as BattleFormatCode)
+                    }
+                    className="mt-1.5 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                  >
+                    {BATTLE_FORMATS.map((code) => (
+                      <option key={code} value={code}>
+                        {BATTLE_FORMAT_META[code].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* REGRAS DE TAGS EXCLUSIVAS DA COPA TEMÃTICA */}
+              {battleFormat === "LIMITED_CUP" && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 border-t border-zinc-800 pt-4">
+                  {/* TAGS PERMITIDAS */}
+                  <div className="rounded-xl border border-emerald-500/25 bg-zinc-950/60 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCupTagsExpanded((v) => !v)}
+                        className="flex items-center gap-2 text-left text-xs font-bold text-emerald-300 hover:text-emerald-200"
+                      >
+                        <span>{cupTagsExpanded ? "â–¾" : "â–¸"}</span>
+                        <span>
+                          PokÃ©mon Permitidos{" "}
+                          <span className="font-normal text-zinc-500">
+                            (opcional)
+                          </span>
+                        </span>
+                        {allowedTags.length > 0 && (
+                          <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                            {allowedTags.length}
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="flex items-center gap-2.5">
+                        {allowedTags.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setAllowedTags([])}
+                            className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                          >
+                            Limpar
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setCupTagsExpanded((v) => !v)}
+                          className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                        >
+                          {cupTagsExpanded ? "Minimizar" : "Expandir"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {!cupTagsExpanded && allowedTags.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {allowedTags.map((id) => (
+                          <span
+                            key={id}
+                            className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-200"
+                          >
+                            {TAG_LABEL_MAP[id] ?? id}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {cupTagsExpanded && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {TYPE_TAGS.map((t) => {
+                            const active = allowedTags.includes(t.id);
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => toggleAllowedTag(t.id)}
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                  active
+                                    ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                                    : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600"
+                                }`}
+                              >
+                                {t.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 border-t border-zinc-800/80 pt-2">
+                          {CATEGORY_TAGS.map((t) => {
+                            const active = allowedTags.includes(t.id);
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => toggleAllowedTag(t.id)}
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                  active
+                                    ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                                    : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600"
+                                }`}
+                              >
+                                {t.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* TAGS PROIBIDAS */}
+                  <div className="rounded-xl border border-red-500/25 bg-zinc-950/60 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCupTagsExpanded((v) => !v)}
+                        className="flex items-center gap-2 text-left text-xs font-bold text-red-300 hover:text-red-200"
+                      >
+                        <span>{cupTagsExpanded ? "â–¾" : "â–¸"}</span>
+                        <span>
+                          PokÃ©mon Proibidos{" "}
+                          <span className="font-normal text-zinc-500">
+                            (opcional)
+                          </span>
+                        </span>
+                        {bannedTags.length > 0 && (
+                          <span className="rounded-full bg-red-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-red-200">
+                            {bannedTags.length}
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="flex items-center gap-2.5">
+                        {bannedTags.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setBannedTags([])}
+                            className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                          >
+                            Limpar
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setCupTagsExpanded((v) => !v)}
+                          className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                        >
+                          {cupTagsExpanded ? "Minimizar" : "Expandir"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {!cupTagsExpanded && bannedTags.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {bannedTags.map((id) => (
+                          <span
+                            key={id}
+                            className="rounded-full border border-red-500/40 bg-red-500/15 px-2 py-0.5 text-[10px] text-red-200"
+                          >
+                            {TAG_LABEL_MAP[id] ?? id}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {cupTagsExpanded && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {TYPE_TAGS.map((t) => {
+                            const active = bannedTags.includes(t.id);
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => toggleBannedTag(t.id)}
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                  active
+                                    ? "border-red-400 bg-red-500/20 text-red-200"
+                                    : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600"
+                                }`}
+                              >
+                                {t.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 border-t border-zinc-800/80 pt-2">
+                          {CATEGORY_TAGS.map((t) => {
+                            const active = bannedTags.includes(t.id);
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => toggleBannedTag(t.id)}
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                                  active
+                                    ? "border-red-400 bg-red-500/20 text-red-200"
+                                    : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600"
+                                }`}
+                              >
+                                {t.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <ShowSixBuilder
+              key={editorKey}
+              catalog={catalog}
+              initialSlots={initialSlots}
+              battleFormat={battleFormat}
+              allowedTags={battleFormat === "LIMITED_CUP" ? allowedTags : []}
+              bannedTags={battleFormat === "LIMITED_CUP" ? bannedTags : []}
+              allowMegas={megaRules.allowMegas}
+              maxMegasPerTeam={megaRules.maxMegasPerTeam}
+              enforceSpeciesClause={true}
+              submitLabel={
+                editorMode === "new" ? "Salvar Novo Time" : "Salvar AlteraÃ§Ãµes"
+              }
+              onSave={handleSaveTeam}
+            />
+          </div>
+        ) : teams.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-10 text-center space-y-3">
+            <p className="text-zinc-300 font-medium">
+              VocÃª ainda nÃ£o tem nenhum time Show 6 salvo.
+            </p>
+            <p className="text-sm text-zinc-500">
+              Crie seu primeiro time agora para jÃ¡ deixÃ¡-lo pronto quando se inscrever nos torneios.
+            </p>
+            <button
+              type="button"
+              onClick={openNewTeam}
+              className="mt-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400"
+            >
+              Montar meu primeiro time
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {teams.map((team) => {
+              const isExpanded = Boolean(expandedTeamIds[team.id]);
+
+              return (
+                <section
+                  key={team.id}
+                  className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden"
+                >
+                  {/* PRÃ‰VIA COMPACTA DO TIME */}
+                  <div className="p-3.5 sm:p-4 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpandTeam(team.id)}
+                        className="flex flex-wrap items-center gap-2 text-left min-w-0 flex-1 group"
+                      >
+                        <span className="text-xs text-zinc-400 group-hover:text-emerald-300">
+                          {isExpanded ? "â–¾" : "â–¸"}
+                        </span>
+                        <h2 className="text-base sm:text-lg font-bold text-zinc-100 truncate">
+                          {team.name}
+                        </h2>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${getBattleFormatBadgeClass(
+                            team.battleFormat
+                          )}`}
+                        >
+                          {BATTLE_FORMAT_LABELS[team.battleFormat] ??
+                            team.battleFormat}
+                        </span>
+                        {team.isLocked && (
+                          <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                            ðŸ”’{" "}
+                            {team.lockedByTournaments
+                              .map((t) => t.name)
+                              .join(", ")}
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpandTeam(team.id)}
+                          className="rounded-lg border border-zinc-700 bg-zinc-950/60 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-emerald-500/60"
+                        >
+                          {isExpanded ? "Recolher" : "Ver time"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={team.isLocked}
+                          onClick={() => openEditTeam(team)}
+                          className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openDuplicateTeam(team)}
+                          className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+                        >
+                          Duplicar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={team.isLocked}
+                          onClick={() => handleDeleteTeam(team)}
+                          className="rounded-lg border border-red-500/40 px-2.5 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          Excluir
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* MINI-PRÃ‰VIA DOS 6 SPRITES QUANDO RECOLHIDO */}
+                    {!isExpanded && catalog && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpandTeam(team.id)}
+                        className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pt-0.5 text-left"
+                      >
+                        {team.pokemon.map((p) => {
+                          const sp = speciesMap.get(p.speciesId);
+                          return (
+                            <div
+                              key={p.slot}
+                              title={sp?.name ?? p.speciesId}
+                              className={`relative flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-lg border bg-zinc-950/70 ${
+                                p.isShadow
+                                  ? "border-purple-500/50"
+                                  : sp?.isMega
+                                  ? "border-pink-500/50"
+                                  : "border-zinc-800"
+                              }`}
+                            >
+                              {sp?.spriteUrl && (
+                                <img
+                                  src={sp.spriteUrl}
+                                  alt={sp.name}
+                                  loading="lazy"
+                                  className="h-7 w-7 sm:h-8 sm:w-8 object-contain"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* VISUALIZAÃ‡ÃƒO COMPLETA EXPANDIDA */}
+                  {isExpanded && (
+                    <div className="border-t border-zinc-800/80 p-3 sm:p-5 space-y-3 bg-zinc-950/30">
+                      {team.battleFormat === "LIMITED_CUP" &&
+                        (team.allowedTags.length > 0 ||
+                          team.bannedTags.length > 0) && (
+                          <div className="flex flex-wrap gap-2 text-[11px]">
+                            {team.allowedTags.length > 0 && (
+                              <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
+                                Permitidos:{" "}
+                                {team.allowedTags
+                                  .map((t) => TAG_LABEL_MAP[t] ?? t)
+                                  .join(", ")}
+                              </span>
+                            )}
+                            {team.bannedTags.length > 0 && (
+                              <span className="rounded-lg border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-red-200">
+                                Proibidos:{" "}
+                                {team.bannedTags
+                                  .map((t) => TAG_LABEL_MAP[t] ?? t)
+                                  .join(", ")}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                      {catalog && (
+                        <ShowSixTeamCard
+                          slots={team.pokemon}
+                          speciesMap={speciesMap}
+                          movesMap={catalog.moves}
+                          compact
+                        />
+                      )}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+

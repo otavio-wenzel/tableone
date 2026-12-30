@@ -4,11 +4,12 @@ import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { validateBestOfScore } from "@/lib/bracket-engine";
+import { isEliminationStageFormat } from "@/lib/squads";
 import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
 
 const reportSchema = z.object({
-  scoreA: z.number().int().min(0).max(7),
-  scoreB: z.number().int().min(0).max(7),
+  scoreA: z.number().int().min(0).max(99),
+  scoreB: z.number().int().min(0).max(99),
   asAdmin: z.boolean().default(false),
 });
 
@@ -19,13 +20,19 @@ export async function POST(
   try {
     const session = await getCurrentUser();
     if (!session) {
-      return NextResponse.json({ error: "Faça login para reportar placares." }, { status: 401 });
+      return NextResponse.json(
+        { error: "Faça login para reportar placares." },
+        { status: 401 }
+      );
     }
 
     const { slug, matchId } = await context.params;
     const tournament = await db.orm.public.Tournament.where({ slug }).first();
     if (!tournament || tournament.deletedAt) {
-      return NextResponse.json({ error: "Torneio não encontrado." }, { status: 404 });
+      return NextResponse.json(
+        { error: "Torneio não encontrado." },
+        { status: 404 }
+      );
     }
 
     const match = await db.orm.public.Match
@@ -33,7 +40,10 @@ export async function POST(
       .first();
 
     if (!match || !match.participantAId || !match.participantBId) {
-      return NextResponse.json({ error: "Partida não encontrada." }, { status: 404 });
+      return NextResponse.json(
+        { error: "Partida não encontrada." },
+        { status: 404 }
+      );
     }
 
     const body = await request.json();
@@ -43,18 +53,59 @@ export async function POST(
     }
 
     const { scoreA, scoreB, asAdmin } = parsed.data;
-    const scoreError = validateBestOfScore(scoreA, scoreB, tournament.bestOf);
-    if (scoreError) {
-      return NextResponse.json({ error: scoreError }, { status: 400 });
+    const isTeamMode = tournament.mode === "TEAM";
+
+    if (isTeamMode && !asAdmin) {
+      return NextResponse.json(
+        {
+          error:
+            "Em torneios de Esquadrões, os jogadores devem reportar o placar dentro de sua mesa.",
+        },
+        { status: 400 }
+      );
     }
 
-    const adminRole = await getTournamentAdminRole(tournament.id, session.user.id);
-    const winnerId = scoreA > scoreB ? match.participantAId : match.participantBId;
+    let winnerId: string | null = null;
+
+    if (isTeamMode) {
+      // Em confrontos de Esquadrões, o placar do Match pai é a soma de batalhas de todas as mesas
+      if (scoreA === scoreB) {
+        const stage = await db.orm.public.TournamentStage
+          .where({ id: match.stageId })
+          .first();
+        if (isEliminationStageFormat(stage?.format)) {
+          return NextResponse.json(
+            {
+              error:
+                "Em fases eliminatórias não é possível encerrar o confronto empatado.",
+            },
+            { status: 400 }
+          );
+        }
+        winnerId = null;
+      } else {
+        winnerId = scoreA > scoreB ? match.participantAId : match.participantBId;
+      }
+    } else {
+      const scoreError = validateBestOfScore(scoreA, scoreB, tournament.bestOf);
+      if (scoreError) {
+        return NextResponse.json({ error: scoreError }, { status: 400 });
+      }
+      winnerId = scoreA > scoreB ? match.participantAId : match.participantBId;
+    }
+
+    const adminRole = await getTournamentAdminRole(
+      tournament.id,
+      session.user.id
+    );
 
     // 1. OVERRIDE DIRETO PELO ADMIN (resolve disputas, W.O. ou partidas manuais)
     if (asAdmin) {
       if (!adminRole) {
-        return NextResponse.json({ error: "Sem permissão de administrador." }, { status: 403 });
+        return NextResponse.json(
+          { error: "Sem permissão de administrador." },
+          { status: 403 }
+        );
       }
 
       await db.orm.public.Match
@@ -64,16 +115,17 @@ export async function POST(
           scoreB,
           winnerId,
           status: "COMPLETED",
+          resolution: "NORMAL",
           adminOverride: true,
           version: match.version + 1,
         });
-      
+
       await db.orm.public.AuditLog.create({
         actorUserId: session.user.id,
         entityType: "MATCH",
         entityId: match.id,
         action: "ADMIN_SET_SCORE",
-        payload: { scoreA, scoreB, winnerId },
+        payload: { mode: tournament.mode, scoreA, scoreB, winnerId },
       });
 
       const autoRes = await tryAutoAdvanceTournament(
@@ -91,7 +143,7 @@ export async function POST(
       });
     }
 
-    // 2. REPORTE PELO PRÓPRIO JOGADOR (DUPLA VALIDAÇÃO)
+    // 2. REPORTE PELO PRÓPRIO JOGADOR (SOLO — DUPLA VALIDAÇÃO)
     if (match.status === "COMPLETED" || match.status === "BYE") {
       return NextResponse.json(
         { error: "Esta partida já foi finalizada." },
@@ -142,7 +194,10 @@ export async function POST(
             version: match.version + 1,
           });
 
-        const autoRes = await tryAutoAdvanceTournament(tournament.id, session.user.id);
+        const autoRes = await tryAutoAdvanceTournament(
+          tournament.id,
+          session.user.id
+        );
 
         return NextResponse.json({
           ok: true,
@@ -191,7 +246,10 @@ export async function POST(
       message: "Placar enviado! Aguardando confirmação do adversário.",
     });
   } catch (err) {
-    console.error("Erro em POST /api/tournaments/[slug]/matches/[matchId]/report:", err);
+    console.error(
+      "Erro em POST /api/tournaments/[slug]/matches/[matchId]/report:",
+      err
+    );
     return NextResponse.json(
       { error: "Erro interno ao reportar placar." },
       { status: 500 }

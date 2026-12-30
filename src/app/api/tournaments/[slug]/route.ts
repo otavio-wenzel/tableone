@@ -64,6 +64,7 @@ const patchTournamentSchema = z.object({
   requireShowSix: z.boolean().optional(),
   showSixVisibility: z.enum(["PUBLIC", "OPPONENT_ONLY"]).optional(),
   showSixLockPolicy: z.enum(["FIXED_TOURNAMENT", "PER_ROUND"]).optional(),
+  allowMultiSquadPlayer: z.boolean().optional(),
   startMode: z.enum(["MANUAL", "AUTOMATIC"]).optional(),
   startsAt: z.string().datetime().nullable().optional(),
   isAtomic: z.boolean().optional(),
@@ -92,18 +93,23 @@ export async function GET(
       ? await getTournamentAdminRole(tournament.id, session.user.id)
       : null;
 
-    const [stagesRaw, boardConfigsRaw, participants, showSixEntries, matchesRaw] =
-      await Promise.all([
-        db.orm.public.TournamentStage
-          .where({ tournamentId: tournament.id })
-          .all(),
-        db.orm.public.TournamentBoardConfig
-          .where({ tournamentId: tournament.id })
-          .all(),
-        db.orm.public.Participant.where({ tournamentId: tournament.id }).all(),
-        db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
-        db.orm.public.Match.where({ tournamentId: tournament.id }).all(),
-      ]);
+    const [
+      stagesRaw,
+      boardConfigsRaw,
+      participants,
+      showSixEntries,
+      matchesRaw,
+    ] = await Promise.all([
+      db.orm.public.TournamentStage
+        .where({ tournamentId: tournament.id })
+        .all(),
+      db.orm.public.TournamentBoardConfig
+        .where({ tournamentId: tournament.id })
+        .all(),
+      db.orm.public.Participant.where({ tournamentId: tournament.id }).all(),
+      db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
+      db.orm.public.Match.where({ tournamentId: tournament.id }).all(),
+    ]);
 
     const stages = stagesRaw.sort((a, b) => a.order - b.order);
     const matchCountByStage = new Map<string, number>();
@@ -196,23 +202,74 @@ export async function GET(
       });
     }
 
+    // Consolida jogadores individuais agrupando TODOS os esquadrões que ele integra neste torneio
     const participantByIdMap = new Map(participants.map((p) => [p.id, p]));
-    const rosterPlayers = rostersRaw
-      .map((r) => {
-        const pl = playerMap.get(r.playerId);
-        const part = participantByIdMap.get(r.participantId);
-        const tm = part?.teamId ? teamMap[part.teamId] : null;
-        return {
+    const rosterPlayerAcc = new Map<
+      string,
+      {
+        playerId: string;
+        displayNick: string;
+        countryCode: string | null;
+        hasAccount: boolean;
+        bestAward: (typeof bestAwards)[string] | null;
+        participantId: string;
+        teams: Array<{
+          id: string;
+          tag: string;
+          name: string;
+          disqualified: boolean;
+        }>;
+      }
+    >();
+
+    for (const r of rostersRaw) {
+      const pl = playerMap.get(r.playerId);
+      const part = participantByIdMap.get(r.participantId);
+      const tm = part?.teamId ? teamMap[part.teamId] : null;
+
+      let acc = rosterPlayerAcc.get(r.playerId);
+      if (!acc) {
+        acc = {
           playerId: r.playerId,
           displayNick: pl?.displayNick ?? "Treinador",
           countryCode: pl?.countryCode ?? null,
           hasAccount: Boolean(pl?.userId),
           bestAward: bestAwards[r.playerId] ?? null,
           participantId: r.participantId,
-          teamId: part?.teamId ?? null,
-          teamTag: tm?.tag ?? null,
-          teamName: tm?.name ?? null,
-          squadDisqualified: Boolean(part?.disqualified),
+          teams: [],
+        };
+        rosterPlayerAcc.set(r.playerId, acc);
+      }
+
+      if (tm && !acc.teams.some((t) => t.id === tm.id)) {
+        acc.teams.push({
+          id: tm.id,
+          tag: tm.tag,
+          name: tm.name,
+          disqualified: Boolean(part?.disqualified),
+        });
+      }
+    }
+
+    const rosterPlayers = [...rosterPlayerAcc.values()]
+      .map((acc) => {
+        const sortedTeams = [...acc.teams].sort((a, b) =>
+          a.tag.localeCompare(b.tag, "pt-BR")
+        );
+        const primary = sortedTeams[0] ?? null;
+        return {
+          playerId: acc.playerId,
+          displayNick: acc.displayNick,
+          countryCode: acc.countryCode,
+          hasAccount: acc.hasAccount,
+          bestAward: acc.bestAward,
+          participantId: acc.participantId,
+          teams: sortedTeams,
+          teamId: primary?.id ?? null,
+          teamTag: primary?.tag ?? null,
+          teamName: primary?.name ?? null,
+          squadDisqualified:
+            sortedTeams.length > 0 && sortedTeams.every((t) => t.disqualified),
         };
       })
       .sort((a, b) => a.displayNick.localeCompare(b.displayNick, "pt-BR"));
@@ -400,6 +457,7 @@ export async function GET(
         teamMatchSize: tournament.teamMatchSize,
         teamMaxRosterSize: tournament.teamMaxRosterSize,
         teamLineupMode: tournament.teamLineupMode,
+        allowMultiSquadPlayer: tournament.allowMultiSquadPlayer,
         startsAt: tournament.startsAt,
         endsAt: tournament.endsAt,
         registrationOpensAt: tournament.registrationOpensAt,
@@ -626,6 +684,7 @@ export async function PATCH(
       d.requireShowSix !== undefined ||
       d.showSixVisibility !== undefined ||
       d.showSixLockPolicy !== undefined ||
+      d.allowMultiSquadPlayer !== undefined ||
       d.startMode !== undefined ||
       d.startsAt !== undefined ||
       d.isAtomic !== undefined;
@@ -634,10 +693,49 @@ export async function PATCH(
       return NextResponse.json(
         {
           error:
-            "Regras estruturais (nome, Bo3/Bo5, Show 6, vagas, seeding e modo de início) ficam travadas após o torneio iniciar.",
+            "Regras estruturais (nome, Bo3/Bo5, Show 6, vagas, seeding, multi-esquadrão e modo de início) ficam travadas após o torneio iniciar.",
         },
         { status: 409 }
       );
+    }
+
+    // Se desativar allowMultiSquadPlayer antes de iniciar, verifica se já há jogadores em múltiplos squads
+    if (
+      d.allowMultiSquadPlayer === false &&
+      tournament.mode === "TEAM" &&
+      tournament.allowMultiSquadPlayer
+    ) {
+      const teamParticipants = (
+        await db.orm.public.Participant
+          .where({ tournamentId: tournament.id })
+          .all()
+      ).filter((p) => Boolean(p.teamId));
+
+      if (teamParticipants.length > 1) {
+        const rosters = await db.orm.public.TournamentRoster
+          .where((r) => r.participantId.in(teamParticipants.map((p) => p.id)))
+          .all();
+
+        const seen = new Set<string>();
+        let hasDuplicate = false;
+        for (const r of rosters) {
+          if (seen.has(r.playerId)) {
+            hasDuplicate = true;
+            break;
+          }
+          seen.add(r.playerId);
+        }
+
+        if (hasDuplicate) {
+          return NextResponse.json(
+            {
+              error:
+                "Já existem jogadores inscritos em mais de um esquadrão neste torneio. Remova os conflitos antes de desativar esta regra.",
+            },
+            { status: 409 }
+          );
+        }
+      }
     }
 
     const updateData: Record<string, unknown> = {};
@@ -702,6 +800,9 @@ export async function PATCH(
     }
     if (d.showSixLockPolicy !== undefined) {
       updateData.showSixLockPolicy = d.showSixLockPolicy;
+    }
+    if (d.allowMultiSquadPlayer !== undefined && tournament.mode === "TEAM") {
+      updateData.allowMultiSquadPlayer = d.allowMultiSquadPlayer;
     }
     if (d.startMode !== undefined) updateData.startMode = d.startMode;
     if (d.startsAt !== undefined) {

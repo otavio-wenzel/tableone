@@ -148,10 +148,11 @@ export async function finalizeTournamentAndAwards(
 
 /**
  * Desqualifica um participante em torneio em andamento:
- * - Em Pontos Corridos / Grupos (ROUND_ROBIN): TODOS os confrontos do jogador na fase atual
+ * - Em Pontos Corridos / Grupos (ROUND_ROBIN): TODOS os confrontos do participante na fase atual
  *   (jogados ou abertos) viram derrota por DQ, concedendo vitória técnica (2 pts) aos adversários.
  * - Em Suíço / Mata-Mata / Dupla Eliminação: remove de rodadas futuras e aplica derrota por DQ
  *   apenas no confronto em aberto ou no último confronto com resultado reportado.
+ * - Em torneios TEAM: encerra também todas as mesas (SubMatches) em aberto dos confrontos afetados.
  */
 export async function disqualifyParticipant(params: {
   tournamentId: string;
@@ -242,6 +243,29 @@ export async function disqualifyParticipant(params: {
           adminOverride: true,
           version: m.version + 1,
         });
+
+      // Em torneios de Esquadrões, encerra também todas as mesas em aberto desse confronto
+      if (tournament.mode === "TEAM") {
+        const subMatches = await db.orm.public.SubMatch
+          .where({ matchId: m.id })
+          .all();
+
+        for (const sm of subMatches) {
+          if (sm.status === "COMPLETED" || sm.status === "BYE") continue;
+          await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+              scoreA: 0,
+              scoreB: 0,
+              winnerPlayerId: null,
+              status: "COMPLETED",
+              resolution: "DISQUALIFICATION",
+              adminOverride: true,
+              version: sm.version + 1,
+            });
+        }
+      }
+
       affectedMatches++;
     };
 

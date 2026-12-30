@@ -402,31 +402,35 @@ export async function POST(
         }
       }
 
-      // Impede que um mesmo jogador represente 2 esquadrões diferentes no mesmo torneio
-      const existingTeamParticipants = existingParticipants.filter((p) =>
-        Boolean(p.teamId)
-      );
-      if (existingTeamParticipants.length > 0) {
-        const existingRosters = await db.orm.public.TournamentRoster
-          .where((r) =>
-            r.participantId.in(existingTeamParticipants.map((p) => p.id))
-          )
-          .all();
-
-        const usedPlayerIds = new Set(existingRosters.map((r) => r.playerId));
-        const conflicts = uniqueRoster.filter((pid) => usedPlayerIds.has(pid));
-
-        if (conflicts.length > 0) {
-          const conflictPlayers = await db.orm.public.Player
-            .where((p) => p.id.in(conflicts))
+      // Se o torneio NÃO permitir jogador em múltiplos esquadrões, bloqueia duplicidade entre elencos
+      if (!tournament.allowMultiSquadPlayer) {
+        const existingTeamParticipants = existingParticipants.filter((p) =>
+          Boolean(p.teamId)
+        );
+        if (existingTeamParticipants.length > 0) {
+          const existingRosters = await db.orm.public.TournamentRoster
+            .where((r) =>
+              r.participantId.in(existingTeamParticipants.map((p) => p.id))
+            )
             .all();
-          const names = conflictPlayers.map((pl) => pl.displayNick).join(", ");
-          return NextResponse.json(
-            {
-              error: `Conflito de elenco: ${names} já está(ão) inscrito(s) por outro esquadrão neste torneio.`,
-            },
-            { status: 409 }
+
+          const usedPlayerIds = new Set(existingRosters.map((r) => r.playerId));
+          const conflicts = uniqueRoster.filter((pid) =>
+            usedPlayerIds.has(pid)
           );
+
+          if (conflicts.length > 0) {
+            const conflictPlayers = await db.orm.public.Player
+              .where((p) => p.id.in(conflicts))
+              .all();
+            const names = conflictPlayers.map((pl) => pl.displayNick).join(", ");
+            return NextResponse.json(
+              {
+                error: `Conflito de elenco: ${names} já está(ão) inscrito(s) por outro esquadrão neste torneio.`,
+              },
+              { status: 409 }
+            );
+          }
         }
       }
 

@@ -20,7 +20,7 @@ model User {
   leagueAdmins     LeagueAdmin[]
   tournamentAdmins TournamentAdmin[]
   auditLogs        AuditLog[]
-  preferences  Json?
+  preferences      Json?
 }
 
 model Player {
@@ -94,10 +94,10 @@ model PokemonMove {
   isActive  Boolean            @default(true)
   updatedAt temporal.UpdatedAt
 
-  asFastMove     ShowSixPokemon[] @relation("FastMove")
-  asChargedMove1 ShowSixPokemon[] @relation("ChargedMove1")
-  asChargedMove2 ShowSixPokemon[] @relation("ChargedMove2")
-  asChargedMove3 ShowSixPokemon[] @relation("ChargedMove3")
+  asFastMove          ShowSixPokemon[]      @relation("FastMove")
+  asChargedMove1      ShowSixPokemon[]      @relation("ChargedMove1")
+  asChargedMove2      ShowSixPokemon[]      @relation("ChargedMove2")
+  asChargedMove3      ShowSixPokemon[]      @relation("ChargedMove3")
   asSavedFastMove     SavedShowSixPokemon[] @relation("SavedFastMove")
   asSavedChargedMove1 SavedShowSixPokemon[] @relation("SavedChargedMove1")
   asSavedChargedMove2 SavedShowSixPokemon[] @relation("SavedChargedMove2")
@@ -105,7 +105,7 @@ model PokemonMove {
 }
 
 // ==========================================
-// 3. EQUIPES (CLÃS DE JOGADORES)
+// 3. EQUIPES (ESQUADRÕES / CLÃS DE JOGADORES)
 // ==========================================
 
 enum TeamRole {
@@ -121,33 +121,32 @@ enum InviteStatus {
 }
 
 model Team {
-  id          Uuid      @id @onCreate(uuid(7))
-  name        String
-  tag         String    @unique
-  description String?
-  countryCode String?
-  logoUrl     String?
-  createdAt   DateTime  @default(now()) @onCreate(now())
-  lastActivityAt DateTime @default(now()) @onCreate(now())
-  deletedAt   DateTime?
+  id             Uuid      @id @onCreate(uuid(7))
+  name           String
+  tag            String    @unique
+  description    String?
+  countryCode    String?
+  logoUrl        String?
+  createdAt      DateTime  @default(now()) @onCreate(now())
+  lastActivityAt DateTime  @default(now()) @onCreate(now())
+  deletedAt      DateTime?
 
   members         TeamMember[]
   participations  Participant[]
   leagueStandings LeagueStanding[]
   awards          Award[]
 
-  
   @@index([lastActivityAt])
 }
 
 model TeamMember {
-  id       Uuid         @id @onCreate(uuid(7))
-  teamId   Uuid
-  playerId Uuid
-  role     TeamRole     @default(MEMBER)
+  id        Uuid         @id @onCreate(uuid(7))
+  teamId    Uuid
+  playerId  Uuid
+  role      TeamRole     @default(MEMBER)
   isCaptain Boolean      @default(false)
-  status   InviteStatus @default(PENDING)
-  joinedAt DateTime     @default(now()) @onCreate(now())
+  status    InviteStatus @default(PENDING)
+  joinedAt  DateTime     @default(now()) @onCreate(now())
 
   team   Team   @relation(fields: [teamId], references: [id])
   player Player @relation(fields: [playerId], references: [id])
@@ -249,15 +248,15 @@ model Season {
 }
 
 model League {
-  id          Uuid      @id @onCreate(uuid(7))
-  name        String
-  slug        String    @unique
-  description String?
-  countryCode String?
-  region      String?
-  createdAt   DateTime  @default(now()) @onCreate(now())
-  lastActivityAt DateTime @default(now()) @onCreate(now())
-  deletedAt   DateTime?
+  id             Uuid      @id @onCreate(uuid(7))
+  name           String
+  slug           String    @unique
+  description    String?
+  countryCode    String?
+  region         String?
+  createdAt      DateTime  @default(now()) @onCreate(now())
+  lastActivityAt DateTime  @default(now()) @onCreate(now())
+  deletedAt      DateTime?
 
   admins      LeagueAdmin[]
   tournaments Tournament[]
@@ -318,28 +317,28 @@ model LeagueStanding {
 }
 
 model Tournament {
-  id                Uuid              @id @onCreate(uuid(7))
-  leagueId          Uuid?
-  seasonId          Uuid?
-  name              String
-  slug              String            @unique
-  status            TournamentStatus  @default(DRAFT)
-  mode              TournamentMode    @default(SOLO)
-  registrationMode  RegistrationMode  @default(OPEN_SIGNUP)
-  seedingMode       SeedingMode       @default(RANDOM)
-  maxParticipants   Int?              // NULL = sem limite de vagas
-  bestOf            Int               @default(3)
-  startMode         StartMode         @default(MANUAL)
-  lastActivityAt    DateTime          @default(now()) @onCreate(now())
-  registrationOpensAt     DateTime?
+  id                  Uuid              @id @onCreate(uuid(7))
+  leagueId            Uuid?
+  seasonId            Uuid?
+  name                String
+  slug                String            @unique
+  status              TournamentStatus  @default(DRAFT)
+  mode                TournamentMode    @default(SOLO)
+  registrationMode    RegistrationMode  @default(OPEN_SIGNUP)
+  seedingMode         SeedingMode       @default(RANDOM)
+  maxParticipants     Int?              // NULL = sem limite de vagas
+  bestOf              Int               @default(3)
+  startMode           StartMode         @default(MANUAL)
+  lastActivityAt      DateTime          @default(now()) @onCreate(now())
+  registrationOpensAt DateTime?
 
   // Modalidade e Megas (usado quando isHybridFormat = false)
-  battleFormat      BattleFormat      @default(GREAT)
-  isHybridFormat    Boolean           @default(false)
-  allowMegas        Boolean           @default(false)
-  maxMegasPerTeam   Int               @default(0)
-  allowedTags      String[] @default([])
-  bannedTags       String[] @default([])
+  battleFormat     BattleFormat @default(GREAT)
+  isHybridFormat   Boolean      @default(false)
+  allowMegas       Boolean      @default(false)
+  maxMegasPerTeam  Int          @default(0)
+  allowedTags      String[]     @default([])
+  bannedTags       String[]     @default([])
   customFormatName String?
 
   // Regras de Show 6
@@ -348,13 +347,13 @@ model Tournament {
   showSixLockPolicy ShowSixLockPolicy @default(FIXED_TOURNAMENT)
 
   // Ordem de desempate configurada pelo admin
-  // Ex: ["HEAD_TO_HEAD", "SONNEBORN_BERGER", "OWP", "LEAGUE_UPSET_SCORE", "LEAGUE_RANK"]
-  tiebreakerRules   String[]
+  tiebreakerRules String[]
 
   // Configurações exclusivas de modo TEAM
-  teamMatchSize     Int?
-  teamMaxRosterSize Int?
-  teamLineupMode    TeamLineupMode?
+  teamMatchSize         Int?
+  teamMaxRosterSize     Int?
+  teamLineupMode        TeamLineupMode?
+  allowMultiSquadPlayer Boolean         @default(false)
 
   // Torneio atômico, datas e controle de tempo das rodadas
   isAtomic                Boolean   @default(false)
@@ -364,12 +363,12 @@ model Tournament {
   completedAt             DateTime? // Data real de conclusão (âncora dos 7 dias do chat)
   roundDurationMinutes    Int       @default(1440) // 25 min no atômico até 10080 (1 semana)
   autoAdvanceRound        Boolean   @default(false)
-  autoAdvancePhase Boolean @default(false)
+  autoAdvancePhase        Boolean   @default(false)
   autoAdvanceDelayMinutes Int       @default(2)
 
   // Chat do torneio (expira 7 dias após completedAt)
-  chatEnabled             Boolean   @default(false)
-  chatExpiresAt           DateTime?
+  chatEnabled   Boolean   @default(false)
+  chatExpiresAt DateTime?
 
   createdAt DateTime  @default(now()) @onCreate(now())
   deletedAt DateTime?
@@ -411,7 +410,7 @@ model TournamentStage {
   name                   String
   format                 StageFormat
   maxRounds              Int?           // Limite de rodadas (Suíço)
-  autoRounds Boolean     @default(false)
+  autoRounds             Boolean        @default(false)
   groupCount             Int?           // Calculado automaticamente na distribuição
   playersPerGroup        Int?           // Limite de jogadores por grupo
   advanceCount           Int?           // Quantos se classificam para a próxima fase
@@ -433,9 +432,9 @@ model TournamentBoardConfig {
   battleFormat    BattleFormat
   allowMegas      Boolean      @default(false)
   maxMegasPerTeam Int          @default(0)
-  allowedTags String[] @default([])
-  bannedTags  String[] @default([])
-  customLabel String?
+  allowedTags     String[]     @default([])
+  bannedTags      String[]     @default([])
+  customLabel     String?
 
   tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
 
@@ -447,18 +446,18 @@ model TournamentBoardConfig {
 // ==========================================
 
 model Participant {
-  id                Uuid     @id @onCreate(uuid(7))
+  id                Uuid      @id @onCreate(uuid(7))
   tournamentId      Uuid
   playerId          Uuid?
   teamId            Uuid?
   seed              Int?
-  initialLeagueRank Int?     // Snapshot do ranking da liga no início do torneio (tiebreaker)
-  finalPlacement    Int?     // Colocação final (1, 2, 3, 4...)
-  checkedIn         Boolean  @default(false)
-  dropped           Boolean  @default(false)
+  initialLeagueRank Int?      // Snapshot do ranking da liga no início do torneio (tiebreaker)
+  finalPlacement    Int?      // Colocação final (1, 2, 3, 4...)
+  checkedIn         Boolean   @default(false)
+  dropped           Boolean   @default(false)
   disqualified      Boolean   @default(false)
   disqualifiedAt    DateTime?
-  createdAt         DateTime @default(now()) @onCreate(now())
+  createdAt         DateTime  @default(now()) @onCreate(now())
 
   tournament Tournament         @relation(fields: [tournamentId], references: [id])
   player     Player?            @relation(fields: [playerId], references: [id])
@@ -524,21 +523,21 @@ model SavedShowSixPokemon {
 }
 
 model ShowSixEntry {
-  id           Uuid               @id @onCreate(uuid(7))
-  tournamentId Uuid
-  playerId     Uuid
-  boardNumber  Int                @default(0) // 0 = uniforme; 1..N = mesa específica no modo híbrido
-  battleFormat BattleFormat       @default(GREAT)
-  stageOrder   Int                @default(0) // 0 = fixo para o torneio inteiro
-  roundNumber  Int                @default(0) // 0 = fixo; >= 1 quando PER_ROUND ativo
-  lockedAt     DateTime?
-  updatedAt    temporal.UpdatedAt
+  id             Uuid               @id @onCreate(uuid(7))
+  tournamentId   Uuid
+  playerId       Uuid
+  boardNumber    Int                @default(0) // 0 = uniforme; 1..N = mesa específica no modo híbrido
+  battleFormat   BattleFormat       @default(GREAT)
+  stageOrder     Int                @default(0) // 0 = fixo para o torneio inteiro
+  roundNumber    Int                @default(0) // 0 = fixo; >= 1 quando PER_ROUND ativo
+  lockedAt       DateTime?
+  updatedAt      temporal.UpdatedAt
   savedShowSixId Uuid?
 
-  savedShowSix SavedShowSix? @relation(fields: [savedShowSixId], references: [id], onDelete: SetNull)
-  tournament Tournament       @relation(fields: [tournamentId], references: [id])
-  player     Player           @relation(fields: [playerId], references: [id])
-  pokemon    ShowSixPokemon[]
+  savedShowSix SavedShowSix?    @relation(fields: [savedShowSixId], references: [id], onDelete: SetNull)
+  tournament   Tournament       @relation(fields: [tournamentId], references: [id])
+  player       Player           @relation(fields: [playerId], references: [id])
+  pokemon      ShowSixPokemon[]
 
   @@unique([tournamentId, playerId, battleFormat, boardNumber, stageOrder, roundNumber])
   @@index([tournamentId, battleFormat])
@@ -607,13 +606,13 @@ model Match {
   participantAId Uuid?
   participantBId Uuid?
 
-  scoreA     Int         @default(0)
-  scoreB     Int         @default(0)
+  scoreA     Int             @default(0)
+  scoreB     Int             @default(0)
   winnerId   Uuid?
-  status     MatchStatus @default(SCHEDULED)
-  resolution     MatchResolution @default(NORMAL)
+  status     MatchStatus     @default(SCHEDULED)
+  resolution MatchResolution @default(NORMAL)
   startsAt   DateTime?
-  deadlineAt DateTime?   // Calculado com roundDurationMinutes (ajustável pelo admin)
+  deadlineAt DateTime?       // Calculado com roundDurationMinutes (ajustável pelo admin)
 
   reportedScoreAByA Int?
   reportedScoreBByA Int?

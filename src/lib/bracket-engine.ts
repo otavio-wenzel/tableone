@@ -610,7 +610,7 @@ export function computeFinalTournamentStandings(params: {
       wins: globalRow?.wins ?? 0,
       technicalWins: globalRow?.technicalWins ?? 0,
       losses: globalRow?.losses ?? 0,
-      draws: 0,
+      draws: globalRow?.draws ?? 0,
       points: globalRow?.points ?? 0,
       matchPoints: globalRow?.points ?? 0,
       gameWins: globalRow?.gameWins ?? 0,

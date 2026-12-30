@@ -1,11 +1,18 @@
 import type { BestAwardBadge } from "@/lib/awards-constants";
 
+export interface IndividualPlayerSquadTag {
+  id: string;
+  tag: string;
+  name: string;
+}
+
 export interface IndividualPlayerStatRow {
   rank: number;
   playerId: string;
   displayNick: string;
   countryCode: string | null;
   bestAward: BestAwardBadge | null;
+  teams: IndividualPlayerSquadTag[];
   teamId: string | null;
   teamTag: string | null;
   teamName: string | null;
@@ -53,6 +60,7 @@ interface TeamMetaInput {
 /**
  * Calcula o ranking individual de jogadores em um torneio de Esquadrões,
  * separando vitórias em mesas (confrontos individuais) e vitórias em batalhas (placares somados).
+ * Quando um jogador participa por mais de um esquadrão no torneio, todas as tags aparecem em `teams`.
  */
 export function computeSquadIndividualRanking(params: {
   participants: readonly ParticipantTeamInput[];
@@ -76,12 +84,16 @@ export function computeSquadIndividualRanking(params: {
     teamIdByParticipantId.set(p.id, p.teamId);
   }
 
-  const teamIdByPlayerId = new Map<string, string | null>();
+  const teamIdsByPlayerId = new Map<string, Set<string>>();
   for (const r of rosters) {
-    teamIdByPlayerId.set(
-      r.playerId,
-      teamIdByParticipantId.get(r.participantId) ?? null
-    );
+    const teamId = teamIdByParticipantId.get(r.participantId);
+    if (!teamId) continue;
+    let set = teamIdsByPlayerId.get(r.playerId);
+    if (!set) {
+      set = new Set<string>();
+      teamIdsByPlayerId.set(r.playerId, set);
+    }
+    set.add(teamId);
   }
 
   const statsMap = new Map<
@@ -119,7 +131,9 @@ export function computeSquadIndividualRanking(params: {
 
   for (const sm of subMatches) {
     if (sm.status !== "COMPLETED") continue;
-    if (sm.resolution === "VOIDED") continue;
+    if (sm.resolution === "VOIDED" || sm.resolution === "DISQUALIFICATION") {
+      continue;
+    }
 
     if (sm.playerAId) {
       const stA = ensurePlayer(sm.playerAId);
@@ -150,8 +164,14 @@ export function computeSquadIndividualRanking(params: {
 
   for (const st of statsMap.values()) {
     const pl = playerById[st.playerId];
-    const teamId = teamIdByPlayerId.get(st.playerId) ?? null;
-    const team = teamId ? teamById[teamId] : null;
+    const teamIds = [...(teamIdsByPlayerId.get(st.playerId) ?? [])];
+    const teams: IndividualPlayerSquadTag[] = teamIds
+      .map((id) => teamById[id])
+      .filter((tm): tm is TeamMetaInput => Boolean(tm))
+      .map((tm) => ({ id: tm.id, tag: tm.tag, name: tm.name }))
+      .sort((a, b) => a.tag.localeCompare(b.tag, "pt-BR"));
+
+    const primaryTeam = teams[0] ?? null;
     const battleDiff = st.battleWins - st.battleLosses;
     const winRate =
       st.matchesPlayed > 0
@@ -164,9 +184,10 @@ export function computeSquadIndividualRanking(params: {
       displayNick: pl?.displayNick ?? "Treinador",
       countryCode: pl?.countryCode ?? null,
       bestAward: bestAwardByPlayerId[st.playerId] ?? null,
-      teamId,
-      teamTag: team?.tag ?? null,
-      teamName: team?.name ?? null,
+      teams,
+      teamId: primaryTeam?.id ?? null,
+      teamTag: primaryTeam?.tag ?? null,
+      teamName: primaryTeam?.name ?? null,
       matchesPlayed: st.matchesPlayed,
       matchWins: st.matchWins,
       matchLosses: st.matchLosses,

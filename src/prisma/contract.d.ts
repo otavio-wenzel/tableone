@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'eecdeb76c43401c06ba37d75edbe4556288a69363d103f2fc428b8fd1be9d845'>;
+  StorageHashBase<'f31fffac93f494d8058cf9be7a8272109c6953f64ee38ed9a9dd39b9a369bbbc'>;
 export type ExecutionHash =
   ExecutionHashBase<'6bd0e4407b7c4273daec23fb76286ee79ebc9d43a6e1f1a43c67a16b8cbf11f7'>;
 export type ProfileHash =
@@ -1128,6 +1128,7 @@ export namespace Models {
   };
   export type public_Tournament = {
     allowMegas: FieldOutputTypes['public']['Tournament']['allowMegas'];
+    allowMultiSquadPlayer: FieldOutputTypes['public']['Tournament']['allowMultiSquadPlayer'];
     allowedTags: FieldOutputTypes['public']['Tournament']['allowedTags'];
     autoAdvanceDelayMinutes: FieldOutputTypes['public']['Tournament']['autoAdvanceDelayMinutes'];
     autoAdvancePhase: FieldOutputTypes['public']['Tournament']['autoAdvancePhase'];
@@ -3704,6 +3705,16 @@ type ContractBase = Omit<
             readonly Tournament: {
               columns: {
                 readonly allowMegas: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly allowMultiSquadPlayer: {
                   readonly dataType: 'pg/bool';
                   readonly codecId: 'pg/bool@1';
                   readonly nullable: false;
@@ -7043,6 +7054,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
+              readonly allowMultiSquadPlayer: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly allowedTags: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -7362,6 +7377,7 @@ type ContractBase = Omit<
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly allowMegas: { readonly column: 'allowMegas' };
+                readonly allowMultiSquadPlayer: { readonly column: 'allowMultiSquadPlayer' };
                 readonly allowedTags: { readonly column: 'allowedTags' };
                 readonly autoAdvanceDelayMinutes: { readonly column: 'autoAdvanceDelayMinutes' };
                 readonly autoAdvancePhase: { readonly column: 'autoAdvancePhase' };

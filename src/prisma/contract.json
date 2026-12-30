@@ -4024,6 +4024,13 @@
                   "kind": "scalar"
                 }
               },
+              "allowMultiSquadPlayer": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "allowedTags": {
                 "many": {
                   "elementNullable": false
@@ -4553,6 +4560,9 @@
               "fields": {
                 "allowMegas": {
                   "column": "allowMegas"
+                },
+                "allowMultiSquadPlayer": {
+                  "column": "allowMultiSquadPlayer"
                 },
                 "allowedTags": {
                   "column": "allowedTags"
@@ -8597,6 +8607,15 @@
                   },
                   "nullable": false
                 },
+                "allowMultiSquadPlayer": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "allowedTags": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -9944,7 +9963,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "eecdeb76c43401c06ba37d75edbe4556288a69363d103f2fc428b8fd1be9d845"
+    "storageHash": "f31fffac93f494d8058cf9be7a8272109c6953f64ee38ed9a9dd39b9a369bbbc"
   },
   "execution": {
     "executionHash": "6bd0e4407b7c4273daec23fb76286ee79ebc9d43a6e1f1a43c67a16b8cbf11f7",

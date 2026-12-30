@@ -1,0 +1,4582 @@
+﻿
+==================== FILE: src\lib\activity.ts ====================
+import { db } from "@/prisma/db";
+
+export async function touchPlayerActivity(playerId: string | null | undefined) {
+  if (!playerId) return;
+  try {
+    await db.orm.public.Player
+      .where({ id: playerId })
+      .updateFirst({ lastActivityAt: new Date() });
+  } catch {
+    // silencioso
+  }
+}
+
+export async function touchSquadActivity(teamId: string | null | undefined) {
+  if (!teamId) return;
+  try {
+    await db.orm.public.Team
+      .where({ id: teamId })
+      .updateFirst({ lastActivityAt: new Date() });
+  } catch {
+    // silencioso
+  }
+}
+
+export async function touchLeagueActivity(leagueId: string | null | undefined) {
+  if (!leagueId) return;
+  try {
+    await db.orm.public.League
+      .where({ id: leagueId })
+      .updateFirst({ lastActivityAt: new Date() });
+  } catch {
+    // silencioso
+  }
+}
+
+export async function touchTournamentActivity(
+  tournamentId: string | null | undefined,
+  leagueId?: string | null
+) {
+  if (!tournamentId) return;
+  try {
+    await db.orm.public.Tournament
+      .where({ id: tournamentId })
+      .updateFirst({ lastActivityAt: new Date() });
+    if (leagueId) {
+      await touchLeagueActivity(leagueId);
+    }
+  } catch {
+    // silencioso
+  }
+}
+
+==================== FILE: src\lib\auth\nick.ts ====================
+/**
+ * Normaliza o nick seguindo a regra do PokÃ©mon GO (case-insensitive).
+ * "AnaSilva" e "anasilva" apontam para o mesmo Player.
+ */
+export function normalizeNick(nick: string): string {
+  return nick.trim().toLowerCase();
+}
+
+/**
+ * Remove espaÃ§os/hÃ­fens e retorna apenas os 12 dÃ­gitos do cÃ³digo de amizade, ou null.
+ */
+export function sanitizeFriendCode(raw?: string | null): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, "");
+  return digits.length === 12 ? digits : null;
+}
+
+/**
+ * Formata 12 dÃ­gitos como "1234 5678 9012" para exibiÃ§Ã£o e cÃ³pia rÃ¡pida.
+ */
+export function formatFriendCode(code?: string | null): string | null {
+  if (!code || code.length !== 12) return null;
+  return `${code.slice(0, 4)} ${code.slice(4, 8)} ${code.slice(8, 12)}`;
+}
+
+==================== FILE: src\lib\auth\password.ts ====================
+import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "crypto";
+import { promisify } from "util";
+
+const scrypt = promisify(scryptCallback);
+const KEY_LENGTH = 64;
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16).toString("hex");
+  const derivedKey = (await scrypt(password, salt, KEY_LENGTH)) as Buffer;
+  return `${salt}:${derivedKey.toString("hex")}`;
+}
+
+export async function verifyPassword(
+  password: string,
+  storedHash: string
+): Promise<boolean> {
+  const [salt, keyHex] = storedHash.split(":");
+  if (!salt || !keyHex) return false;
+
+  const keyBuffer = Buffer.from(keyHex, "hex");
+  const derivedKey = (await scrypt(password, salt, KEY_LENGTH)) as Buffer;
+
+  if (keyBuffer.length !== derivedKey.length) return false;
+  return timingSafeEqual(keyBuffer, derivedKey);
+}
+
+==================== FILE: src\lib\auth\session.ts ====================
+import { SignJWT, jwtVerify } from "jose";
+import { cookies } from "next/headers";
+import { db } from "@/prisma/db";
+
+const SESSION_COOKIE_NAME = "tableone_session";
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 dias
+
+function getSecretKey(): Uint8Array {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("AUTH_SECRET ausente ou muito curto no .env");
+  }
+  return new TextEncoder().encode(secret);
+}
+
+export interface SessionPayload {
+  userId: string;
+  playerId: string;
+}
+
+export async function createSessionCookie(payload: SessionPayload) {
+  const token = await new SignJWT({
+    playerId: payload.playerId,
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(payload.userId)
+    .setIssuedAt()
+    .setExpirationTime(`${SESSION_TTL_SECONDS}s`)
+    .sign(getSecretKey());
+
+  const cookieStore = await cookies();
+  cookieStore.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+  });
+}
+
+export async function clearSessionCookie() {
+  const cookieStore = await cookies();
+  cookieStore.delete(SESSION_COOKIE_NAME);
+}
+
+export async function getSessionPayload(): Promise<SessionPayload | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return null;
+
+  try {
+    const { payload } = await jwtVerify(token, getSecretKey());
+    if (typeof payload.sub !== "string" || typeof payload.playerId !== "string") {
+      return null;
+    }
+    return {
+      userId: payload.sub,
+      playerId: payload.playerId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function getCurrentUser() {
+  const session = await getSessionPayload();
+  if (!session) return null;
+
+  const user = await db.orm.public.User
+    .where({ id: session.userId })
+    .first();
+  if (!user) return null;
+
+  const player = await db.orm.public.Player
+    .where({ userId: user.id })
+    .first();
+  if (!player) return null;
+
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+      preferences: user.preferences,
+    },
+    player: {
+      id: player.id,
+      displayNick: player.displayNick,
+      normalizedNick: player.normalizedNick,
+      friendCode: player.friendCode,
+      countryCode: player.countryCode,
+      region: player.region,
+    },
+  };
+}
+
+==================== FILE: src\lib\awards.ts ====================
+import { db } from "@/prisma/db";
+import { buildAwardBadge, type BestAwardBadge } from "./awards-constants";
+
+export type BestAwardMap = Record<string, BestAwardBadge>;
+
+export async function getBestAwardByPlayerIds(
+  playerIds: string[]
+): Promise<BestAwardMap> {
+  const uniqueIds = [...new Set(playerIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return {};
+
+  const awards = await db.orm.public.Award
+    .where((a) => a.playerId.in(uniqueIds))
+    .all();
+
+  const bestRowByPlayer: Record<string, (typeof awards)[number]> = {};
+
+  for (const aw of awards) {
+    if (!aw.playerId) continue;
+    const current = bestRowByPlayer[aw.playerId];
+    if (
+      !current ||
+      aw.priority > current.priority ||
+      (aw.priority === current.priority &&
+        aw.awardedAt.getTime() > current.awardedAt.getTime())
+    ) {
+      bestRowByPlayer[aw.playerId] = aw;
+    }
+  }
+
+  const result: BestAwardMap = {};
+  for (const [playerId, aw] of Object.entries(bestRowByPlayer)) {
+    result[playerId] = buildAwardBadge(
+      aw.placement,
+      aw.priority,
+      Boolean(aw.leagueId)
+    );
+  }
+
+  return result;
+}
+
+==================== FILE: src\lib\awards-constants.ts ====================
+export interface BestAwardBadge {
+  placement: number;
+  priority: number;
+  isLeague: boolean;
+  icon: string;
+  label: string;
+  badgeClass: string;
+}
+
+export function buildAwardBadge(
+  placement: number,
+  priority: number,
+  isLeague: boolean
+): BestAwardBadge {
+  if (placement === 1) {
+    return {
+      placement,
+      priority,
+      isLeague,
+      icon: isLeague ? "ðŸ‘‘" : "ðŸ†",
+      label: isLeague ? "CampeÃ£o de Liga" : "CampeÃ£o de Torneio",
+      badgeClass:
+        "border-amber-400/50 bg-amber-500/15 text-amber-200",
+    };
+  }
+  if (placement === 2) {
+    return {
+      placement,
+      priority,
+      isLeague,
+      icon: "ðŸ¥ˆ",
+      label: isLeague ? "Vice-CampeÃ£o de Liga" : "Vice-CampeÃ£o de Torneio",
+      badgeClass:
+        "border-zinc-400/50 bg-zinc-400/15 text-zinc-200",
+    };
+  }
+  if (placement === 3) {
+    return {
+      placement,
+      priority,
+      isLeague,
+      icon: "ðŸ¥‰",
+      label: isLeague ? "3Âº Lugar em Liga" : "3Âº Lugar em Torneio",
+      badgeClass:
+        "border-orange-500/50 bg-orange-500/15 text-orange-200",
+    };
+  }
+
+  return {
+    placement,
+    priority,
+    isLeague,
+    icon: "ðŸŽ–ï¸",
+    label: isLeague ? "4Âº Lugar em Liga" : "4Âº Lugar em Torneio",
+    badgeClass:
+      "border-sky-500/40 bg-sky-500/15 text-sky-200",
+  };
+}
+
+==================== FILE: src\lib\battle-formats.ts ====================
+export const BATTLE_FORMATS = [
+  "GREAT",
+  "MEGA_GREAT",
+  "ULTRA",
+  "MEGA_ULTRA",
+  "MASTER",
+  "MEGA_MASTER",
+  "MASTER_PREMIER",
+  "LIMITED_CUP",
+] as const;
+
+export type BattleFormatCode = (typeof BATTLE_FORMATS)[number];
+
+export interface BattleFormatMeta {
+  code: BattleFormatCode;
+  label: string;
+  allowMegas: boolean;
+  maxMegasPerTeam: number;
+  bannedTags: readonly string[];
+  badgeClass: string;
+}
+
+export const BATTLE_FORMAT_META: Record<BattleFormatCode, BattleFormatMeta> = {
+  GREAT: {
+    code: "GREAT",
+    label: "Great League",
+    allowMegas: false,
+    maxMegasPerTeam: 0,
+    bannedTags: ["mega"],
+    badgeClass: "border-blue-500/40 bg-blue-500/15 text-blue-300",
+  },
+  MEGA_GREAT: {
+    code: "MEGA_GREAT",
+    label: "Mega Great League",
+    allowMegas: true,
+    maxMegasPerTeam: 1,
+    bannedTags: [],
+    badgeClass: "border-blue-400/60 bg-blue-500/20 text-blue-200 ring-1 ring-pink-500/30",
+  },
+  ULTRA: {
+    code: "ULTRA",
+    label: "Ultra League",
+    allowMegas: false,
+    maxMegasPerTeam: 0,
+    bannedTags: ["mega"],
+    badgeClass: "border-amber-400/45 bg-amber-400/15 text-amber-200",
+  },
+  MEGA_ULTRA: {
+    code: "MEGA_ULTRA",
+    label: "Mega Ultra League",
+    allowMegas: true,
+    maxMegasPerTeam: 1,
+    bannedTags: [],
+    badgeClass: "border-amber-400/60 bg-amber-400/20 text-amber-100 ring-1 ring-pink-500/30",
+  },
+  MASTER: {
+    code: "MASTER",
+    label: "Master League",
+    allowMegas: false,
+    maxMegasPerTeam: 0,
+    bannedTags: ["mega"],
+    badgeClass: "border-purple-500/45 bg-purple-500/15 text-purple-200",
+  },
+  MEGA_MASTER: {
+    code: "MEGA_MASTER",
+    label: "Mega Master League",
+    allowMegas: true,
+    maxMegasPerTeam: 1,
+    bannedTags: [],
+    badgeClass: "border-purple-400/60 bg-purple-500/20 text-purple-100 ring-1 ring-pink-500/30",
+  },
+  MASTER_PREMIER: {
+    code: "MASTER_PREMIER",
+    label: "Master Premier",
+    allowMegas: false,
+    maxMegasPerTeam: 0,
+    bannedTags: ["legendary", "mythical", "ultrabeast", "mega"],
+    badgeClass: "border-zinc-300/50 bg-zinc-100/15 text-zinc-100",
+  },
+  LIMITED_CUP: {
+    code: "LIMITED_CUP",
+    label: "Copa TemÃ¡tica",
+    allowMegas: true,
+    maxMegasPerTeam: 1,
+    bannedTags: [],
+    badgeClass: "border-emerald-500/45 bg-emerald-500/15 text-emerald-300",
+  },
+};
+
+export const BATTLE_FORMAT_LABELS: Record<string, string> = Object.fromEntries(
+  BATTLE_FORMATS.map((code) => [code, BATTLE_FORMAT_META[code].label])
+);
+
+export function getBattleFormatBadgeClass(format: string): string {
+  return (
+    BATTLE_FORMAT_META[format as BattleFormatCode]?.badgeClass ??
+    "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+  );
+}
+
+export interface PokemonTypeStyle {
+  id: string;
+  label: string;
+  cardBorder: string;
+  moveBorder: string;
+  pillClass: string;
+}
+
+export const POKEMON_TYPE_STYLES: Record<string, PokemonTypeStyle> = {
+  normal: {
+    id: "normal",
+    label: "Normal",
+    cardBorder: "border-stone-400/35",
+    moveBorder: "border-l-2 border-stone-400/70",
+    pillClass: "border-stone-400/35 bg-stone-500/15 text-stone-200",
+  },
+  fire: {
+    id: "fire",
+    label: "Fogo",
+    cardBorder: "border-orange-500/45",
+    moveBorder: "border-l-2 border-orange-500/80",
+    pillClass: "border-orange-500/40 bg-orange-500/15 text-orange-200",
+  },
+  water: {
+    id: "water",
+    label: "Ãgua",
+    cardBorder: "border-sky-500/45",
+    moveBorder: "border-l-2 border-sky-500/80",
+    pillClass: "border-sky-500/40 bg-sky-500/15 text-sky-200",
+  },
+  grass: {
+    id: "grass",
+    label: "Planta",
+    cardBorder: "border-green-500/45",
+    moveBorder: "border-l-2 border-green-500/80",
+    pillClass: "border-green-500/40 bg-green-500/15 text-green-200",
+  },
+  electric: {
+    id: "electric",
+    label: "ElÃ©trico",
+    cardBorder: "border-yellow-400/45",
+    moveBorder: "border-l-2 border-yellow-400/80",
+    pillClass: "border-yellow-400/40 bg-yellow-400/15 text-yellow-200",
+  },
+  ice: {
+    id: "ice",
+    label: "Gelo",
+    cardBorder: "border-cyan-300/45",
+    moveBorder: "border-l-2 border-cyan-300/80",
+    pillClass: "border-cyan-300/40 bg-cyan-300/15 text-cyan-100",
+  },
+  fighting: {
+    id: "fighting",
+    label: "Lutador",
+    cardBorder: "border-red-600/45",
+    moveBorder: "border-l-2 border-red-500/80",
+    pillClass: "border-red-500/40 bg-red-600/15 text-red-200",
+  },
+  poison: {
+    id: "poison",
+    label: "Venenoso",
+    cardBorder: "border-fuchsia-500/45",
+    moveBorder: "border-l-2 border-fuchsia-500/80",
+    pillClass: "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200",
+  },
+  ground: {
+    id: "ground",
+    label: "Terrestre",
+    cardBorder: "border-amber-600/50",
+    moveBorder: "border-l-2 border-amber-500/80",
+    pillClass: "border-amber-600/45 bg-amber-600/15 text-amber-200",
+  },
+  flying: {
+    id: "flying",
+    label: "Voador",
+    cardBorder: "border-indigo-400/45",
+    moveBorder: "border-l-2 border-indigo-400/80",
+    pillClass: "border-indigo-400/40 bg-indigo-400/15 text-indigo-200",
+  },
+  psychic: {
+    id: "psychic",
+    label: "PsÃ­quico",
+    cardBorder: "border-pink-500/45",
+    moveBorder: "border-l-2 border-pink-500/80",
+    pillClass: "border-pink-500/40 bg-pink-500/15 text-pink-200",
+  },
+  bug: {
+    id: "bug",
+    label: "Inseto",
+    cardBorder: "border-lime-500/45",
+    moveBorder: "border-l-2 border-lime-500/80",
+    pillClass: "border-lime-500/40 bg-lime-500/15 text-lime-200",
+  },
+  rock: {
+    id: "rock",
+    label: "Pedra",
+    cardBorder: "border-yellow-700/55",
+    moveBorder: "border-l-2 border-yellow-600/80",
+    pillClass: "border-yellow-700/50 bg-yellow-700/20 text-amber-200",
+  },
+  ghost: {
+    id: "ghost",
+    label: "Fantasma",
+    cardBorder: "border-violet-500/50",
+    moveBorder: "border-l-2 border-violet-500/85",
+    pillClass: "border-violet-500/45 bg-violet-500/15 text-violet-200",
+  },
+  dragon: {
+    id: "dragon",
+    label: "DragÃ£o",
+    cardBorder: "border-indigo-500/55",
+    moveBorder: "border-l-2 border-indigo-500/85",
+    pillClass: "border-indigo-500/45 bg-indigo-500/20 text-indigo-200",
+  },
+  dark: {
+    id: "dark",
+    label: "Sombrio",
+    cardBorder: "border-zinc-500/60",
+    moveBorder: "border-l-2 border-zinc-400/80",
+    pillClass: "border-zinc-500/50 bg-zinc-700/35 text-zinc-200",
+  },
+  steel: {
+    id: "steel",
+    label: "AÃ§o",
+    cardBorder: "border-slate-400/45",
+    moveBorder: "border-l-2 border-slate-400/80",
+    pillClass: "border-slate-400/40 bg-slate-400/15 text-slate-200",
+  },
+  fairy: {
+    id: "fairy",
+    label: "Fada",
+    cardBorder: "border-rose-400/45",
+    moveBorder: "border-l-2 border-rose-400/80",
+    pillClass: "border-rose-400/40 bg-rose-400/15 text-rose-200",
+  },
+};
+
+export interface CupTagOption {
+  id: string;
+  label: string;
+  group: "type" | "category";
+}
+
+export const CUP_SPECIAL_TAGS: readonly CupTagOption[] = [
+  { id: "mega", label: "Mega / Primal", group: "category" },
+  { id: "legendary", label: "LendÃ¡rio", group: "category" },
+  { id: "mythical", label: "MÃ­tico", group: "category" },
+  { id: "ultrabeast", label: "Ultra Beast", group: "category" },
+  { id: "regional", label: "Regional", group: "category" },
+  { id: "alolan", label: "Alola", group: "category" },
+  { id: "galarian", label: "Galar", group: "category" },
+  { id: "hisuian", label: "Hisui", group: "category" },
+  { id: "paldean", label: "Paldea", group: "category" },
+  { id: "starter", label: "Inicial", group: "category" },
+];
+
+export const ALL_CUP_FILTER_TAGS: readonly CupTagOption[] = [
+  ...Object.values(POKEMON_TYPE_STYLES).map((t) => ({
+    id: t.id,
+    label: t.label,
+    group: "type" as const,
+  })),
+  ...CUP_SPECIAL_TAGS,
+];
+
+export const VALID_CUP_TAG_SET = new Set(ALL_CUP_FILTER_TAGS.map((t) => t.id));
+
+export function getFormatMegaRules(
+  format: BattleFormatCode,
+  bannedTags: readonly string[] = []
+): { allowMegas: boolean; maxMegasPerTeam: number } {
+  if (format === "LIMITED_CUP") {
+    const megaBanned = bannedTags.includes("mega");
+    return {
+      allowMegas: !megaBanned,
+      maxMegasPerTeam: megaBanned ? 0 : 1,
+    };
+  }
+  const meta = BATTLE_FORMAT_META[format] ?? BATTLE_FORMAT_META.GREAT;
+  return {
+    allowMegas: meta.allowMegas,
+    maxMegasPerTeam: meta.maxMegasPerTeam,
+  };
+}
+
+export function isSpeciesEligibleForFormat(
+  species: {
+    types: readonly string[];
+    tags?: readonly string[];
+    isMega: boolean;
+  },
+  format: BattleFormatCode,
+  allowedTags: readonly string[] = [],
+  bannedTags: readonly string[] = []
+): boolean {
+  const tokens = new Set<string>([
+    ...species.types.map((t) => t.toLowerCase()),
+    ...(species.tags ?? []).map((t) => t.toLowerCase()),
+  ]);
+  if (species.isMega) tokens.add("mega");
+
+  const meta = BATTLE_FORMAT_META[format] ?? BATTLE_FORMAT_META.GREAT;
+
+  // 1. Regras fixas do meta (ex.: ligas sem Mega, Master Premier sem lendÃ¡rios/mÃ­ticos/UB/Megas)
+  for (const banned of meta.bannedTags) {
+    if (tokens.has(banned)) return false;
+  }
+
+  // 2. Regras personalizadas da Copa TemÃ¡tica (tags permitidas OU / tags proibidas excluem)
+  if (format === "LIMITED_CUP") {
+    if (bannedTags.length > 0) {
+      for (const banned of bannedTags) {
+        if (tokens.has(banned.toLowerCase())) return false;
+      }
+    }
+    if (allowedTags.length > 0) {
+      const matched = allowedTags.some((tag) => tokens.has(tag.toLowerCase()));
+      if (!matched) return false;
+    }
+  }
+
+  return true;
+}
+
+export const CUP_TAG_LABEL_MAP: Record<string, string> = Object.fromEntries(
+  ALL_CUP_FILTER_TAGS.map((t) => [t.id, t.label])
+);
+
+export function sanitizeCupTags(tags: readonly string[] | undefined): string[] {
+  if (!tags || tags.length === 0) return [];
+  return [...new Set(tags.map((t) => t.toLowerCase()).filter((t) => VALID_CUP_TAG_SET.has(t)))];
+}
+
+export function formatCupRulesSummary(
+  allowedTags: readonly string[] = [],
+  bannedTags: readonly string[] = [],
+  customName?: string | null
+): string {
+  const parts: string[] = [];
+  if (customName && customName.trim()) {
+    parts.push(customName.trim());
+  }
+  if (allowedTags.length > 0) {
+    const labels = allowedTags.map((t) => CUP_TAG_LABEL_MAP[t] ?? t);
+    parts.push(`Permitidos: ${labels.join(", ")}`);
+  }
+  if (bannedTags.length > 0) {
+    const labels = bannedTags.map((t) => CUP_TAG_LABEL_MAP[t] ?? t);
+    parts.push(`Proibidos: ${labels.join(", ")}`);
+  }
+  if (parts.length === 0) {
+    return "Copa TemÃ¡tica (sem restriÃ§Ãµes de tag)";
+  }
+  return parts.join(" Â· ");
+}
+
+export function formatBoardFormatSummary(board: {
+  battleFormat: string;
+  allowedTags?: readonly string[];
+  bannedTags?: readonly string[];
+  customLabel?: string | null;
+}): string {
+  if (board.battleFormat === "LIMITED_CUP") {
+    return formatCupRulesSummary(
+      board.allowedTags ?? [],
+      board.bannedTags ?? [],
+      board.customLabel
+    );
+  }
+  return BATTLE_FORMAT_LABELS[board.battleFormat] ?? board.battleFormat;
+}
+
+==================== FILE: src\lib\bracket-engine.ts ====================
+import { db } from "@/prisma/db";
+import { computeRecommendedSwissRounds } from "@/lib/tournament-constants";
+
+export const POINTS_WIN = 3;
+export const POINTS_TECHNICAL_WIN = 2; // BYE ou W.O. por desqualificaÃ§Ã£o
+export const POINTS_DRAW = 1; // Empate em confrontos de esquadrÃµes (Grupos / Pontos Corridos / SuÃ­Ã§o)
+
+export interface StandingRow {
+  rank: number;
+  participantId: string;
+  displayNick: string;
+  groupNumber: number | null;
+  wins: number;
+  technicalWins: number;
+  losses: number;
+  draws: number;
+  points: number;
+  matchPoints: number;
+  gameWins: number;
+  gameLosses: number;
+  gameDiff: number;
+  owp: number;
+  sonnebornBerger: number;
+  initialLeagueRank: number | null;
+  disqualified: boolean;
+}
+
+export interface OverallStandingRow extends StandingRow {
+  highestStageOrder: number;
+  highestStageName: string;
+  eliminatedInRound: number | null;
+}
+
+export interface ProjectedMatchSlot {
+  roundNumber: number;
+  slotIndex: number;
+  bracketSide: "WINNERS" | "LOSERS" | "GRAND_FINAL" | "GROUP" | "SWISS";
+  labelA: string;
+  labelB: string;
+}
+
+export interface StageEngineResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  stageFinished?: boolean;
+  tournamentReadyToFinalize?: boolean;
+  advancedStage?: boolean;
+  generatedRound?: number;
+}
+
+interface ParticipantLike {
+  id: string;
+  seed: number | null;
+  initialLeagueRank: number | null;
+  dropped: boolean;
+  disqualified?: boolean;
+  createdAt: Date;
+}
+
+interface MatchLike {
+  id: string;
+  stageId: string;
+  roundNumber: number;
+  groupNumber: number | null;
+  bracketSide: string;
+  participantAId: string | null;
+  participantBId: string | null;
+  scoreA: number;
+  scoreB: number;
+  winnerId: string | null;
+  status: string;
+  resolution?: string | null;
+}
+
+type BracketSideValue = "WINNERS" | "LOSERS" | "GRAND_FINAL" | "GROUP" | "SWISS";
+type MatchStatusValue = "SCHEDULED" | "BYE";
+type MatchResolutionValue = "NORMAL" | "BYE" | "DISQUALIFICATION";
+
+interface NewMatchInput {
+  tournamentId: string;
+  stageId: string;
+  roundNumber: number;
+  groupNumber: number | null;
+  bracketSide: BracketSideValue;
+  participantAId: string | null;
+  participantBId: string | null;
+  scoreA: number;
+  scoreB: number;
+  winnerId: string | null;
+  status: MatchStatusValue;
+  resolution: MatchResolutionValue;
+  startsAt: Date;
+  deadlineAt: Date;
+}
+
+export function validateBestOfScore(
+  scoreA: number,
+  scoreB: number,
+  bestOf: number
+): string | null {
+  const winsNeeded = Math.floor(bestOf / 2) + 1;
+
+  if (
+    !Number.isInteger(scoreA) ||
+    !Number.isInteger(scoreB) ||
+    scoreA < 0 ||
+    scoreB < 0
+  ) {
+    return "Os placares devem ser nÃºmeros inteiros nÃ£o negativos.";
+  }
+
+  if (scoreA === scoreB) {
+    return "NÃ£o hÃ¡ empate em sÃ©ries oficiais; um dos lados precisa atingir a vitÃ³ria.";
+  }
+
+  const maxScore = Math.max(scoreA, scoreB);
+  const minScore = Math.min(scoreA, scoreB);
+
+  if (maxScore !== winsNeeded) {
+    return `Para uma sÃ©rie Melhor de ${bestOf} (Bo${bestOf}), o vencedor deve ter exatamente ${winsNeeded} vitÃ³ria(s).`;
+  }
+
+  if (minScore >= winsNeeded) {
+    return `O perdedor deve ter menos de ${winsNeeded} vitÃ³ria(s).`;
+  }
+
+  return null;
+}
+
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/**
+ * Calcula grupos equilibrados (diferenÃ§a mÃ¡xima de 1 participante entre grupos)
+ * com distribuiÃ§Ã£o em serpentina (Snake Draft) respeitando limites mÃ­nimos.
+ */
+export function computeBalancedGroups(
+  orderedIds: readonly string[],
+  options: {
+    playersPerGroup?: number | null;
+    format: string;
+    advanceCount?: number | null;
+    advanceScope?: string | null;
+  }
+): string[][] {
+  const n = orderedIds.length;
+  if (n === 0) return [];
+
+  if (options.format === "ROUND_ROBIN" && !options.playersPerGroup) {
+    return [[...orderedIds]];
+  }
+
+  const baseMin = options.format === "DOUBLE_ELIM_GROUPS" ? 4 : 3;
+  const advanceMin =
+    options.advanceScope === "PER_GROUP" && options.advanceCount
+      ? options.advanceCount + 1
+      : 3;
+  const minSize = Math.max(baseMin, advanceMin);
+
+  const defaultPerGroup = options.format === "DOUBLE_ELIM_GROUPS" ? 8 : 4;
+  const targetPerGroup = Math.max(
+    minSize,
+    options.playersPerGroup ?? defaultPerGroup
+  );
+
+  let groupCount = Math.max(1, Math.ceil(n / targetPerGroup));
+  while (groupCount > 1 && Math.floor(n / groupCount) < minSize) {
+    groupCount--;
+  }
+
+  const groups: string[][] = Array.from({ length: groupCount }, () => []);
+
+  for (let i = 0; i < n; i++) {
+    const row = Math.floor(i / groupCount);
+    const col = i % groupCount;
+    const gIdx = row % 2 === 0 ? col : groupCount - 1 - col;
+    groups[gIdx].push(orderedIds[i]);
+  }
+
+  return groups;
+}
+
+function buildRoundRobinSchedule(
+  ids: readonly string[]
+): Array<Array<[string | null, string | null]>> {
+  if (ids.length < 2) return [];
+
+  const list: Array<string | null> = [...ids];
+  if (list.length % 2 === 1) list.push(null);
+
+  const n = list.length;
+  const totalRounds = n - 1;
+  const rounds: Array<Array<[string | null, string | null]>> = [];
+  const rot = [...list];
+
+  for (let r = 0; r < totalRounds; r++) {
+    const pairs: Array<[string | null, string | null]> = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = rot[i];
+      const b = rot[n - 1 - i];
+      if (a || b) {
+        pairs.push(a ? [a, b] : [b, null]);
+      }
+    }
+    rounds.push(pairs);
+
+    const last = rot.pop()!;
+    rot.splice(1, 0, last);
+  }
+
+  return rounds;
+}
+
+export function buildBracketSeedOrder(size: number): number[] {
+  let order = [1, 2];
+  while (order.length < size) {
+    const nextSize = order.length * 2;
+    const next: number[] = [];
+    for (const s of order) {
+      next.push(s, nextSize + 1 - s);
+    }
+    order = next;
+  }
+  return order;
+}
+
+function buildSeededEliminationPairs(
+  orderedIds: readonly string[]
+): Array<[string, string | null]> {
+  const n = orderedIds.length;
+  if (n < 2) return [];
+
+  let bracketSize = 2;
+  while (bracketSize < n) bracketSize *= 2;
+
+  const seedOrder = buildBracketSeedOrder(bracketSize);
+  const pairs: Array<[string, string | null]> = [];
+
+  for (let i = 0; i < seedOrder.length; i += 2) {
+    const pA = orderedIds[seedOrder[i] - 1] ?? null;
+    const pB = orderedIds[seedOrder[i + 1] - 1] ?? null;
+    if (pA && pB) {
+      pairs.push([pA, pB]);
+    } else if (pA) {
+      pairs.push([pA, null]);
+    } else if (pB) {
+      pairs.push([pB, null]);
+    }
+  }
+
+  return pairs;
+}
+
+/**
+ * ClassificaÃ§Ã£o de uma fase diferenciando:
+ * - VitÃ³ria jogada (NORMAL): 3 pts (wins)
+ * - VitÃ³ria tÃ©cnica (BYE ou DISQUALIFICATION): 2 pts (technicalWins)
+ * - Derrota: 0 pts (losses)
+ */
+export function computeStageStandings(params: {
+  participants: readonly ParticipantLike[];
+  nickByParticipantId: Record<string, string>;
+  stageMatches: readonly MatchLike[];
+  tiebreakerRules?: readonly string[];
+}): StandingRow[] {
+  const { participants, nickByParticipantId, stageMatches } = params;
+  const rules =
+    params.tiebreakerRules && params.tiebreakerRules.length > 0
+      ? params.tiebreakerRules
+      : ["HEAD_TO_HEAD", "SONNEBORN_BERGER", "OWP", "GAME_DIFF"];
+
+  const stageParticipantIds = new Set<string>();
+  const groupByParticipant = new Map<string, number | null>();
+
+  for (const m of stageMatches) {
+    if (m.participantAId) {
+      stageParticipantIds.add(m.participantAId);
+      if (m.groupNumber !== null) {
+        groupByParticipant.set(m.participantAId, m.groupNumber);
+      }
+    }
+    if (m.participantBId) {
+      stageParticipantIds.add(m.participantBId);
+      if (m.groupNumber !== null) {
+        groupByParticipant.set(m.participantBId, m.groupNumber);
+      }
+    }
+  }
+
+  const targetParticipants =
+    stageParticipantIds.size > 0
+      ? participants.filter((p) => stageParticipantIds.has(p.id))
+      : [...participants];
+
+  const statsMap = new Map<
+    string,
+    {
+      participantId: string;
+      displayNick: string;
+      groupNumber: number | null;
+      wins: number;
+      technicalWins: number;
+      losses: number;
+      draws: number;
+      points: number;
+      gameWins: number;
+      gameLosses: number;
+      opponents: string[];
+      defeated: string[];
+      initialLeagueRank: number | null;
+      disqualified: boolean;
+    }
+  >();
+
+  for (const p of targetParticipants) {
+    statsMap.set(p.id, {
+      participantId: p.id,
+      displayNick: nickByParticipantId[p.id] ?? "Competidor",
+      groupNumber: groupByParticipant.get(p.id) ?? null,
+      wins: 0,
+      technicalWins: 0,
+      losses: 0,
+      draws: 0,
+      points: 0,
+      gameWins: 0,
+      gameLosses: 0,
+      opponents: [],
+      defeated: [],
+      initialLeagueRank: p.initialLeagueRank ?? null,
+      disqualified: Boolean(p.disqualified),
+    });
+  }
+
+  const h2hWins = new Map<string, number>();
+
+  for (const m of stageMatches) {
+    // Partida anulada (0 reportes em fase de grupos/pontos corridos/suÃ­Ã§o): 0 pontos
+    if (m.resolution === "VOIDED") continue;
+
+    const isBye = m.status === "BYE" || m.resolution === "BYE";
+    if (isBye && m.participantAId) {
+      const st = statsMap.get(m.participantAId);
+      if (st) {
+        st.technicalWins += 1;
+        st.points += POINTS_TECHNICAL_WIN;
+      }
+      continue;
+    }
+
+    if (m.status !== "COMPLETED") continue;
+    if (!m.participantAId || !m.participantBId) continue;
+
+    const stA = statsMap.get(m.participantAId);
+    const stB = statsMap.get(m.participantBId);
+    if (!stA || !stB) continue;
+
+    const isTechWin =
+      m.resolution === "DISQUALIFICATION" || m.resolution === "TIMEOUT_WO";
+
+    if (!isTechWin) {
+      stA.opponents.push(stB.participantId);
+      stB.opponents.push(stA.participantId);
+      stA.gameWins += m.scoreA;
+      stA.gameLosses += m.scoreB;
+      stB.gameWins += m.scoreB;
+      stB.gameLosses += m.scoreA;
+    }
+
+    if (m.winnerId === m.participantAId) {
+      if (isTechWin) {
+        stA.technicalWins += 1;
+        stA.points += POINTS_TECHNICAL_WIN;
+      } else {
+        stA.wins += 1;
+        stA.points += POINTS_WIN;
+        stA.defeated.push(stB.participantId);
+        const key = `${m.participantAId}:${m.participantBId}`;
+        h2hWins.set(key, (h2hWins.get(key) ?? 0) + 1);
+      }
+      stB.losses += 1;
+    } else if (m.winnerId === m.participantBId) {
+      if (isTechWin) {
+        stB.technicalWins += 1;
+        stB.points += POINTS_TECHNICAL_WIN;
+      } else {
+        stB.wins += 1;
+        stB.points += POINTS_WIN;
+        stB.defeated.push(stA.participantId);
+        const key = `${m.participantBId}:${m.participantAId}`;
+        h2hWins.set(key, (h2hWins.get(key) ?? 0) + 1);
+      }
+      stA.losses += 1;
+    } else if (!isTechWin && m.winnerId === null) {
+      // Empate vÃ¡lido (confronto de esquadrÃµes em Grupos / Pontos Corridos / SuÃ­Ã§o)
+      stA.draws += 1;
+      stB.draws += 1;
+      stA.points += POINTS_DRAW;
+      stB.points += POINTS_DRAW;
+    }
+  }
+
+  // Aproveitamento individual (piso de 25% conforme padrÃ£o competitivo OWP)
+  const winPctMap = new Map<string, number>();
+  for (const st of statsMap.values()) {
+    const played = st.wins + st.losses;
+    const rawPct = played > 0 ? st.wins / played : 0;
+    winPctMap.set(st.participantId, Math.max(0.25, rawPct));
+  }
+
+  const rows: StandingRow[] = [];
+  for (const st of statsMap.values()) {
+    const owp =
+      st.opponents.length > 0
+        ? st.opponents.reduce(
+            (sum, oppId) => sum + (winPctMap.get(oppId) ?? 0.25),
+            0
+          ) / st.opponents.length
+        : 0;
+
+    const sbDefeated = st.defeated.reduce(
+      (sum, oppId) => sum + (statsMap.get(oppId)?.points ?? 0),
+      0
+    );
+
+    rows.push({
+      rank: 0,
+      participantId: st.participantId,
+      displayNick: st.displayNick,
+      groupNumber: st.groupNumber,
+      wins: st.wins,
+      technicalWins: st.technicalWins,
+      losses: st.losses,
+      draws: st.draws,
+      points: st.points,
+      matchPoints: st.points,
+      gameWins: st.gameWins,
+      gameLosses: st.gameLosses,
+      gameDiff: st.gameWins - st.gameLosses,
+      owp: Number((owp * 100).toFixed(2)),
+      sonnebornBerger: Number(sbDefeated.toFixed(2)),
+      initialLeagueRank: st.initialLeagueRank,
+      disqualified: st.disqualified,
+    });
+  }
+
+  rows.sort((a, b) => {
+    // Desqualificados ficam sempre abaixo dos ativos
+    if (a.disqualified !== b.disqualified) return a.disqualified ? 1 : -1;
+
+    if (b.points !== a.points) return b.points - a.points;
+
+    // Empatados em pontos: mais vitÃ³rias jogadas reais superam vitÃ³rias tÃ©cnicas
+    if (b.wins !== a.wins) return b.wins - a.wins;
+
+    for (const rule of rules) {
+      if (rule === "HEAD_TO_HEAD") {
+        const aBeatsB = h2hWins.get(`${a.participantId}:${b.participantId}`) ?? 0;
+        const bBeatsA = h2hWins.get(`${b.participantId}:${a.participantId}`) ?? 0;
+        if (aBeatsB !== bBeatsA) return bBeatsA - aBeatsB;
+      } else if (rule === "SONNEBORN_BERGER") {
+        if (b.sonnebornBerger !== a.sonnebornBerger) {
+          return b.sonnebornBerger - a.sonnebornBerger;
+        }
+      } else if (rule === "OWP") {
+        if (b.owp !== a.owp) return b.owp - a.owp;
+      } else if (rule === "GAME_DIFF") {
+        if (b.gameDiff !== a.gameDiff) return b.gameDiff - a.gameDiff;
+      } else if (rule === "LEAGUE_RANK") {
+        const rankA = a.initialLeagueRank ?? 999999;
+        const rankB = b.initialLeagueRank ?? 999999;
+        if (rankA !== rankB) return rankA - rankB;
+      }
+    }
+
+    return a.displayNick.localeCompare(b.displayNick, "pt-BR");
+  });
+
+  rows.forEach((r, idx) => {
+    r.rank = idx + 1;
+  });
+
+  return rows;
+}
+
+/**
+ * ClassificaÃ§Ã£o Geral Final do Torneio:
+ * 1. Participantes ativos sempre acima de desqualificados;
+ * 2. Prioridade absoluta para a fase mais alta alcanÃ§ada (quem chegou aos Playoffs sempre fica acima de quem parou na Fase de Grupos);
+ * 3. Dentro de fases eliminatÃ³rias, prioriza quem venceu a Final / chegou mais longe na chave;
+ * 4. Desempate interno pela tabela da fase mÃ¡xima alcanÃ§ada.
+ */
+export function computeFinalTournamentStandings(params: {
+  stages: readonly { id: string; order: number; name: string; format: string }[];
+  participants: readonly ParticipantLike[];
+  nickByParticipantId: Record<string, string>;
+  allMatches: readonly MatchLike[];
+  tiebreakerRules?: readonly string[];
+}): OverallStandingRow[] {
+  const { stages, participants, nickByParticipantId, allMatches, tiebreakerRules } =
+    params;
+
+  const orderedStages = [...stages].sort((a, b) => a.order - b.order);
+  const stageById = new Map(orderedStages.map((s) => [s.id, s]));
+
+  // Descobre a fase mais alta de cada participante e estatÃ­sticas por fase
+  const highestStageByParticipant = new Map<string, number>();
+  for (const p of participants) {
+    highestStageByParticipant.set(p.id, orderedStages[0]?.order ?? 1);
+  }
+
+  for (const m of allMatches) {
+    const st = stageById.get(m.stageId);
+    if (!st) continue;
+    if (m.participantAId) {
+      const cur = highestStageByParticipant.get(m.participantAId) ?? 0;
+      if (st.order > cur) highestStageByParticipant.set(m.participantAId, st.order);
+    }
+    if (m.participantBId) {
+      const cur = highestStageByParticipant.get(m.participantBId) ?? 0;
+      if (st.order > cur) highestStageByParticipant.set(m.participantBId, st.order);
+    }
+  }
+
+  // Calcula standings por fase e estatÃ­sticas acumuladas globais
+  const standingsByStageOrder = new Map<number, Map<string, StandingRow>>();
+  const elimRankByStageOrder = new Map<
+    number,
+    Map<string, { tier: number; maxRound: number }>
+  >();
+
+  for (const st of orderedStages) {
+    const stMatches = allMatches.filter((m) => m.stageId === st.id);
+    const stRows = computeStageStandings({
+      participants,
+      nickByParticipantId,
+      stageMatches: stMatches,
+      tiebreakerRules,
+    });
+    standingsByStageOrder.set(
+      st.order,
+      new Map(stRows.map((r) => [r.participantId, r]))
+    );
+
+    if (
+      (st.format === "SINGLE_ELIMINATION" ||
+        st.format === "DOUBLE_ELIMINATION") &&
+      stMatches.length > 0
+    ) {
+      const maxRound = Math.max(...stMatches.map((m) => m.roundNumber));
+      const finalMatches = stMatches.filter((m) => m.roundNumber === maxRound);
+      const grandFinal =
+        finalMatches.find((m) => m.bracketSide === "GRAND_FINAL") ??
+        (finalMatches.length === 1 ? finalMatches[0] : null);
+
+      const map = new Map<string, { tier: number; maxRound: number }>();
+      for (const m of stMatches) {
+        for (const pid of [m.participantAId, m.participantBId]) {
+          if (!pid) continue;
+          const prev = map.get(pid);
+          if (!prev || m.roundNumber > prev.maxRound) {
+            map.set(pid, { tier: 3, maxRound: m.roundNumber });
+          }
+        }
+      }
+
+      if (grandFinal && grandFinal.status === "COMPLETED" && grandFinal.winnerId) {
+        const champId = grandFinal.winnerId;
+        const viceId =
+          grandFinal.participantAId === champId
+            ? grandFinal.participantBId
+            : grandFinal.participantAId;
+        map.set(champId, { tier: 1, maxRound: maxRound + 2 });
+        if (viceId) {
+          map.set(viceId, { tier: 2, maxRound: maxRound + 1 });
+        }
+      }
+
+      elimRankByStageOrder.set(st.order, map);
+    }
+  }
+
+  // Soma totais do torneio inteiro para exibiÃ§Ã£o consolidada na tabela geral
+  const globalStandings = computeStageStandings({
+    participants,
+    nickByParticipantId,
+    stageMatches: allMatches,
+    tiebreakerRules,
+  });
+  const globalById = new Map(globalStandings.map((r) => [r.participantId, r]));
+
+  const rows: OverallStandingRow[] = participants.map((p) => {
+    const highestOrder =
+      highestStageByParticipant.get(p.id) ?? orderedStages[0]?.order ?? 1;
+    const highestStage = orderedStages.find((s) => s.order === highestOrder);
+    const globalRow = globalById.get(p.id);
+    const elimInfo = elimRankByStageOrder.get(highestOrder)?.get(p.id);
+
+    return {
+      rank: 0,
+      participantId: p.id,
+      displayNick: nickByParticipantId[p.id] ?? "Competidor",
+      groupNumber: globalRow?.groupNumber ?? null,
+      wins: globalRow?.wins ?? 0,
+      technicalWins: globalRow?.technicalWins ?? 0,
+      losses: globalRow?.losses ?? 0,
+      draws: 0,
+      points: globalRow?.points ?? 0,
+      matchPoints: globalRow?.points ?? 0,
+      gameWins: globalRow?.gameWins ?? 0,
+      gameLosses: globalRow?.gameLosses ?? 0,
+      gameDiff: globalRow?.gameDiff ?? 0,
+      owp: globalRow?.owp ?? 0,
+      sonnebornBerger: globalRow?.sonnebornBerger ?? 0,
+      initialLeagueRank: p.initialLeagueRank ?? null,
+      disqualified: Boolean(p.disqualified),
+      highestStageOrder: highestOrder,
+      highestStageName: highestStage?.name ?? `Fase ${highestOrder}`,
+      eliminatedInRound: elimInfo ? elimInfo.maxRound : null,
+    };
+  });
+
+  rows.sort((a, b) => {
+    // 1. Desqualificados sempre no fim
+    if (a.disqualified !== b.disqualified) return a.disqualified ? 1 : -1;
+
+    // 2. Prioridade absoluta para quem avanÃ§ou para uma fase superior
+    if (b.highestStageOrder !== a.highestStageOrder) {
+      return b.highestStageOrder - a.highestStageOrder;
+    }
+
+    // 3. Se a fase mÃ¡xima for eliminatÃ³ria, respeita campeÃ£o > vice > rodada alcanÃ§ada
+    const elimMap = elimRankByStageOrder.get(a.highestStageOrder);
+    if (elimMap) {
+      const eA = elimMap.get(a.participantId);
+      const eB = elimMap.get(b.participantId);
+      if (eA && eB) {
+        if (eA.tier !== eB.tier) return eA.tier - eB.tier;
+        if (eB.maxRound !== eA.maxRound) return eB.maxRound - eA.maxRound;
+      }
+    }
+
+    // 4. Ordem dentro da prÃ³pria fase mÃ¡xima alcanÃ§ada
+    const stMap = standingsByStageOrder.get(a.highestStageOrder);
+    const stA = stMap?.get(a.participantId)?.rank ?? 999999;
+    const stB = stMap?.get(b.participantId)?.rank ?? 999999;
+    if (stA !== stB) return stA - stB;
+
+    // 5. Fallback por pontos acumulados
+    if (b.points !== a.points) return b.points - a.points;
+    return a.displayNick.localeCompare(b.displayNick, "pt-BR");
+  });
+
+  rows.forEach((r, idx) => {
+    r.rank = idx + 1;
+  });
+
+  return rows;
+}
+
+/**
+ * Gera a prÃ©via visual de cruzamentos para uma fase futura que ainda nÃ£o teve partidas criadas
+ * (ex.: "1Âº do Grupo 1 Ã— 2Âº do Grupo 2", "Vencedor J1 Ã— Vencedor J2").
+ */
+export function buildProjectedNextStagePreview(params: {
+  previousStage: {
+    format: string;
+    groupCount: number | null;
+    playersPerGroup: number | null;
+    advanceCount: number | null;
+    advanceScope: string;
+  };
+  nextStage: {
+    format: string;
+  };
+  participantCount: number;
+}): ProjectedMatchSlot[] {
+  const { previousStage, nextStage, participantCount } = params;
+  const isElim =
+    nextStage.format === "SINGLE_ELIMINATION" ||
+    nextStage.format === "DOUBLE_ELIMINATION";
+
+  if (!isElim) return [];
+
+  const isPrevGroup =
+    previousStage.format === "ROUND_ROBIN" ||
+    previousStage.format === "DOUBLE_ELIM_GROUPS";
+
+  let labels: string[] = [];
+
+  if (isPrevGroup && previousStage.advanceScope === "PER_GROUP") {
+    const inferredGroups =
+      previousStage.groupCount ??
+      Math.max(
+        1,
+        computeBalancedGroups(
+          Array.from({ length: Math.max(4, participantCount) }, (_, i) => String(i)),
+          {
+            playersPerGroup: previousStage.playersPerGroup,
+            format: previousStage.format,
+            advanceCount: previousStage.advanceCount,
+            advanceScope: previousStage.advanceScope,
+          }
+        ).length
+      );
+    const adv = Math.max(1, previousStage.advanceCount ?? 2);
+
+    // Mesma lÃ³gica de intercalaÃ§Ã£o usada no buildCrossGroupSeededList
+    for (let pos = 0; pos < adv; pos++) {
+      const order =
+        pos % 2 === 0
+          ? Array.from({ length: inferredGroups }, (_, i) => i + 1)
+          : Array.from({ length: inferredGroups }, (_, i) => inferredGroups - i);
+      for (const g of order) {
+        labels.push(`${pos + 1}Âº do Grupo ${g}`);
+      }
+    }
+  } else {
+    const adv = Math.max(2, previousStage.advanceCount ?? 8);
+    labels = Array.from({ length: adv }, (_, i) => `${i + 1}Âº Classificado`);
+  }
+
+  if (labels.length < 2) return [];
+
+  let bracketSize = 2;
+  while (bracketSize < labels.length) bracketSize *= 2;
+  const seedOrder = buildBracketSeedOrder(bracketSize);
+
+  const slots: ProjectedMatchSlot[] = [];
+  let r1MatchCount = 0;
+
+  for (let i = 0; i < seedOrder.length; i += 2) {
+    const a = labels[seedOrder[i] - 1] ?? "BYE";
+    const b = labels[seedOrder[i + 1] - 1] ?? "BYE";
+    r1MatchCount++;
+    slots.push({
+      roundNumber: 1,
+      slotIndex: r1MatchCount,
+      bracketSide: "WINNERS",
+      labelA: a,
+      labelB: b,
+    });
+  }
+
+  // Gera rodadas subsequentes do funil atÃ© a Final
+  let prevRoundCount = r1MatchCount;
+  let roundNum = 2;
+  while (prevRoundCount > 1) {
+    const nextCount = Math.ceil(prevRoundCount / 2);
+    for (let i = 0; i < nextCount; i++) {
+      const m1 = i * 2 + 1;
+      const m2 = i * 2 + 2;
+      slots.push({
+        roundNumber: roundNum,
+        slotIndex: i + 1,
+        bracketSide:
+          nextCount === 1 && nextStage.format === "DOUBLE_ELIMINATION"
+            ? "GRAND_FINAL"
+            : "WINNERS",
+        labelA: `Vencedor R${roundNum - 1}Â·J${m1}`,
+        labelB: m2 <= prevRoundCount ? `Vencedor R${roundNum - 1}Â·J${m2}` : "BYE",
+      });
+    }
+    prevRoundCount = nextCount;
+    roundNum++;
+  }
+
+  return slots;
+}
+
+function buildSwissPairs(
+  orderedIds: readonly string[],
+  previousMatches: readonly MatchLike[]
+): Array<[string, string | null]> {
+  const playedAgainst = new Map<string, Set<string>>();
+  const hadBye = new Set<string>();
+
+  for (const id of orderedIds) playedAgainst.set(id, new Set());
+  for (const m of previousMatches) {
+    if ((m.status === "BYE" || m.resolution === "BYE") && m.participantAId) {
+      hadBye.add(m.participantAId);
+    } else if (m.participantAId && m.participantBId) {
+      playedAgainst.get(m.participantAId)?.add(m.participantBId);
+      playedAgainst.get(m.participantBId)?.add(m.participantAId);
+    }
+  }
+
+  const pool = [...orderedIds];
+  let byeId: string | null = null;
+
+  if (pool.length % 2 === 1) {
+    for (let i = pool.length - 1; i >= 0; i--) {
+      if (!hadBye.has(pool[i])) {
+        byeId = pool.splice(i, 1)[0];
+        break;
+      }
+    }
+    if (!byeId) {
+      byeId = pool.pop()!;
+    }
+  }
+
+  const pairs: Array<[string, string | null]> = [];
+  const used = new Set<string>();
+
+  for (let i = 0; i < pool.length; i++) {
+    const a = pool[i];
+    if (used.has(a)) continue;
+
+    let partnerIdx = -1;
+    for (let j = i + 1; j < pool.length; j++) {
+      const b = pool[j];
+      if (used.has(b)) continue;
+      if (!playedAgainst.get(a)?.has(b)) {
+        partnerIdx = j;
+        break;
+      }
+    }
+
+    if (partnerIdx === -1) {
+      for (let j = i + 1; j < pool.length; j++) {
+        if (!used.has(pool[j])) {
+          partnerIdx = j;
+          break;
+        }
+      }
+    }
+
+    if (partnerIdx !== -1) {
+      const b = pool[partnerIdx];
+      used.add(a);
+      used.add(b);
+      pairs.push([a, b]);
+    }
+  }
+
+  if (byeId) {
+    pairs.push([byeId, null]);
+  }
+
+  return pairs;
+}
+
+function buildCrossGroupSeededList(
+  standings: readonly StandingRow[],
+  groupCount: number,
+  advancePerGroup: number
+): string[] {
+  const byGroup: StandingRow[][] = [];
+  for (let g = 1; g <= groupCount; g++) {
+    const groupRows = standings
+      .filter((s) => s.groupNumber === g && !s.disqualified)
+      .sort((a, b) => a.rank - b.rank);
+    if (groupRows.length > 0) {
+      const maxTake = Math.max(1, Math.min(advancePerGroup, groupRows.length));
+      byGroup.push(groupRows.slice(0, maxTake));
+    }
+  }
+
+  if (byGroup.length <= 1) {
+    return (byGroup[0] ?? []).map((r) => r.participantId);
+  }
+
+  const result: string[] = [];
+  const maxDepth = Math.max(...byGroup.map((g) => g.length));
+
+  for (let pos = 0; pos < maxDepth; pos++) {
+    const groupOrder =
+      pos % 2 === 0
+        ? byGroup.map((_, idx) => idx)
+        : byGroup.map((_, idx) => byGroup.length - 1 - idx);
+
+    for (const gIdx of groupOrder) {
+      const row = byGroup[gIdx][pos];
+      if (row) result.push(row.participantId);
+    }
+  }
+
+  return result;
+}
+
+function buildNextDoubleElimMatches(params: {
+  tournamentId: string;
+  stageId: string;
+  nextRound: number;
+  groupNumber: number | null;
+  groupMatches: readonly MatchLike[];
+  disqualifiedIds: ReadonlySet<string>;
+  stopAtSurvivors: number;
+  now: Date;
+  deadlineAt: Date;
+}): { matches: NewMatchInput[]; finished: boolean } {
+  const {
+    tournamentId,
+    stageId,
+    nextRound,
+    groupNumber,
+    groupMatches,
+    disqualifiedIds,
+    stopAtSurvivors,
+    now,
+    deadlineAt,
+  } = params;
+
+  const participants = new Set<string>();
+  const losses = new Map<string, number>();
+  const playedAgainst = new Map<string, Set<string>>();
+
+  for (const m of groupMatches) {
+    if (m.participantAId) participants.add(m.participantAId);
+    if (m.participantBId) participants.add(m.participantBId);
+  }
+
+  for (const pid of participants) {
+    losses.set(pid, disqualifiedIds.has(pid) ? 99 : 0);
+    playedAgainst.set(pid, new Set());
+  }
+
+  let grandFinalCount = 0;
+  let lastGrandFinalWinner: string | null = null;
+
+  for (const m of groupMatches) {
+    if (m.status !== "COMPLETED") continue;
+    if (m.participantAId && m.participantBId) {
+      playedAgainst.get(m.participantAId)?.add(m.participantBId);
+      playedAgainst.get(m.participantBId)?.add(m.participantAId);
+      const loser =
+        m.winnerId === m.participantAId ? m.participantBId : m.participantAId;
+      losses.set(loser, (losses.get(loser) ?? 0) + 1);
+    }
+    if (m.bracketSide === "GRAND_FINAL") {
+      grandFinalCount++;
+      lastGrandFinalWinner = m.winnerId;
+    }
+  }
+
+  const undefeated = [...participants].filter((p) => (losses.get(p) ?? 0) === 0);
+  const oneLoss = [...participants].filter((p) => (losses.get(p) ?? 0) === 1);
+  const alive = [...undefeated, ...oneLoss];
+
+  if (alive.length <= stopAtSurvivors) {
+    return { matches: [], finished: true };
+  }
+
+  if (grandFinalCount >= 2) {
+    return { matches: [], finished: true };
+  }
+
+  if (
+    grandFinalCount === 1 &&
+    lastGrandFinalWinner &&
+    (losses.get(lastGrandFinalWinner) ?? 0) === 0
+  ) {
+    return { matches: [], finished: true };
+  }
+
+  const out: NewMatchInput[] = [];
+
+  const pushPair = (
+    a: string,
+    b: string | null,
+    side: BracketSideValue
+  ) => {
+    out.push({
+      tournamentId,
+      stageId,
+      roundNumber: nextRound,
+      groupNumber,
+      bracketSide: side,
+      participantAId: a,
+      participantBId: b,
+      scoreA: 0,
+      scoreB: 0,
+      winnerId: b === null ? a : null,
+      status: b === null ? "BYE" : "SCHEDULED",
+      resolution: b === null ? "BYE" : "NORMAL",
+      startsAt: now,
+      deadlineAt,
+    });
+  };
+
+  if (
+    stopAtSurvivors === 1 &&
+    ((undefeated.length === 1 && oneLoss.length === 1) ||
+      (undefeated.length === 0 && oneLoss.length === 2))
+  ) {
+    const pA = undefeated[0] ?? oneLoss[0];
+    const pB = undefeated.length === 1 ? oneLoss[0] : oneLoss[1];
+    pushPair(pA, pB, "GRAND_FINAL");
+    return { matches: out, finished: false };
+  }
+
+  if (undefeated.length >= 2) {
+    for (let i = 0; i < undefeated.length; i += 2) {
+      pushPair(undefeated[i], undefeated[i + 1] ?? null, "WINNERS");
+    }
+  }
+
+  if (oneLoss.length >= 2) {
+    const used = new Set<string>();
+    for (let i = 0; i < oneLoss.length; i++) {
+      const a = oneLoss[i];
+      if (used.has(a)) continue;
+
+      let partnerIdx = -1;
+      for (let j = i + 1; j < oneLoss.length; j++) {
+        const b = oneLoss[j];
+        if (!used.has(b) && !playedAgainst.get(a)?.has(b)) {
+          partnerIdx = j;
+          break;
+        }
+      }
+      if (partnerIdx === -1) {
+        for (let j = i + 1; j < oneLoss.length; j++) {
+          if (!used.has(oneLoss[j])) {
+            partnerIdx = j;
+            break;
+          }
+        }
+      }
+
+      if (partnerIdx !== -1) {
+        const b = oneLoss[partnerIdx];
+        used.add(a);
+        used.add(b);
+        pushPair(a, b, "LOSERS");
+      } else {
+        used.add(a);
+        pushPair(a, null, "LOSERS");
+      }
+    }
+  }
+
+  return { matches: out, finished: out.length === 0 };
+}
+
+async function startStageFirstRound(params: {
+  tournamentId: string;
+  stage: {
+    id: string;
+    name: string;
+    format: string;
+    autoRounds: boolean;
+    maxRounds: number | null;
+    playersPerGroup: number | null;
+    advanceCount: number | null;
+    advanceScope: string;
+    releaseAllRoundsAtOnce: boolean;
+    durationMinutes: number;
+  };
+  orderedIds: string[];
+}): Promise<StageEngineResult> {
+  const { tournamentId, stage, orderedIds } = params;
+  if (orderedIds.length < 2) {
+    return {
+      ok: false,
+      error:
+        "SÃ£o necessÃ¡rios pelo menos 2 participantes ativos para iniciar a fase.",
+    };
+  }
+
+  const now = new Date();
+  const deadlineAt = new Date(now.getTime() + stage.durationMinutes * 60 * 1000);
+  const toCreate: NewMatchInput[] = [];
+
+  if (stage.format === "SWISS") {
+    let effectiveRounds = stage.maxRounds;
+    if (stage.autoRounds || !effectiveRounds) {
+      effectiveRounds = computeRecommendedSwissRounds(orderedIds.length);
+      await db.orm.public.TournamentStage
+        .where({ id: stage.id })
+        .updateFirst({ maxRounds: effectiveRounds });
+    }
+
+    const pairs = buildSwissPairs(orderedIds, []);
+    for (const [a, b] of pairs) {
+      toCreate.push({
+        tournamentId,
+        stageId: stage.id,
+        roundNumber: 1,
+        groupNumber: null,
+        bracketSide: "SWISS",
+        participantAId: a,
+        participantBId: b,
+        scoreA: 0,
+        scoreB: 0,
+        winnerId: b === null ? a : null,
+        status: b === null ? "BYE" : "SCHEDULED",
+        resolution: b === null ? "BYE" : "NORMAL",
+        startsAt: now,
+        deadlineAt,
+      });
+    }
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: 1,
+      message: `Rodada 1 de ${effectiveRounds} da fase "${stage.name}" gerada!`,
+    };
+  }
+
+  if (stage.format === "ROUND_ROBIN") {
+    const groups = computeBalancedGroups(orderedIds, {
+      playersPerGroup: stage.playersPerGroup,
+      format: stage.format,
+      advanceCount: stage.advanceCount,
+      advanceScope: stage.advanceScope,
+    });
+
+    await db.orm.public.TournamentStage
+      .where({ id: stage.id })
+      .updateFirst({ groupCount: groups.length });
+
+    const isMultiGroup = groups.length > 1;
+
+    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+      const schedule = buildRoundRobinSchedule(groups[gIdx]);
+      const roundsToPersist = stage.releaseAllRoundsAtOnce
+        ? schedule.length
+        : Math.min(1, schedule.length);
+
+      for (let r = 0; r < roundsToPersist; r++) {
+        for (const [a, b] of schedule[r]) {
+          if (!a) continue;
+          toCreate.push({
+            tournamentId,
+            stageId: stage.id,
+            roundNumber: r + 1,
+            groupNumber: isMultiGroup ? gIdx + 1 : null,
+            bracketSide: "GROUP",
+            participantAId: a,
+            participantBId: b,
+            scoreA: 0,
+            scoreB: 0,
+            winnerId: b === null ? a : null,
+            status: b === null ? "BYE" : "SCHEDULED",
+            resolution: b === null ? "BYE" : "NORMAL",
+            startsAt: now,
+            deadlineAt,
+          });
+        }
+      }
+    }
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: 1,
+      message: stage.releaseAllRoundsAtOnce
+        ? `Todas as rodadas da fase "${stage.name}" (${groups.length} grupo(s)) foram liberadas!`
+        : `Rodada 1 da fase "${stage.name}" (${groups.length} grupo(s)) gerada!`,
+    };
+  }
+
+  if (stage.format === "DOUBLE_ELIM_GROUPS") {
+    const groups = computeBalancedGroups(orderedIds, {
+      playersPerGroup: stage.playersPerGroup,
+      format: stage.format,
+      advanceCount: stage.advanceCount,
+      advanceScope: stage.advanceScope,
+    });
+
+    await db.orm.public.TournamentStage
+      .where({ id: stage.id })
+      .updateFirst({ groupCount: groups.length });
+
+    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+      const pairs = buildSeededEliminationPairs(groups[gIdx]);
+      for (const [a, b] of pairs) {
+        toCreate.push({
+          tournamentId,
+          stageId: stage.id,
+          roundNumber: 1,
+          groupNumber: gIdx + 1,
+          bracketSide: "WINNERS",
+          participantAId: a,
+          participantBId: b,
+          scoreA: 0,
+          scoreB: 0,
+          winnerId: b === null ? a : null,
+          status: b === null ? "BYE" : "SCHEDULED",
+          resolution: b === null ? "BYE" : "NORMAL",
+          startsAt: now,
+          deadlineAt,
+        });
+      }
+    }
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: 1,
+      message: `Rodada 1 da fase "${stage.name}" (${groups.length} grupo(s) em Dupla EliminaÃ§Ã£o) gerada!`,
+    };
+  }
+
+  const pairs = buildSeededEliminationPairs(orderedIds);
+  for (const [a, b] of pairs) {
+    toCreate.push({
+      tournamentId,
+      stageId: stage.id,
+      roundNumber: 1,
+      groupNumber: null,
+      bracketSide: "WINNERS",
+      participantAId: a,
+      participantBId: b,
+      scoreA: 0,
+      scoreB: 0,
+      winnerId: b === null ? a : null,
+      status: b === null ? "BYE" : "SCHEDULED",
+      resolution: b === null ? "BYE" : "NORMAL",
+      startsAt: now,
+      deadlineAt,
+    });
+  }
+
+  await db.orm.public.Match.createAll(toCreate);
+  return {
+    ok: true,
+    generatedRound: 1,
+    message: `Chave inicial da fase "${stage.name}" gerada!`,
+  };
+}
+
+export async function generateNextRoundOrStage(
+  tournamentId: string,
+  options?: { actorUserId?: string | null }
+): Promise<StageEngineResult> {
+  const tournament = await db.orm.public.Tournament
+    .where({ id: tournamentId })
+    .first();
+
+  if (!tournament || tournament.deletedAt) {
+    return { ok: false, error: "Torneio nÃ£o encontrado." };
+  }
+
+  const [stagesRaw, participantsRaw, matchesRaw] = await Promise.all([
+    db.orm.public.TournamentStage.where({ tournamentId }).all(),
+    db.orm.public.Participant.where({ tournamentId }).all(),
+    db.orm.public.Match.where({ tournamentId }).all(),
+  ]);
+
+  const stages = stagesRaw.sort((a, b) => a.order - b.order);
+  if (stages.length === 0) {
+    return { ok: false, error: "Nenhuma fase configurada neste torneio." };
+  }
+
+  const activeParticipants = participantsRaw.filter(
+    (p) => !p.dropped && !p.disqualified
+  );
+  const disqualifiedIds = new Set(
+    participantsRaw.filter((p) => p.disqualified || p.dropped).map((p) => p.id)
+  );
+
+  if (activeParticipants.length < 2) {
+    return {
+      ok: false,
+      error: "Ã‰ necessÃ¡rio pelo menos 2 participantes ativos.",
+    };
+  }
+
+  const nickByParticipantId: Record<string, string> = {};
+  for (const p of participantsRaw) nickByParticipantId[p.id] = p.id;
+
+  if (matchesRaw.length === 0) {
+    let orderedParticipants: ParticipantLike[];
+
+    if (tournament.seedingMode === "MANUAL") {
+      orderedParticipants = [...activeParticipants].sort(
+        (a, b) =>
+          (a.seed ?? 999999) - (b.seed ?? 999999) ||
+          a.createdAt.getTime() - b.createdAt.getTime()
+      );
+    } else if (tournament.seedingMode === "LEAGUE_RANK") {
+      const ranked = activeParticipants
+        .filter((p) => p.initialLeagueRank !== null)
+        .sort(
+          (a, b) =>
+            (a.initialLeagueRank ?? 999999) - (b.initialLeagueRank ?? 999999)
+        );
+      const unranked = shuffleArray(
+        activeParticipants.filter((p) => p.initialLeagueRank === null)
+      );
+
+      if (ranked.length === 0) {
+        orderedParticipants = shuffleArray(activeParticipants);
+        await db.orm.public.AuditLog.create({
+          actorUserId: options?.actorUserId ?? null,
+          entityType: "TOURNAMENT",
+          entityId: tournament.id,
+          action: "SEEDING_FALLBACK_RANDOM",
+          payload: {
+            requestedSeedingMode: "LEAGUE_RANK",
+            reason:
+              "Liga sem ranking consolidado para os participantes inscritos.",
+          },
+        });
+      } else {
+        orderedParticipants = [...ranked, ...unranked];
+      }
+    } else {
+      orderedParticipants = shuffleArray(activeParticipants);
+    }
+
+    return await startStageFirstRound({
+      tournamentId,
+      stage: stages[0],
+      orderedIds: orderedParticipants.map((p) => p.id),
+    });
+  }
+
+  let currentStageIdx = 0;
+  for (let i = stages.length - 1; i >= 0; i--) {
+    if (matchesRaw.some((m) => m.stageId === stages[i].id)) {
+      currentStageIdx = i;
+      break;
+    }
+  }
+
+  const currentStage = stages[currentStageIdx];
+  const stageMatches = matchesRaw.filter((m) => m.stageId === currentStage.id);
+
+  const maxRound = Math.max(...stageMatches.map((m) => m.roundNumber));
+  const matchesToCheck = currentStage.releaseAllRoundsAtOnce
+    ? stageMatches
+    : stageMatches.filter((m) => m.roundNumber === maxRound);
+
+  const openMatches = matchesToCheck.filter(
+    (m) => m.status !== "COMPLETED" && m.status !== "BYE"
+  );
+
+  if (openMatches.length > 0) {
+    return {
+      ok: false,
+      error: `Ainda hÃ¡ ${openMatches.length} partida(s) pendente(s) na fase "${currentStage.name}".`,
+    };
+  }
+
+  const nextRound = maxRound + 1;
+  const now = new Date();
+  const deadlineAt = new Date(
+    now.getTime() + currentStage.durationMinutes * 60 * 1000
+  );
+
+  const stageStandings = computeStageStandings({
+    participants: participantsRaw,
+    nickByParticipantId,
+    stageMatches,
+    tiebreakerRules: tournament.tiebreakerRules,
+  });
+
+  const activeStandings = stageStandings.filter(
+    (s) => !disqualifiedIds.has(s.participantId)
+  );
+
+  const transitionToNextStage = async (): Promise<StageEngineResult> => {
+    const nextStage = stages[currentStageIdx + 1];
+    if (!nextStage) {
+      return {
+        ok: false,
+        stageFinished: true,
+        tournamentReadyToFinalize: true,
+        error:
+          "Todas as rodadas e fases foram concluÃ­das! O torneio estÃ¡ pronto para encerrar e premiar.",
+      };
+    }
+
+    const totalEligible = activeStandings.length;
+    const rawAdvance = currentStage.advanceCount ?? Math.min(8, totalEligible);
+    let qualifiedIds: string[];
+
+    if (
+      currentStage.advanceScope === "PER_GROUP" &&
+      currentStage.groupCount &&
+      currentStage.groupCount > 1
+    ) {
+      qualifiedIds = buildCrossGroupSeededList(
+        activeStandings,
+        currentStage.groupCount,
+        rawAdvance
+      );
+    } else {
+      const safeCount = Math.max(
+        2,
+        Math.min(rawAdvance, Math.max(2, totalEligible - 1))
+      );
+      qualifiedIds = activeStandings
+        .slice(0, Math.min(safeCount, totalEligible))
+        .map((r) => r.participantId);
+    }
+
+    const res = await startStageFirstRound({
+      tournamentId,
+      stage: nextStage,
+      orderedIds: qualifiedIds,
+    });
+
+    if (res.ok) {
+      return {
+        ...res,
+        advancedStage: true,
+        message: `Fase "${currentStage.name}" encerrada! ${res.message}`,
+      };
+    }
+    return res;
+  };
+
+  if (currentStage.format === "SWISS") {
+    const effectiveMaxRounds =
+      currentStage.maxRounds ??
+      computeRecommendedSwissRounds(activeStandings.length);
+
+    if (maxRound >= effectiveMaxRounds) {
+      return await transitionToNextStage();
+    }
+
+    const orderedIds = activeStandings.map((r) => r.participantId);
+    const pairs = buildSwissPairs(orderedIds, stageMatches);
+
+    await db.orm.public.Match.createAll(
+      pairs.map(([a, b]) => ({
+        tournamentId,
+        stageId: currentStage.id,
+        roundNumber: nextRound,
+        groupNumber: null,
+        bracketSide: "SWISS" as const,
+        participantAId: a,
+        participantBId: b,
+        scoreA: 0,
+        scoreB: 0,
+        winnerId: b === null ? a : null,
+        status: b === null ? ("BYE" as const) : ("SCHEDULED" as const),
+        resolution: b === null ? ("BYE" as const) : ("NORMAL" as const),
+        startsAt: now,
+        deadlineAt,
+      }))
+    );
+
+    return {
+      ok: true,
+      generatedRound: nextRound,
+      message: `Rodada ${nextRound} de ${effectiveMaxRounds} da fase "${currentStage.name}" gerada!`,
+    };
+  }
+
+  if (currentStage.format === "ROUND_ROBIN") {
+    if (currentStage.releaseAllRoundsAtOnce) {
+      return await transitionToNextStage();
+    }
+
+    const groupNumbers = [
+      ...new Set(stageMatches.map((m) => m.groupNumber)),
+    ].sort((a, b) => (a ?? 0) - (b ?? 0));
+
+    const toCreate: NewMatchInput[] = [];
+
+    for (const gNum of groupNumbers) {
+      const gMatches = stageMatches.filter((m) => m.groupNumber === gNum);
+      const gIds: string[] = [];
+      const seen = new Set<string>();
+      for (const m of gMatches.filter((x) => x.roundNumber === 1)) {
+        if (m.participantAId && !seen.has(m.participantAId)) {
+          seen.add(m.participantAId);
+          gIds.push(m.participantAId);
+        }
+        if (m.participantBId && !seen.has(m.participantBId)) {
+          seen.add(m.participantBId);
+          gIds.push(m.participantBId);
+        }
+      }
+
+      const schedule = buildRoundRobinSchedule(gIds);
+      const nextRoundPairs = schedule[nextRound - 1];
+      if (!nextRoundPairs) continue;
+
+      for (const [a, b] of nextRoundPairs) {
+        if (!a) continue;
+        const aDq = disqualifiedIds.has(a);
+        const bDq = b ? disqualifiedIds.has(b) : false;
+
+        if (b && (aDq || bDq)) {
+          if (aDq && bDq) continue;
+          const winnerId = aDq ? b : a;
+          toCreate.push({
+            tournamentId,
+            stageId: currentStage.id,
+            roundNumber: nextRound,
+            groupNumber: gNum,
+            bracketSide: "GROUP",
+            participantAId: a,
+            participantBId: b,
+            scoreA: 0,
+            scoreB: 0,
+            winnerId,
+            status: "BYE",
+            resolution: "DISQUALIFICATION",
+            startsAt: now,
+            deadlineAt,
+          });
+          continue;
+        }
+
+        toCreate.push({
+          tournamentId,
+          stageId: currentStage.id,
+          roundNumber: nextRound,
+          groupNumber: gNum,
+          bracketSide: "GROUP",
+          participantAId: a,
+          participantBId: b,
+          scoreA: 0,
+          scoreB: 0,
+          winnerId: b === null ? a : null,
+          status: b === null ? "BYE" : "SCHEDULED",
+          resolution: b === null ? "BYE" : "NORMAL",
+          startsAt: now,
+          deadlineAt,
+        });
+      }
+    }
+
+    if (toCreate.length === 0) {
+      return await transitionToNextStage();
+    }
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: nextRound,
+      message: `Rodada ${nextRound} da fase "${currentStage.name}" gerada!`,
+    };
+  }
+
+  if (currentStage.format === "SINGLE_ELIMINATION") {
+    const lastRoundMatches = stageMatches.filter(
+      (m) => m.roundNumber === maxRound
+    );
+    const winners = lastRoundMatches
+      .map((m) => m.winnerId)
+      .filter((id): id is string => id !== null && !disqualifiedIds.has(id));
+
+    if (winners.length <= 1) {
+      return await transitionToNextStage();
+    }
+
+    const toCreate: NewMatchInput[] = [];
+    for (let i = 0; i < winners.length; i += 2) {
+      const a = winners[i];
+      const b = winners[i + 1] ?? null;
+      toCreate.push({
+        tournamentId,
+        stageId: currentStage.id,
+        roundNumber: nextRound,
+        groupNumber: null,
+        bracketSide: "WINNERS",
+        participantAId: a,
+        participantBId: b,
+        scoreA: 0,
+        scoreB: 0,
+        winnerId: b === null ? a : null,
+        status: b === null ? "BYE" : "SCHEDULED",
+        resolution: b === null ? "BYE" : "NORMAL",
+        startsAt: now,
+        deadlineAt,
+      });
+    }
+
+    await db.orm.public.Match.createAll(toCreate);
+    return {
+      ok: true,
+      generatedRound: nextRound,
+      message: `Rodada ${nextRound} da fase "${currentStage.name}" gerada!`,
+    };
+  }
+
+  const isGroupedDoubleElim = currentStage.format === "DOUBLE_ELIM_GROUPS";
+  const groupKeys = isGroupedDoubleElim
+    ? [...new Set(stageMatches.map((m) => m.groupNumber))].sort(
+        (a, b) => (a ?? 0) - (b ?? 0)
+      )
+    : [null];
+
+  const stopAtSurvivors =
+    isGroupedDoubleElim &&
+    currentStage.advanceScope === "PER_GROUP" &&
+    currentStage.advanceCount
+      ? Math.max(1, currentStage.advanceCount)
+      : 1;
+
+  const toCreate: NewMatchInput[] = [];
+  for (const gKey of groupKeys) {
+    const gMatches = isGroupedDoubleElim
+      ? stageMatches.filter((m) => m.groupNumber === gKey)
+      : stageMatches;
+
+    const { matches } = buildNextDoubleElimMatches({
+      tournamentId,
+      stageId: currentStage.id,
+      nextRound,
+      groupNumber: gKey,
+      groupMatches: gMatches,
+      disqualifiedIds,
+      stopAtSurvivors,
+      now,
+      deadlineAt,
+    });
+
+    toCreate.push(...matches);
+  }
+
+  if (toCreate.length === 0) {
+    return await transitionToNextStage();
+  }
+
+  await db.orm.public.Match.createAll(toCreate);
+  return {
+    ok: true,
+    generatedRound: nextRound,
+    message: `Rodada ${nextRound} da fase "${currentStage.name}" gerada!`,
+  };
+}
+
+==================== FILE: src\lib\countries.ts ====================
+export const GLOBAL_COUNTRY_CODE = "GLOBAL";
+
+export interface CountryOption {
+  code: string;
+  name: string;
+  normalizedName: string;
+  isGlobal?: boolean;
+}
+
+const ISO_COUNTRY_CODES = [
+  "AD", "AE", "AF", "AG", "AL", "AM", "AO", "AR", "AT", "AU", "AZ",
+  "BA", "BB", "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BO", "BR", "BS", "BT", "BW", "BY", "BZ",
+  "CA", "CD", "CF", "CG", "CH", "CI", "CL", "CM", "CN", "CO", "CR", "CU", "CV", "CY", "CZ",
+  "DE", "DJ", "DK", "DM", "DO", "DZ",
+  "EC", "EE", "EG", "ER", "ES", "ET",
+  "FI", "FJ", "FM", "FR",
+  "GA", "GB", "GD", "GE", "GH", "GM", "GN", "GQ", "GR", "GT", "GW", "GY",
+  "HK", "HN", "HR", "HT", "HU",
+  "ID", "IE", "IL", "IN", "IQ", "IR", "IS", "IT",
+  "JM", "JO", "JP",
+  "KE", "KG", "KH", "KI", "KM", "KN", "KP", "KR", "KW", "KZ",
+  "LA", "LB", "LC", "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY",
+  "MA", "MC", "MD", "ME", "MG", "MH", "MK", "ML", "MM", "MN", "MO", "MR", "MT", "MU", "MV", "MW", "MX", "MY", "MZ",
+  "NA", "NE", "NG", "NI", "NL", "NO", "NP", "NR", "NZ",
+  "OM",
+  "PA", "PE", "PG", "PH", "PK", "PL", "PR", "PS", "PT", "PW", "PY",
+  "QA",
+  "RO", "RS", "RU", "RW",
+  "SA", "SB", "SC", "SD", "SE", "SG", "SI", "SK", "SL", "SM", "SN", "SO", "SR", "SS", "ST", "SV", "SY", "SZ",
+  "TD", "TG", "TH", "TJ", "TL", "TM", "TN", "TO", "TR", "TT", "TV", "TW", "TZ",
+  "UA", "UG", "US", "UY", "UZ",
+  "VA", "VC", "VE", "VN", "VU",
+  "WS",
+  "YE",
+  "ZA", "ZM", "ZW",
+] as const;
+
+const ISO_SET = new Set<string>(ISO_COUNTRY_CODES);
+
+function stripAccents(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function getRegionName(code: string): string {
+  try {
+    const display = new Intl.DisplayNames(["pt-BR"], { type: "region" });
+    return display.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+export const GLOBAL_COUNTRY_OPTION: CountryOption = {
+  code: GLOBAL_COUNTRY_CODE,
+  name: "Internacional / Global",
+  normalizedName: stripAccents("Internacional Global Mundo"),
+  isGlobal: true,
+};
+
+let cachedCountries: CountryOption[] | null = null;
+
+export function getCountryOptions(): CountryOption[] {
+  if (cachedCountries) return cachedCountries;
+
+  const list = ISO_COUNTRY_CODES.map((code) => {
+    const name = getRegionName(code);
+    return {
+      code,
+      name,
+      normalizedName: stripAccents(name),
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+
+  cachedCountries = [GLOBAL_COUNTRY_OPTION, ...list];
+  return cachedCountries;
+}
+
+export function normalizeCountryCode(
+  raw?: string | null
+): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+
+  const upper = raw.trim().toUpperCase();
+  if (upper === "") return null;
+  if (upper === GLOBAL_COUNTRY_CODE) return GLOBAL_COUNTRY_CODE;
+  if (ISO_SET.has(upper)) return upper;
+
+  return undefined;
+}
+
+export function isValidCountryInput(raw?: string | null): boolean {
+  if (raw === undefined || raw === null || raw.trim() === "") return true;
+  return normalizeCountryCode(raw) !== undefined;
+}
+
+export function getCountryInfo(code?: string | null): CountryOption | null {
+  if (!code) return null;
+  const upper = code.trim().toUpperCase();
+  if (!upper) return null;
+  if (upper === GLOBAL_COUNTRY_CODE) return GLOBAL_COUNTRY_OPTION;
+  if (!ISO_SET.has(upper)) return null;
+
+  const name = getRegionName(upper);
+  return {
+    code: upper,
+    name,
+    normalizedName: stripAccents(name),
+  };
+}
+
+export function searchCountries(query: string, limit = 8): CountryOption[] {
+  const q = stripAccents(query);
+  const all = getCountryOptions();
+  if (!q) {
+    const featured = ["GLOBAL", "BR", "PT", "AR", "US", "ES", "MX", "CL"];
+    return featured
+      .map((code) => all.find((c) => c.code === code))
+      .filter((c): c is CountryOption => Boolean(c));
+  }
+
+  return all
+    .filter(
+      (c) =>
+        c.normalizedName.includes(q) ||
+        c.code.toLowerCase().includes(q)
+    )
+    .sort((a, b) => {
+      const aStarts =
+        a.normalizedName.startsWith(q) || a.code.toLowerCase() === q ? 0 : 1;
+      const bStarts =
+        b.normalizedName.startsWith(q) || b.code.toLowerCase() === q ? 0 : 1;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+      return a.name.localeCompare(b.name, "pt-BR");
+    })
+    .slice(0, limit);
+}
+
+==================== FILE: src\lib\leagues.ts ====================
+import { db } from "@/prisma/db";
+
+const PLACEMENT_BONUS: Record<number, number> = {
+  1: 10,
+  2: 6,
+  3: 4,
+  4: 2,
+};
+
+const LEAGUE_AWARD_PRIORITY: Record<number, number> = {
+  1: 100,
+  2: 80,
+  3: 60,
+  4: 40,
+};
+
+export async function getLeagueAdminRole(
+  leagueId: string,
+  userId: string
+): Promise<"MASTER" | "ADMIN" | null> {
+  const row = await db.orm.public.LeagueAdmin
+    .where({ leagueId, userId })
+    .first();
+
+  if (!row) return null;
+  return row.role;
+}
+
+/**
+ * Grava o snapshot da posiÃ§Ã£o atual na liga (initialLeagueRank) nos participantes
+ * no momento em que o torneio comeÃ§a.
+ */
+export async function snapshotLeagueRanksForTournament(
+  tournamentId: string,
+  leagueId: string
+) {
+  const [standings, participants] = await Promise.all([
+    db.orm.public.LeagueStanding.where({ leagueId }).all(),
+    db.orm.public.Participant.where({ tournamentId }).all(),
+  ]);
+
+  const rankByPlayerId: Record<string, number> = {};
+  const rankByTeamId: Record<string, number> = {};
+
+  for (const st of standings) {
+    if (st.rank === null) continue;
+    if (st.playerId) rankByPlayerId[st.playerId] = st.rank;
+    if (st.teamId) rankByTeamId[st.teamId] = st.rank;
+  }
+
+  for (const p of participants) {
+    const rank = p.playerId
+      ? (rankByPlayerId[p.playerId] ?? null)
+      : p.teamId
+      ? (rankByTeamId[p.teamId] ?? null)
+      : null;
+
+    if (rank !== null) {
+      await db.orm.public.Participant
+        .where({ id: p.id })
+        .updateFirst({ initialLeagueRank: rank });
+    }
+  }
+}
+
+/**
+ * Recalcula todo o ranking agregado de uma Liga a partir dos torneios dela
+ * (mantendo dados 100% isolados de outras ligas).
+ */
+export async function recalculateLeagueStandings(leagueId: string) {
+  const tournamentsRaw = await db.orm.public.Tournament
+    .where({ leagueId })
+    .all();
+
+  const validTournaments = tournamentsRaw.filter(
+    (t) => !t.deletedAt && t.status !== "CANCELLED" && t.status !== "DRAFT"
+  );
+
+  await db.orm.public.LeagueStanding.where({ leagueId }).deleteAll();
+
+  if (validTournaments.length === 0) {
+    return { count: 0 };
+  }
+
+  const tournamentIds = validTournaments.map((t) => t.id);
+
+  const [participants, matches] = await Promise.all([
+    db.orm.public.Participant
+      .where((p) => p.tournamentId.in(tournamentIds))
+      .all(),
+    db.orm.public.Match
+      .where((m) => m.tournamentId.in(tournamentIds))
+      .all(),
+  ]);
+
+  const participantById: Record<string, (typeof participants)[number]> = {};
+  for (const p of participants) participantById[p.id] = p;
+
+  interface AccRow {
+    playerId: string | null;
+    teamId: string | null;
+    points: number;
+    wins: number;
+    losses: number;
+    draws: number;
+    tournaments: Set<string>;
+  }
+
+  const accByKey: Record<string, AccRow> = {};
+
+  function getOrCreate(playerId: string | null, teamId: string | null): AccRow | null {
+    const key = playerId ? `P:${playerId}` : teamId ? `T:${teamId}` : null;
+    if (!key) return null;
+
+    if (!accByKey[key]) {
+      accByKey[key] = {
+        playerId,
+        teamId,
+        points: 0,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        tournaments: new Set<string>(),
+      };
+    }
+    return accByKey[key];
+  }
+
+  // Contabiliza participaÃ§Ãµes e bÃ´nus de pÃ³dio de torneios encerrados
+  for (const p of participants) {
+    const row = getOrCreate(p.playerId, p.teamId);
+    if (!row) continue;
+    row.tournaments.add(p.tournamentId);
+
+    if (p.finalPlacement && PLACEMENT_BONUS[p.finalPlacement]) {
+      row.points += PLACEMENT_BONUS[p.finalPlacement];
+    }
+  }
+
+  // Contabiliza vitÃ³rias/derrotas de partidas concluÃ­das (3 pts por vitÃ³ria)
+  for (const m of matches) {
+    if (m.status !== "COMPLETED" || !m.winnerId) continue;
+    if (!m.participantAId || !m.participantBId) continue;
+
+    const pA = participantById[m.participantAId];
+    const pB = participantById[m.participantBId];
+    if (!pA || !pB) continue;
+
+    const rowA = getOrCreate(pA.playerId, pA.teamId);
+    const rowB = getOrCreate(pB.playerId, pB.teamId);
+    if (!rowA || !rowB) continue;
+
+    if (m.winnerId === pA.id) {
+      rowA.wins += 1;
+      rowA.points += 3;
+      rowB.losses += 1;
+    } else if (m.winnerId === pB.id) {
+      rowB.wins += 1;
+      rowB.points += 3;
+      rowA.losses += 1;
+    }
+  }
+
+  const sorted = Object.values(accByKey).sort(
+    (a, b) =>
+      b.points - a.points ||
+      b.wins - a.wins ||
+      a.losses - b.losses ||
+      b.tournaments.size - a.tournaments.size
+  );
+
+  if (sorted.length > 0) {
+    await db.orm.public.LeagueStanding.createAll(
+      sorted.map((item, idx) => ({
+        leagueId,
+        playerId: item.playerId,
+        teamId: item.teamId,
+        points: item.points,
+        wins: item.wins,
+        losses: item.losses,
+        draws: item.draws,
+        tournamentsPlayed: item.tournaments.size,
+        rank: idx + 1,
+      }))
+    );
+  }
+
+  return { count: sorted.length };
+}
+
+/**
+ * Emite as medalhas oficiais da liga (1Âº ao 4Âº lugar) com prioridade de Liga (100/80/60/40).
+ */
+export async function awardLeaguePodium(leagueId: string) {
+  await recalculateLeagueStandings(leagueId);
+
+  const standings = await db.orm.public.LeagueStanding
+    .where({ leagueId })
+    .all();
+
+  const top4 = standings
+    .filter((s) => s.rank !== null && s.rank <= 4)
+    .sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
+
+  await db.orm.public.Award.where({ leagueId }).deleteAll();
+
+  if (top4.length > 0) {
+    await db.orm.public.Award.createAll(
+      top4.map((s) => ({
+        playerId: s.playerId,
+        teamId: s.teamId,
+        tournamentId: null,
+        leagueId,
+        placement: s.rank!,
+        priority: LEAGUE_AWARD_PRIORITY[s.rank!] ?? 40,
+      }))
+    );
+  }
+
+  return { awardedCount: top4.length };
+}
+
+/**
+ * Garante automaticamente que os jogadores participantes de um torneio vinculado
+ * a uma liga estejam registrados como participantes comunitÃ¡rios dessa liga.
+ */
+export async function ensureLeagueMembersForPlayers(
+  leagueId: string | null | undefined,
+  playerIds: readonly string[],
+  viaTournament = true
+) {
+  if (!leagueId || playerIds.length === 0) return;
+
+  const uniqueIds = [...new Set(playerIds)];
+  const existing = await db.orm.public.LeagueMember
+    .where({ leagueId })
+    .all();
+
+  const existingByPlayer = new Map(existing.map((m) => [m.playerId, m]));
+
+  for (const playerId of uniqueIds) {
+    const found = existingByPlayer.get(playerId);
+    if (!found) {
+      await db.orm.public.LeagueMember.create({
+        leagueId,
+        playerId,
+        viaTournament,
+      });
+    } else if (viaTournament && !found.viaTournament) {
+      // Promove conexÃ£o manual para vÃ­nculo permanente de torneio
+      await db.orm.public.LeagueMember
+        .where({ id: found.id })
+        .updateFirst({ viaTournament: true });
+    }
+  }
+}
+
+==================== FILE: src\lib\match-timeouts.ts ====================
+import { db } from "@/prisma/db";
+import { computeFinalTournamentStandings } from "@/lib/bracket-engine";
+import {
+isEliminationStageFormat,
+recalculateTeamMatchFromSubMatches,
+} from "@/lib/squads";
+import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
+
+export interface TimeoutSweepResult {
+resolvedMatches: number;
+resolvedSubMatches: number;
+}
+
+/**
+* Resolve automaticamente confrontos cujo deadlineAt jÃ¡ expirou:
+* - 1 lado reportou â†’ valida o placar reportado como definitivo (NORMAL).
+* - 0 lados reportaram:
+*   - Grupos / Pontos Corridos / SuÃ­Ã§o â†’ anula o confronto (VOIDED, 0 pts).
+*   - EliminatÃ³rias â†’ aplica W.O. (TIMEOUT_WO, 2 pts) para quem tiver melhor desempenho no torneio.
+* - DISPUTED (placares divergentes) â†’ permanece aguardando decisÃ£o manual do admin.
+*/
+export async function resolveExpiredMatchesForTournament(
+    tournamentId: string,
+    actorUserId?: string | null
+): Promise<TimeoutSweepResult> {
+    const tournament = await db.orm.public.Tournament
+    .where({ id: tournamentId })
+    .first();
+
+    if (
+    !tournament ||
+    tournament.deletedAt ||
+    tournament.status !== "IN_PROGRESS"
+    ) {
+    return { resolvedMatches: 0, resolvedSubMatches: 0 };
+    }
+
+    const now = new Date();
+    const matchesRaw = await db.orm.public.Match
+    .where({ tournamentId })
+    .all();
+
+    const expiredMatches = matchesRaw.filter(
+    (m) =>
+    m.deadlineAt !== null &&
+    m.deadlineAt <= now &&
+    m.status !== "COMPLETED" &&
+    m.status !== "BYE" &&
+    m.status !== "DISPUTED" &&
+    m.participantAId !== null &&
+    m.participantBId !== null
+    );
+
+    if (expiredMatches.length === 0) {
+    return { resolvedMatches: 0, resolvedSubMatches: 0 };
+    }
+
+    const [stagesRaw, participantsRaw] = await Promise.all([
+    db.orm.public.TournamentStage.where({ tournamentId }).all(),
+    db.orm.public.Participant.where({ tournamentId }).all(),
+    ]);
+
+    const stageById = new Map(stagesRaw.map((s) => [s.id, s]));
+    const participantById = new Map(participantsRaw.map((p) => [p.id, p]));
+    const nickByParticipantId: Record<string, string> = {};
+    for (const p of participantsRaw) nickByParticipantId[p.id] = p.id;
+
+    // Ranking acumulado no torneio usado para desempate de W.O. em eliminatÃ³rias
+    const performanceRanking = computeFinalTournamentStandings({
+    stages: stagesRaw,
+    participants: participantsRaw,
+    nickByParticipantId,
+    allMatches: matchesRaw,
+    tiebreakerRules: tournament.tiebreakerRules,
+    });
+    const rankByParticipantId = new Map(
+    performanceRanking.map((r) => [r.participantId, r.rank])
+    );
+
+    const pickBetterPerformer = (idA: string, idB: string): string => {
+    const rankA = rankByParticipantId.get(idA) ?? 999999;
+    const rankB = rankByParticipantId.get(idB) ?? 999999;
+    if (rankA !== rankB) return rankA < rankB ? idA : idB;
+    const seedA = participantById.get(idA)?.seed ?? 999999;
+    const seedB = participantById.get(idB)?.seed ?? 999999;
+    return seedA <= seedB ? idA : idB;
+    };
+
+    const winsNeeded = Math.floor(tournament.bestOf / 2) + 1;
+    let resolvedMatches = 0;
+    let resolvedSubMatches = 0;
+
+    for (const m of expiredMatches) {
+    const stage = stageById.get(m.stageId);
+    const isElim = isEliminationStageFormat(stage?.format);
+    const pAId = m.participantAId!;
+    const pBId = m.participantBId!;
+
+    if (tournament.mode === "TEAM") {
+    const subMatches = await db.orm.public.SubMatch
+        .where({ matchId: m.id })
+        .all();
+
+    // Caso nenhuma mesa tenha sido criada antes do prazo acabar
+    if (subMatches.length === 0) {
+        if (isElim) {
+        const winnerId = pickBetterPerformer(pAId, pBId);
+        await db.orm.public.Match
+            .where({ id: m.id })
+            .updateFirst({
+            scoreA: 0,
+            scoreB: 0,
+            winnerId,
+            status: "COMPLETED",
+            resolution: "TIMEOUT_WO",
+            version: m.version + 1,
+            });
+        } else {
+        await db.orm.public.Match
+            .where({ id: m.id })
+            .updateFirst({
+            scoreA: 0,
+            scoreB: 0,
+            winnerId: null,
+            status: "COMPLETED",
+            resolution: "VOIDED",
+            version: m.version + 1,
+            });
+        }
+        resolvedMatches++;
+        await db.orm.public.AuditLog.create({
+        actorUserId: actorUserId ?? null,
+        entityType: "MATCH",
+        entityId: m.id,
+        action: "AUTO_RESOLVE_TIMEOUT",
+        payload: { mode: "TEAM", reason: "no_submatches", isElim },
+        });
+        continue;
+    }
+
+    let hasDisputedSubMatch = false;
+
+    for (const sm of subMatches) {
+        if (sm.status === "DISPUTED") {
+        hasDisputedSubMatch = true;
+        continue;
+        }
+        if (sm.status === "COMPLETED" || sm.status === "BYE") continue;
+
+        const aReported =
+        sm.reportedScoreAByA !== null && sm.reportedScoreBByA !== null;
+        const bReported =
+        sm.reportedScoreAByB !== null && sm.reportedScoreBByB !== null;
+
+        if (aReported && !bReported) {
+        const sA = sm.reportedScoreAByA!;
+        const sB = sm.reportedScoreBByA!;
+        await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+            scoreA: sA,
+            scoreB: sB,
+            winnerPlayerId: sA > sB ? sm.playerAId : sm.playerBId,
+            status: "COMPLETED",
+            resolution: "NORMAL",
+            version: sm.version + 1,
+            });
+        resolvedSubMatches++;
+        } else if (bReported && !aReported) {
+        const sA = sm.reportedScoreAByB!;
+        const sB = sm.reportedScoreBByB!;
+        await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+            scoreA: sA,
+            scoreB: sB,
+            winnerPlayerId: sA > sB ? sm.playerAId : sm.playerBId,
+            status: "COMPLETED",
+            resolution: "NORMAL",
+            version: sm.version + 1,
+            });
+        resolvedSubMatches++;
+        } else if (sm.playerAId && !sm.playerBId) {
+        await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+            scoreA: winsNeeded,
+            scoreB: 0,
+            winnerPlayerId: sm.playerAId,
+            status: "COMPLETED",
+            resolution: "TIMEOUT_WO",
+            version: sm.version + 1,
+            });
+        resolvedSubMatches++;
+        } else if (!sm.playerAId && sm.playerBId) {
+        await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+            scoreA: 0,
+            scoreB: winsNeeded,
+            winnerPlayerId: sm.playerBId,
+            status: "COMPLETED",
+            resolution: "TIMEOUT_WO",
+            version: sm.version + 1,
+            });
+        resolvedSubMatches++;
+        } else {
+        // Nenhum dos lados reportou nesta mesa â†’ anula a mesa
+        await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+            scoreA: 0,
+            scoreB: 0,
+            winnerPlayerId: null,
+            status: "COMPLETED",
+            resolution: "VOIDED",
+            version: sm.version + 1,
+            });
+        resolvedSubMatches++;
+        }
+    }
+
+    const recalc = await recalculateTeamMatchFromSubMatches(m.id, {
+        allowTiebreakerBoard: false,
+    });
+
+    // Em eliminatÃ³ria, se o prazo venceu empatado (e sem mesa em disputa), decide pelo melhor desempenho
+    if (
+        isElim &&
+        !hasDisputedSubMatch &&
+        recalc &&
+        recalc.winnerId === null
+    ) {
+        const winnerId = pickBetterPerformer(pAId, pBId);
+        await db.orm.public.Match
+        .where({ id: m.id })
+        .updateFirst({
+            winnerId,
+            status: "COMPLETED",
+            resolution: "TIMEOUT_WO",
+            version: m.version + 2,
+        });
+    }
+
+    resolvedMatches++;
+    await db.orm.public.AuditLog.create({
+        actorUserId: actorUserId ?? null,
+        entityType: "MATCH",
+        entityId: m.id,
+        action: "AUTO_RESOLVE_TIMEOUT",
+        payload: {
+        mode: "TEAM",
+        resolvedSubMatches,
+        isElim,
+        },
+    });
+    continue;
+    }
+
+    // MODO SOLO
+    const aReported =
+    m.reportedScoreAByA !== null && m.reportedScoreBByA !== null;
+    const bReported =
+    m.reportedScoreAByB !== null && m.reportedScoreBByB !== null;
+
+    if (aReported && !bReported) {
+    const sA = m.reportedScoreAByA!;
+    const sB = m.reportedScoreBByA!;
+    await db.orm.public.Match
+        .where({ id: m.id })
+        .updateFirst({
+        scoreA: sA,
+        scoreB: sB,
+        winnerId: sA > sB ? pAId : pBId,
+        status: "COMPLETED",
+        resolution: "NORMAL",
+        version: m.version + 1,
+        });
+    resolvedMatches++;
+    await db.orm.public.AuditLog.create({
+        actorUserId: actorUserId ?? null,
+        entityType: "MATCH",
+        entityId: m.id,
+        action: "AUTO_RESOLVE_TIMEOUT",
+        payload: { mode: "SOLO", reason: "single_report_side_a", scoreA: sA, scoreB: sB },
+    });
+    } else if (bReported && !aReported) {
+    const sA = m.reportedScoreAByB!;
+    const sB = m.reportedScoreBByB!;
+    await db.orm.public.Match
+        .where({ id: m.id })
+        .updateFirst({
+        scoreA: sA,
+        scoreB: sB,
+        winnerId: sA > sB ? pAId : pBId,
+        status: "COMPLETED",
+        resolution: "NORMAL",
+        version: m.version + 1,
+        });
+    resolvedMatches++;
+    await db.orm.public.AuditLog.create({
+        actorUserId: actorUserId ?? null,
+        entityType: "MATCH",
+        entityId: m.id,
+        action: "AUTO_RESOLVE_TIMEOUT",
+        payload: { mode: "SOLO", reason: "single_report_side_b", scoreA: sA, scoreB: sB },
+    });
+    } else if (!aReported && !bReported) {
+    if (isElim) {
+        const winnerId = pickBetterPerformer(pAId, pBId);
+        await db.orm.public.Match
+        .where({ id: m.id })
+        .updateFirst({
+            scoreA: 0,
+            scoreB: 0,
+            winnerId,
+            status: "COMPLETED",
+            resolution: "TIMEOUT_WO",
+            version: m.version + 1,
+        });
+        resolvedMatches++;
+        await db.orm.public.AuditLog.create({
+        actorUserId: actorUserId ?? null,
+        entityType: "MATCH",
+        entityId: m.id,
+        action: "AUTO_RESOLVE_TIMEOUT",
+        payload: { mode: "SOLO", reason: "elim_best_performer_wo", winnerId },
+        });
+    } else {
+        await db.orm.public.Match
+        .where({ id: m.id })
+        .updateFirst({
+            scoreA: 0,
+            scoreB: 0,
+            winnerId: null,
+            status: "COMPLETED",
+            resolution: "VOIDED",
+            version: m.version + 1,
+        });
+        resolvedMatches++;
+        await db.orm.public.AuditLog.create({
+        actorUserId: actorUserId ?? null,
+        entityType: "MATCH",
+        entityId: m.id,
+        action: "AUTO_RESOLVE_TIMEOUT",
+        payload: { mode: "SOLO", reason: "group_or_swiss_voided" },
+        });
+    }
+    }
+    }
+
+    if (resolvedMatches > 0) {
+    await tryAutoAdvanceTournament(tournamentId, actorUserId);
+    }
+
+    return { resolvedMatches, resolvedSubMatches };
+}
+
+==================== FILE: src\lib\show-six.ts ====================
+import { db } from "@/prisma/db";
+import { z } from "zod";
+import {
+  isSpeciesEligibleForFormat,
+  type BattleFormatCode,
+} from "./battle-formats";
+
+export const showSixSlotSchema = z.object({
+  slot: z.number().int().min(1).max(6),
+  speciesId: z.string().min(1),
+  isShadow: z.boolean().default(false),
+  fastMoveId: z.string().min(1),
+  chargedMove1Id: z.string().min(1),
+  chargedMove2Id: z.string().min(1).nullable().optional(),
+  // chargedMove3Id NÃƒO existe no input: Ã© 100% responsabilidade do servidor
+});
+
+export const showSixSubmissionSchema = z
+  .array(showSixSlotSchema)
+  .length(6, "O time Show 6 deve conter exatamente 6 PokÃ©mon.");
+
+export type ShowSixInput = z.infer<typeof showSixSubmissionSchema>;
+
+export interface ResolvedShowSixSlot {
+  slot: number;
+  speciesId: string;
+  isShadow: boolean;
+  fastMoveId: string;
+  chargedMove1Id: string;
+  chargedMove2Id: string | null;
+  chargedMove3Id: string | null;
+  movesetKey: string;
+}
+
+export interface ShowSixValidationOptions {
+  enforceSpeciesClause?: boolean;
+  allowMegas?: boolean;
+  maxMegasPerTeam?: number;
+  battleFormat?: BattleFormatCode;
+  allowedTags?: readonly string[];
+  bannedTags?: readonly string[];
+}
+
+export function getAllowedChargedMoves(
+  baseChargedMoveIds: readonly string[],
+  shadowEligible: boolean,
+  isShadow: boolean,
+  isMega: boolean
+): Set<string> {
+  const allowed = new Set(baseChargedMoveIds);
+
+  if (!isMega && shadowEligible) {
+    if (isShadow) {
+      allowed.add("FRUSTRATION");
+      allowed.delete("RETURN");
+    } else {
+      // Regra silenciosa de purificado: libera Return sem exibir flag na UI
+      allowed.add("RETURN");
+      allowed.delete("FRUSTRATION");
+    }
+  }
+
+  return allowed;
+}
+
+export function buildMovesetKey(
+  fastMoveId: string,
+  chargedMove1Id: string,
+  chargedMove2Id?: string | null,
+  chargedMove3Id?: string | null
+): string {
+  const charged = [chargedMove1Id, chargedMove2Id]
+    .filter((m): m is string => Boolean(m))
+    .sort();
+
+  const base = `${fastMoveId}|${charged.join("+")}`;
+  return chargedMove3Id ? `${base}|MEGA:${chargedMove3Id}` : base;
+}
+
+export async function validateShowSixTeam(
+  rawInput: unknown,
+  options: ShowSixValidationOptions = {},
+  battleFormat?: BattleFormatCode,
+  allowedTags?: readonly string[],
+  bannedTags?: readonly string[]
+) {
+  const {
+    enforceSpeciesClause = true,
+    allowMegas = false,
+    maxMegasPerTeam = 0,
+  } = options;
+
+  const parsed = showSixSubmissionSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      errors: parsed.error.issues.map((i) => i.message),
+    };
+  }
+
+  const team = parsed.data;
+  const errors: string[] = [];
+
+  const slots = new Set(team.map((p) => p.slot));
+  if (slots.size !== 6) {
+    errors.push("Os slots devem ser numerados de 1 a 6 sem duplicidade.");
+  }
+
+  const speciesIds = [...new Set(team.map((p) => p.speciesId))];
+  const speciesList = await db.orm.public.PokemonSpecies
+    .where((s) => s.id.in(speciesIds))
+    .where({ isActive: true })
+    .all();
+
+  const speciesMap = new Map(speciesList.map((s) => [s.id, s]));
+  const seenDexNumbers = new Set<number>();
+  const resolved: ResolvedShowSixSlot[] = [];
+  let megaCount = 0;
+
+  for (const entry of team) {
+    const species = speciesMap.get(entry.speciesId);
+    if (!species) {
+      errors.push(`Slot ${entry.slot}: PokÃ©mon "${entry.speciesId}" invÃ¡lido.`);
+      continue;
+    }
+
+    if (
+      options.battleFormat &&
+      !isSpeciesEligibleForFormat(
+        {
+          types: species.types,
+          tags: species.tags,
+          isMega: species.isMega,
+        },
+        options.battleFormat,
+        options.allowedTags ?? [],
+        options.bannedTags ?? []
+      )
+    ) {
+      errors.push(
+        `Slot ${entry.slot}: ${species.name} nÃ£o Ã© permitido nas regras do meta selecionado.`
+      );
+      continue;
+    }
+
+    if (enforceSpeciesClause) {
+      if (seenDexNumbers.has(species.dex)) {
+        errors.push(
+          `Slot ${entry.slot}: ${species.name} repete espÃ©cie jÃ¡ escolhida.`
+        );
+      }
+      seenDexNumbers.add(species.dex);
+    }
+
+    if (species.isMega) {
+      megaCount++;
+      if (!allowMegas) {
+        errors.push(
+          `Slot ${entry.slot}: ${species.name} nÃ£o Ã© permitido (Megas desativadas neste torneio).`
+        );
+      }
+      if (entry.isShadow) {
+        errors.push(
+          `Slot ${entry.slot}: PokÃ©mon MegaevoluÃ­dos nÃ£o podem ser Shadow.`
+        );
+      }
+    } else if (entry.isShadow && !species.shadowEligible) {
+      errors.push(
+        `Slot ${entry.slot}: ${species.name} nÃ£o possui forma Shadow liberada.`
+      );
+    }
+
+    if (!species.fastMoveIds.includes(entry.fastMoveId)) {
+      errors.push(
+        `Slot ${entry.slot}: Fast Move "${entry.fastMoveId}" invÃ¡lido para ${species.name}.`
+      );
+    }
+
+    const allowedCharged = getAllowedChargedMoves(
+      species.chargedMoveIds,
+      species.shadowEligible,
+      entry.isShadow,
+      species.isMega
+    );
+
+    if (!allowedCharged.has(entry.chargedMove1Id)) {
+      errors.push(
+        `Slot ${entry.slot}: Charged Move 1 "${entry.chargedMove1Id}" invÃ¡lido para ${species.name}.`
+      );
+    }
+
+    const chargedMove2Id = entry.chargedMove2Id ?? null;
+    if (chargedMove2Id) {
+      if (chargedMove2Id === entry.chargedMove1Id) {
+        errors.push(
+          `Slot ${entry.slot}: os dois golpes carregados nÃ£o podem ser iguais.`
+        );
+      } else if (!allowedCharged.has(chargedMove2Id)) {
+        errors.push(
+          `Slot ${entry.slot}: Charged Move 2 "${chargedMove2Id}" invÃ¡lido para ${species.name}.`
+        );
+      }
+    }
+
+    // 3Âº golpe atribuÃ­do 100% pelo servidor quando for Mega
+    const chargedMove3Id = species.isMega ? (species.megaChargedMoveId ?? null) : null;
+
+    resolved.push({
+      slot: entry.slot,
+      speciesId: entry.speciesId,
+      isShadow: species.isMega ? false : entry.isShadow,
+      fastMoveId: entry.fastMoveId,
+      chargedMove1Id: entry.chargedMove1Id,
+      chargedMove2Id,
+      chargedMove3Id,
+      movesetKey: buildMovesetKey(
+        entry.fastMoveId,
+        entry.chargedMove1Id,
+        chargedMove2Id,
+        chargedMove3Id
+      ),
+    });
+  }
+
+  if (allowMegas && megaCount > maxMegasPerTeam) {
+    errors.push(
+      `Limite de MegaevoluÃ§Ãµes excedido: mÃ¡ximo permitido Ã© ${maxMegasPerTeam} por time.`
+    );
+  }
+
+  if (errors.length > 0) {
+    return { ok: false as const, errors };
+  }
+
+  return { ok: true as const, data: resolved };
+}
+
+==================== FILE: src\lib\squads.ts ====================
+import { db } from "@/prisma/db";
+
+export interface SquadMembership {
+  id: string;
+  role: "MASTER" | "ADMIN" | "MEMBER";
+  isCaptain: boolean;
+}
+
+export async function getSquadMembership(
+  teamId: string,
+  playerId: string
+): Promise<SquadMembership | null> {
+  const row = await db.orm.public.TeamMember
+    .where({ teamId, playerId, status: "ACCEPTED" })
+    .first();
+
+  if (!row) return null;
+  return {
+    id: row.id,
+    role: row.role,
+    isCaptain: row.isCaptain,
+  };
+}
+
+/** Pode administrar o esquadrÃ£o no Modo OrganizaÃ§Ã£o (convidar, remover membros, etc.) */
+export function isSquadAdmin(m: SquadMembership | null): boolean {
+  return Boolean(m && (m.role === "MASTER" || m.role === "ADMIN"));
+}
+
+/** Pode inscrever o esquadrÃ£o em torneios e escalar mesas */
+export function canManageSquadCompetition(m: SquadMembership | null): boolean {
+  return Boolean(
+    m && (m.isCaptain || m.role === "MASTER" || m.role === "ADMIN")
+  );
+}
+
+export function isEliminationStageFormat(format: string | null | undefined): boolean {
+  return (
+    format === "SINGLE_ELIMINATION" ||
+    format === "DOUBLE_ELIMINATION" ||
+    format === "DOUBLE_ELIM_GROUPS"
+  );
+}
+
+/**
+ * Recalcula o placar do confronto de esquadrÃµes (Match) somando CADA BATALHA vencida nas mesas.
+ * - Ex.: Mesa 1 (2Ã—1) + Mesa 2 (1Ã—2) = placar total 3Ã—3.
+ * - Se terminar empatado:
+ *   - Em Grupos / Pontos Corridos / SuÃ­Ã§o: encerra como empate (winnerId = null, 1 pt).
+ *   - Em EliminatÃ³rias: abre automaticamente uma nova mesa de desempate se ambos os elencos
+ *     ainda tiverem pelo menos 1 jogador que nÃ£o atuou neste confronto.
+ */
+export async function recalculateTeamMatchFromSubMatches(
+  matchId: string,
+  options?: { allowTiebreakerBoard?: boolean }
+) {
+  const allowTiebreakerBoard = options?.allowTiebreakerBoard ?? true;
+
+  const match = await db.orm.public.Match.where({ id: matchId }).first();
+  if (!match || !match.participantAId || !match.participantBId) return null;
+
+  const [tournament, stage, subMatches, rosterA, rosterB] = await Promise.all([
+    db.orm.public.Tournament.where({ id: match.tournamentId }).first(),
+    db.orm.public.TournamentStage.where({ id: match.stageId }).first(),
+    db.orm.public.SubMatch.where({ matchId }).all(),
+    db.orm.public.TournamentRoster
+      .where({ participantId: match.participantAId })
+      .all(),
+    db.orm.public.TournamentRoster
+      .where({ participantId: match.participantBId })
+      .all(),
+  ]);
+
+  if (subMatches.length === 0) return null;
+
+  let totalBattlesA = 0;
+  let totalBattlesB = 0;
+  let completedCount = 0;
+  let hasDisputed = false;
+  let allVoided = true;
+
+  for (const sm of subMatches) {
+    if (sm.status === "DISPUTED") hasDisputed = true;
+
+    if (sm.status === "COMPLETED" || sm.status === "BYE") {
+      completedCount++;
+      if (sm.resolution !== "VOIDED") {
+        allVoided = false;
+        totalBattlesA += sm.scoreA;
+        totalBattlesB += sm.scoreB;
+      }
+    } else {
+      allVoided = false;
+    }
+  }
+
+  const expectedBoards = Math.max(
+    tournament?.teamMatchSize ?? subMatches.length,
+    subMatches.length
+  );
+  const allFinished = expectedBoards > 0 && completedCount >= expectedBoards;
+
+  let nextStatus: "SCHEDULED" | "IN_PROGRESS" | "DISPUTED" | "COMPLETED" =
+    completedCount > 0 ? "IN_PROGRESS" : "SCHEDULED";
+  let nextResolution: "NORMAL" | "BYE" | "DISQUALIFICATION" | "VOIDED" | "TIMEOUT_WO" =
+    "NORMAL";
+  let winnerId: string | null = null;
+  let tiebreakerBoardCreated = false;
+  let nextDeadlineAt = match.deadlineAt;
+
+  if (hasDisputed) {
+    nextStatus = "DISPUTED";
+  } else if (allFinished) {
+    if (allVoided && totalBattlesA === 0 && totalBattlesB === 0) {
+      nextStatus = "COMPLETED";
+      nextResolution = "VOIDED";
+      winnerId = null;
+    } else if (totalBattlesA > totalBattlesB) {
+      winnerId = match.participantAId;
+      nextStatus = "COMPLETED";
+    } else if (totalBattlesB > totalBattlesA) {
+      winnerId = match.participantBId;
+      nextStatus = "COMPLETED";
+    } else {
+      // EMPATE NO TOTAL DE BATALHAS
+      const isElim = isEliminationStageFormat(stage?.format);
+
+      if (!isElim) {
+        // Grupos / Pontos Corridos / SuÃ­Ã§o: permanece empatado (1 pt cada)
+        winnerId = null;
+        nextStatus = "COMPLETED";
+        nextResolution = "NORMAL";
+      } else if (allowTiebreakerBoard && tournament) {
+        // Fase eliminatÃ³ria: libera nova mesa se ambos os lados tiverem jogadores ainda nÃ£o utilizados
+        const usedA = new Set(
+          subMatches
+            .map((sm) => sm.playerAId)
+            .filter((id): id is string => Boolean(id))
+        );
+        const usedB = new Set(
+          subMatches
+            .map((sm) => sm.playerBId)
+            .filter((id): id is string => Boolean(id))
+        );
+
+        const unusedA = rosterA.filter((r) => !usedA.has(r.playerId));
+        const unusedB = rosterB.filter((r) => !usedB.has(r.playerId));
+
+        if (unusedA.length > 0 && unusedB.length > 0) {
+          const maxBoardNum = Math.max(...subMatches.map((sm) => sm.boardNumber));
+          const nextBoardNumber = maxBoardNum + 1;
+
+          await db.orm.public.SubMatch.create({
+            matchId: match.id,
+            boardNumber: nextBoardNumber,
+            battleFormat: tournament.battleFormat,
+            playerAId: null,
+            playerBId: null,
+            status: "SCHEDULED",
+            resolution: "NORMAL",
+          });
+
+          tiebreakerBoardCreated = true;
+          nextStatus = "IN_PROGRESS";
+          winnerId = null;
+
+          // Garante janela mÃ­nima para jogar a mesa de desempate caso o prazo esteja quase vencendo
+          const now = Date.now();
+          const minExtraMs = Math.min(stage?.durationMinutes ?? 60, 60) * 60 * 1000;
+          if (!nextDeadlineAt || nextDeadlineAt.getTime() - now < 15 * 60 * 1000) {
+            nextDeadlineAt = new Date(now + Math.max(minExtraMs, 20 * 60 * 1000));
+          }
+        } else {
+          // Sem reservas disponÃ­veis em pelo menos um esquadrÃ£o â†’ encaminha para admin
+          nextStatus = "DISPUTED";
+          winnerId = null;
+        }
+      } else {
+        // Sem abertura de mesa extra (ex.: durante expiraÃ§Ã£o de prazo)
+        nextStatus = "DISPUTED";
+        winnerId = null;
+      }
+    }
+  }
+
+  await db.orm.public.Match
+    .where({ id: match.id })
+    .updateFirst({
+      scoreA: totalBattlesA,
+      scoreB: totalBattlesB,
+      winnerId,
+      status: nextStatus,
+      resolution: nextResolution,
+      deadlineAt: nextDeadlineAt,
+      version: match.version + 1,
+    });
+
+  return {
+    scoreA: totalBattlesA,
+    scoreB: totalBattlesB,
+    winnerId,
+    status: nextStatus,
+    resolution: nextResolution,
+    tiebreakerBoardCreated,
+  };
+}
+
+==================== FILE: src\lib\squad-stats.ts ====================
+import type { BestAwardBadge } from "@/lib/awards-constants";
+
+export interface IndividualPlayerStatRow {
+  rank: number;
+  playerId: string;
+  displayNick: string;
+  countryCode: string | null;
+  bestAward: BestAwardBadge | null;
+  teamId: string | null;
+  teamTag: string | null;
+  teamName: string | null;
+  matchesPlayed: number;
+  matchWins: number;
+  matchLosses: number;
+  battleWins: number;
+  battleLosses: number;
+  battleDiff: number;
+  winRate: number;
+}
+
+interface RosterInput {
+  participantId: string;
+  playerId: string;
+}
+
+interface ParticipantTeamInput {
+  id: string;
+  teamId: string | null;
+}
+
+interface SubMatchStatInput {
+  playerAId: string | null;
+  playerBId: string | null;
+  scoreA: number;
+  scoreB: number;
+  winnerPlayerId: string | null;
+  status: string;
+  resolution?: string | null;
+}
+
+interface PlayerMetaInput {
+  id: string;
+  displayNick: string;
+  countryCode: string | null;
+}
+
+interface TeamMetaInput {
+  id: string;
+  tag: string;
+  name: string;
+}
+
+/**
+ * Calcula o ranking individual de jogadores em um torneio de EsquadrÃµes,
+ * separando vitÃ³rias em mesas (confrontos individuais) e vitÃ³rias em batalhas (placares somados).
+ */
+export function computeSquadIndividualRanking(params: {
+  participants: readonly ParticipantTeamInput[];
+  rosters: readonly RosterInput[];
+  subMatches: readonly SubMatchStatInput[];
+  playerById: Record<string, PlayerMetaInput>;
+  teamById: Record<string, TeamMetaInput>;
+  bestAwardByPlayerId: Record<string, BestAwardBadge>;
+}): IndividualPlayerStatRow[] {
+  const {
+    participants,
+    rosters,
+    subMatches,
+    playerById,
+    teamById,
+    bestAwardByPlayerId,
+  } = params;
+
+  const teamIdByParticipantId = new Map<string, string | null>();
+  for (const p of participants) {
+    teamIdByParticipantId.set(p.id, p.teamId);
+  }
+
+  const teamIdByPlayerId = new Map<string, string | null>();
+  for (const r of rosters) {
+    teamIdByPlayerId.set(
+      r.playerId,
+      teamIdByParticipantId.get(r.participantId) ?? null
+    );
+  }
+
+  const statsMap = new Map<
+    string,
+    {
+      playerId: string;
+      matchesPlayed: number;
+      matchWins: number;
+      matchLosses: number;
+      battleWins: number;
+      battleLosses: number;
+    }
+  >();
+
+  const ensurePlayer = (playerId: string) => {
+    let row = statsMap.get(playerId);
+    if (!row) {
+      row = {
+        playerId,
+        matchesPlayed: 0,
+        matchWins: 0,
+        matchLosses: 0,
+        battleWins: 0,
+        battleLosses: 0,
+      };
+      statsMap.set(playerId, row);
+    }
+    return row;
+  };
+
+  // Garante que todos os inscritos no elenco apareÃ§am na tabela (mesmo reservas com 0 jogos)
+  for (const r of rosters) {
+    ensurePlayer(r.playerId);
+  }
+
+  for (const sm of subMatches) {
+    if (sm.status !== "COMPLETED") continue;
+    if (sm.resolution === "VOIDED") continue;
+
+    if (sm.playerAId) {
+      const stA = ensurePlayer(sm.playerAId);
+      stA.matchesPlayed += 1;
+      stA.battleWins += sm.scoreA;
+      stA.battleLosses += sm.scoreB;
+      if (sm.winnerPlayerId === sm.playerAId) {
+        stA.matchWins += 1;
+      } else if (sm.winnerPlayerId) {
+        stA.matchLosses += 1;
+      }
+    }
+
+    if (sm.playerBId) {
+      const stB = ensurePlayer(sm.playerBId);
+      stB.matchesPlayed += 1;
+      stB.battleWins += sm.scoreB;
+      stB.battleLosses += sm.scoreA;
+      if (sm.winnerPlayerId === sm.playerBId) {
+        stB.matchWins += 1;
+      } else if (sm.winnerPlayerId) {
+        stB.matchLosses += 1;
+      }
+    }
+  }
+
+  const rows: IndividualPlayerStatRow[] = [];
+
+  for (const st of statsMap.values()) {
+    const pl = playerById[st.playerId];
+    const teamId = teamIdByPlayerId.get(st.playerId) ?? null;
+    const team = teamId ? teamById[teamId] : null;
+    const battleDiff = st.battleWins - st.battleLosses;
+    const winRate =
+      st.matchesPlayed > 0
+        ? Number(((st.matchWins / st.matchesPlayed) * 100).toFixed(1))
+        : 0;
+
+    rows.push({
+      rank: 0,
+      playerId: st.playerId,
+      displayNick: pl?.displayNick ?? "Treinador",
+      countryCode: pl?.countryCode ?? null,
+      bestAward: bestAwardByPlayerId[st.playerId] ?? null,
+      teamId,
+      teamTag: team?.tag ?? null,
+      teamName: team?.name ?? null,
+      matchesPlayed: st.matchesPlayed,
+      matchWins: st.matchWins,
+      matchLosses: st.matchLosses,
+      battleWins: st.battleWins,
+      battleLosses: st.battleLosses,
+      battleDiff,
+      winRate,
+    });
+  }
+
+  rows.sort((a, b) => {
+    if (b.matchWins !== a.matchWins) return b.matchWins - a.matchWins;
+    if (b.battleWins !== a.battleWins) return b.battleWins - a.battleWins;
+    if (b.battleDiff !== a.battleDiff) return b.battleDiff - a.battleDiff;
+    if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+    if (b.matchesPlayed !== a.matchesPlayed) {
+      return b.matchesPlayed - a.matchesPlayed;
+    }
+    return a.displayNick.localeCompare(b.displayNick, "pt-BR");
+  });
+
+  rows.forEach((r, idx) => {
+    r.rank = idx + 1;
+  });
+
+  return rows;
+}
+
+==================== FILE: src\lib\teams.ts ====================
+import { db } from "@/prisma/db";
+import type { ResolvedShowSixSlot } from "@/lib/show-six";
+
+export interface TeamLockInfo {
+  isLocked: boolean;
+  lockedByTournaments: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    status: string;
+  }>;
+  openEntriesToSync: Array<{
+    entryId: string;
+    tournamentId: string;
+    tournamentName: string;
+    allowMegas: boolean;
+    maxMegasPerTeam: number;
+  }>;
+}
+
+export async function getSavedTeamLockInfo(
+  savedShowSixId: string
+): Promise<TeamLockInfo> {
+  const entries = await db.orm.public.ShowSixEntry
+    .where({ savedShowSixId })
+    .all();
+
+  if (entries.length === 0) {
+    return {
+      isLocked: false,
+      lockedByTournaments: [],
+      openEntriesToSync: [],
+    };
+  }
+
+  const tournamentIds = [...new Set(entries.map((e) => e.tournamentId))];
+  const tournaments = await db.orm.public.Tournament
+    .where((t) => t.id.in(tournamentIds))
+    .all();
+
+  const tournamentMap = new Map(tournaments.map((t) => [t.id, t]));
+
+  const lockedByMap = new Map<
+    string,
+    { id: string; name: string; slug: string; status: string }
+  >();
+  const openEntriesToSync: TeamLockInfo["openEntriesToSync"] = [];
+
+  for (const entry of entries) {
+    const t = tournamentMap.get(entry.tournamentId);
+    if (!t || t.deletedAt) continue;
+
+    // Torneio encerrado ou cancelado nunca trava o time salvo (histÃ³rico fica preservado no snapshot)
+    if (t.status === "COMPLETED" || t.status === "CANCELLED") {
+      continue;
+    }
+
+    const isFixedAndActive =
+      t.status === "IN_PROGRESS" && t.showSixLockPolicy === "FIXED_TOURNAMENT";
+    const isExplicitlyLocked = entry.lockedAt !== null;
+
+    if (isFixedAndActive || isExplicitlyLocked) {
+      lockedByMap.set(t.id, {
+        id: t.id,
+        name: t.name,
+        slug: t.slug,
+        status: t.status,
+      });
+    } else if (t.status === "DRAFT" || t.status === "REGISTRATION_OPEN") {
+      openEntriesToSync.push({
+        entryId: entry.id,
+        tournamentId: t.id,
+        tournamentName: t.name,
+        allowMegas: t.allowMegas,
+        maxMegasPerTeam: t.maxMegasPerTeam,
+      });
+    }
+  }
+
+  const lockedByTournaments = Array.from(lockedByMap.values());
+
+  return {
+    isLocked: lockedByTournaments.length > 0,
+    lockedByTournaments,
+    openEntriesToSync,
+  };
+}
+
+/**
+ * Replica os 6 PokÃ©mon validados para um ShowSixEntry de torneio ainda aberto.
+ */
+export async function replaceShowSixEntryPokemon(
+  showSixEntryId: string,
+  slots: ResolvedShowSixSlot[]
+) {
+  await db.orm.public.ShowSixPokemon.where({ showSixEntryId }).deleteAll();
+
+  await db.orm.public.ShowSixPokemon.createAll(
+    slots.map((s) => ({
+      showSixEntryId,
+      slot: s.slot,
+      speciesId: s.speciesId,
+      isShadow: s.isShadow,
+      fastMoveId: s.fastMoveId,
+      chargedMove1Id: s.chargedMove1Id,
+      chargedMove2Id: s.chargedMove2Id,
+      chargedMove3Id: s.chargedMove3Id,
+      movesetKey: s.movesetKey,
+    }))
+  );
+}
+
+==================== FILE: src\lib\tournament-constants.ts ====================
+export {
+  BATTLE_FORMATS,
+  BATTLE_FORMAT_LABELS,
+  BATTLE_FORMAT_META,
+  getBattleFormatBadgeClass,
+  type BattleFormatCode,
+} from "./battle-formats";
+
+export const STAGE_FORMAT_LABELS: Record<string, string> = {
+  SWISS: "Sistema SuÃ­Ã§o",
+  SINGLE_ELIMINATION: "EliminaÃ§Ã£o Simples (Mata-Mata)",
+  DOUBLE_ELIMINATION: "Dupla EliminaÃ§Ã£o (Mata-Mata)",
+  ROUND_ROBIN: "Grupos / Todos contra Todos",
+  DOUBLE_ELIM_GROUPS: "Grupos Dupla EliminaÃ§Ã£o (Play! PokÃ©mon)",
+};
+
+export const TOURNAMENT_STATUS_LABELS: Record<string, string> = {
+  DRAFT: "Rascunho",
+  REGISTRATION_OPEN: "InscriÃ§Ãµes Abertas",
+  IN_PROGRESS: "Em Andamento",
+  COMPLETED: "Encerrado",
+  CANCELLED: "Cancelado",
+};
+
+export const START_MODE_LABELS: Record<string, string> = {
+  MANUAL: "InÃ­cio Manual (pelo Admin)",
+  AUTOMATIC: "InÃ­cio AutomÃ¡tico (agendado)",
+};
+
+export const ADVANCE_SCOPE_LABELS: Record<string, string> = {
+  OVERALL: "na classificaÃ§Ã£o geral",
+  PER_GROUP: "por grupo",
+};
+
+export const TIME_SCOPE_LABELS: Record<string, string> = {
+  PER_ROUND: "por rodada",
+  PER_STAGE: "para a fase inteira",
+};
+
+export const TIEBREAKER_LABELS: Record<string, { label: string; desc: string }> = {
+  HEAD_TO_HEAD: {
+    label: "Confronto Direto",
+    desc: "Quem venceu o duelo direto entre os empatados.",
+  },
+  SONNEBORN_BERGER: {
+    label: "ForÃ§a de VitÃ³rias (Sonneborn-Berger)",
+    desc: "Premia quem venceu os jogadores mais bem colocados do torneio.",
+  },
+  OWP: {
+    label: "OWP (ForÃ§a dos AdversÃ¡rios)",
+    desc: "MÃ©dia de aproveitamento de todos os adversÃ¡rios enfrentados.",
+  },
+  LEAGUE_UPSET_SCORE: {
+    label: "VitÃ³ria sobre Tops da Liga",
+    desc: "BÃ´nus de probabilidade por vencer jogadores do Top 10 da liga.",
+  },
+  GAME_DIFF: {
+    label: "Saldo de Partidas",
+    desc: "DiferenÃ§a entre batalhas vencidas e perdidas na MD3/MD5.",
+  },
+  LEAGUE_RANK: {
+    label: "Ranking Atual da Liga",
+    desc: "Melhor posiÃ§Ã£o prÃ©via na tabela da liga.",
+  },
+};
+
+export function formatDurationMinutes(minutes: number): string {
+  if (minutes >= 1440 && minutes % 1440 === 0) {
+    const days = minutes / 1440;
+    return days === 1 ? "1 dia" : `${days} dias`;
+  }
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return hours === 1 ? "1 hora" : `${hours} horas`;
+  }
+  return `${minutes} min`;
+}
+
+export function slugifyName(raw: string): string {
+  const base = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+
+  const suffix = Math.random().toString(36).slice(2, 6);
+  return `${base || "torneio"}-${suffix}`;
+}
+
+export const BEST_OF_OPTIONS = [
+  { value: 1, label: "1 batalha (Jogo Ãºnico)", shortLabel: "Bo1" },
+  { value: 3, label: "Melhor de 3 (Bo3)", shortLabel: "Bo3" },
+  { value: 5, label: "Melhor de 5 (Bo5)", shortLabel: "Bo5" },
+] as const;
+
+export function formatBestOfLabel(bestOf: number): string {
+  const found = BEST_OF_OPTIONS.find((o) => o.value === bestOf);
+  if (found) return found.label;
+  return bestOf <= 1 ? "1 batalha (Jogo Ãºnico)" : `Melhor de ${bestOf} (Bo${bestOf})`;
+}
+
+export function formatBestOfShort(bestOf: number): string {
+  return bestOf <= 1 ? "Bo1" : `Bo${bestOf}`;
+}
+
+export interface TiebreakerMeta {
+  code: string;
+  label: string;
+  description: string;
+  requiresLeague?: boolean;
+}
+
+export const TIEBREAKER_CATALOG: readonly TiebreakerMeta[] = [
+  {
+    code: "HEAD_TO_HEAD",
+    label: "Confronto Direto",
+    description: "Quem venceu o duelo direto entre os empatados.",
+  },
+  {
+    code: "SONNEBORN_BERGER",
+    label: "ForÃ§a de VitÃ³rias (Sonneborn-Berger)",
+    description: "Premia quem venceu os participantes mais bem colocados no torneio.",
+  },
+  {
+    code: "OWP",
+    label: "ForÃ§a dos AdversÃ¡rios (OWP)",
+    description: "MÃ©dia de aproveitamento de todos os adversÃ¡rios enfrentados.",
+  },
+  {
+    code: "GAME_DIFF",
+    label: "Saldo de Batalhas",
+    description: "DiferenÃ§a entre batalhas vencidas e perdidas na sÃ©rie (Bo3/Bo5).",
+  },
+  {
+    code: "LEAGUE_RANK",
+    label: "Ranking da Liga",
+    description: "Melhor posiÃ§Ã£o prÃ©via na tabela geral da liga vinculada.",
+    requiresLeague: true,
+  },
+];
+
+export const DEFAULT_TIEBREAKERS: string[] = [
+  "HEAD_TO_HEAD",
+  "SONNEBORN_BERGER",
+  "OWP",
+  "GAME_DIFF",
+];
+
+export function getDefaultTiebreakers(hasLeague: boolean): string[] {
+  return hasLeague
+    ? [...DEFAULT_TIEBREAKERS, "LEAGUE_RANK"]
+    : [...DEFAULT_TIEBREAKERS];
+}
+
+export function getAvailableTiebreakers(hasLeague: boolean): TiebreakerMeta[] {
+  return TIEBREAKER_CATALOG.filter((tb) => !tb.requiresLeague || hasLeague);
+}
+
+export type StageFormatCode =
+  | "SWISS"
+  | "ROUND_ROBIN"
+  | "DOUBLE_ELIM_GROUPS"
+  | "SINGLE_ELIMINATION"
+  | "DOUBLE_ELIMINATION";
+
+export interface StageFormatOption {
+  value: StageFormatCode;
+  label: string;
+  isGroupFormat: boolean;
+}
+
+export function getAllowedStageFormats(
+  totalStages: number,
+  stageIndex: number
+): StageFormatOption[] {
+  if (totalStages <= 1) {
+    return [
+      { value: "SWISS", label: "Sistema SuÃ­Ã§o", isGroupFormat: false },
+      {
+        value: "ROUND_ROBIN",
+        label: "Liga / Pontos Corridos (Todos contra Todos)",
+        isGroupFormat: false,
+      },
+      {
+        value: "SINGLE_ELIMINATION",
+        label: "Mata-Mata â€” EliminaÃ§Ã£o Simples",
+        isGroupFormat: false,
+      },
+      {
+        value: "DOUBLE_ELIMINATION",
+        label: "Mata-Mata â€” Dupla EliminaÃ§Ã£o",
+        isGroupFormat: false,
+      },
+    ];
+  }
+
+  const isFinalStage = stageIndex === totalStages - 1;
+  if (!isFinalStage) {
+    return [
+      { value: "SWISS", label: "Sistema SuÃ­Ã§o", isGroupFormat: false },
+      {
+        value: "ROUND_ROBIN",
+        label: "Fase de Grupos (Pontos Corridos)",
+        isGroupFormat: true,
+      },
+      {
+        value: "DOUBLE_ELIM_GROUPS",
+        label: "Fase de Grupos â€” Dupla EliminaÃ§Ã£o (Play! PokÃ©mon)",
+        isGroupFormat: true,
+      },
+    ];
+  }
+
+  return [
+    {
+      value: "SINGLE_ELIMINATION",
+      label: "Mata-Mata â€” EliminaÃ§Ã£o Simples",
+      isGroupFormat: false,
+    },
+    {
+      value: "DOUBLE_ELIMINATION",
+      label: "Mata-Mata â€” Dupla EliminaÃ§Ã£o",
+      isGroupFormat: false,
+    },
+    {
+      value: "ROUND_ROBIN",
+      label: "Liga Final / Pontos Corridos",
+      isGroupFormat: false,
+    },
+    { value: "SWISS", label: "Sistema SuÃ­Ã§o", isGroupFormat: false },
+  ];
+}
+
+export function getStageFormatLabel(
+  format: string,
+  totalStages = 1,
+  stageIndex = 0
+): string {
+  const options = getAllowedStageFormats(totalStages, stageIndex);
+  const found = options.find((o) => o.value === format);
+  if (found) return found.label;
+
+  const fallback: Record<string, string> = {
+    SWISS: "Sistema SuÃ­Ã§o",
+    ROUND_ROBIN: "Liga / Pontos Corridos",
+    DOUBLE_ELIM_GROUPS: "Grupos em Dupla EliminaÃ§Ã£o (Play! PokÃ©mon)",
+    SINGLE_ELIMINATION: "Mata-Mata â€” EliminaÃ§Ã£o Simples",
+    DOUBLE_ELIMINATION: "Mata-Mata â€” Dupla EliminaÃ§Ã£o",
+  };
+  return fallback[format] ?? format;
+}
+
+/**
+ * Calcula automaticamente o nÃºmero recomendado de rodadas no Sistema SuÃ­Ã§o
+ * a partir da quantidade real de participantes (N): min(N-1, ceil(log2(N))).
+ */
+export function computeRecommendedSwissRounds(participantCount: number): number {
+  const n = Math.max(2, Math.floor(participantCount));
+  return Math.min(n - 1, Math.max(1, Math.ceil(Math.log2(n))));
+}
+
+==================== FILE: src\lib\tournament-progression.ts ====================
+import { db } from "@/prisma/db";
+import {
+  computeFinalTournamentStandings,
+  generateNextRoundOrStage,
+} from "@/lib/bracket-engine";
+import { recalculateLeagueStandings } from "@/lib/leagues";
+
+const TOURNAMENT_AWARD_PRIORITY: Record<number, number> = {
+  1: 90,
+  2: 70,
+  3: 50,
+  4: 30,
+};
+
+export interface FinalizeResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
+}
+
+export interface AutoAdvanceResult {
+  advanced: boolean;
+  finalized?: boolean;
+  readyToFinalize?: boolean;
+  message?: string;
+}
+
+export interface DisqualifyResult {
+  ok: boolean;
+  affectedMatches?: number;
+  message?: string;
+  error?: string;
+}
+
+/**
+ * Encerra o torneio usando a ClassificaÃ§Ã£o Geral com prioridade absoluta de fase avanÃ§ada,
+ * grava colocaÃ§Ãµes finais, emite medalhas do Top 4 e recalcula automaticamente a Liga vinculada.
+ */
+export async function finalizeTournamentAndAwards(
+  tournamentId: string,
+  actorUserId?: string | null
+): Promise<FinalizeResult> {
+  const tournament = await db.orm.public.Tournament
+    .where({ id: tournamentId })
+    .first();
+
+  if (!tournament || tournament.deletedAt) {
+    return { ok: false, error: "Torneio nÃ£o encontrado." };
+  }
+
+  const [stagesRaw, participantsRaw, matchesRaw] = await Promise.all([
+    db.orm.public.TournamentStage.where({ tournamentId }).all(),
+    db.orm.public.Participant.where({ tournamentId }).all(),
+    db.orm.public.Match.where({ tournamentId }).all(),
+  ]);
+
+  const openMatches = matchesRaw.filter(
+    (m) => m.status !== "COMPLETED" && m.status !== "BYE"
+  );
+  if (openMatches.length > 0) {
+    return {
+      ok: false,
+      error: `Ainda hÃ¡ ${openMatches.length} partida(s) em aberto. Conclua todas antes de encerrar.`,
+    };
+  }
+
+  const stages = stagesRaw.sort((a, b) => a.order - b.order);
+  const nickByParticipantId: Record<string, string> = {};
+  for (const p of participantsRaw) nickByParticipantId[p.id] = p.id;
+
+  const finalRanking = computeFinalTournamentStandings({
+    stages,
+    participants: participantsRaw,
+    nickByParticipantId,
+    allMatches: matchesRaw,
+    tiebreakerRules: tournament.tiebreakerRules,
+  });
+
+  const participantMap: Record<string, (typeof participantsRaw)[number]> = {};
+  for (const p of participantsRaw) participantMap[p.id] = p;
+
+  await db.orm.public.Award.where({ tournamentId }).deleteAll();
+
+  const awardsToCreate: Array<{
+    playerId: string | null;
+    teamId: string | null;
+    tournamentId: string;
+    leagueId: string | null;
+    placement: number;
+    priority: number;
+  }> = [];
+
+  for (let i = 0; i < finalRanking.length; i++) {
+    const placement = i + 1;
+    const row = finalRanking[i];
+    await db.orm.public.Participant
+      .where({ id: row.participantId })
+      .updateFirst({ finalPlacement: placement });
+
+    if (placement <= 4 && !row.disqualified) {
+      const p = participantMap[row.participantId];
+      awardsToCreate.push({
+        playerId: p?.playerId ?? null,
+        teamId: p?.teamId ?? null,
+        tournamentId,
+        leagueId: null,
+        placement,
+        priority: TOURNAMENT_AWARD_PRIORITY[placement],
+      });
+    }
+  }
+
+  if (awardsToCreate.length > 0) {
+    await db.orm.public.Award.createAll(awardsToCreate);
+  }
+
+  const now = new Date();
+  await db.orm.public.Tournament
+    .where({ id: tournamentId })
+    .updateFirst({
+      status: "COMPLETED",
+      completedAt: now,
+      chatExpiresAt: tournament.chatEnabled
+        ? new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+        : null,
+    });
+
+  if (tournament.leagueId) {
+    await recalculateLeagueStandings(tournament.leagueId);
+  }
+
+  await db.orm.public.AuditLog.create({
+    actorUserId: actorUserId ?? null,
+    entityType: "TOURNAMENT",
+    entityId: tournamentId,
+    action: "FINALIZE_TOURNAMENT",
+    payload: {
+      awardsCount: awardsToCreate.length,
+      leagueRecalculated: Boolean(tournament.leagueId),
+    },
+  });
+
+  return {
+    ok: true,
+    message: "Torneio encerrado e medalhas de pÃ³dio (1Âº ao 4Âº) emitidas!",
+  };
+}
+
+/**
+ * Desqualifica um participante em torneio em andamento:
+ * - Em Pontos Corridos / Grupos (ROUND_ROBIN): TODOS os confrontos do jogador na fase atual
+ *   (jogados ou abertos) viram derrota por DQ, concedendo vitÃ³ria tÃ©cnica (2 pts) aos adversÃ¡rios.
+ * - Em SuÃ­Ã§o / Mata-Mata / Dupla EliminaÃ§Ã£o: remove de rodadas futuras e aplica derrota por DQ
+ *   apenas no confronto em aberto ou no Ãºltimo confronto com resultado reportado.
+ */
+export async function disqualifyParticipant(params: {
+  tournamentId: string;
+  participantId: string;
+  actorUserId: string;
+}): Promise<DisqualifyResult> {
+  const { tournamentId, participantId, actorUserId } = params;
+
+  const tournament = await db.orm.public.Tournament
+    .where({ id: tournamentId })
+    .first();
+
+  if (!tournament || tournament.deletedAt) {
+    return { ok: false, error: "Torneio nÃ£o encontrado." };
+  }
+
+  if (tournament.status !== "IN_PROGRESS") {
+    return {
+      ok: false,
+      error:
+        "A desqualificaÃ§Ã£o sÃ³ se aplica a torneios em andamento. Antes de iniciar, use a remoÃ§Ã£o normal.",
+    };
+  }
+
+  const participant = await db.orm.public.Participant
+    .where({ id: participantId, tournamentId })
+    .first();
+
+  if (!participant) {
+    return { ok: false, error: "Participante nÃ£o encontrado neste torneio." };
+  }
+
+  if (participant.disqualified) {
+    return { ok: false, error: "Este participante jÃ¡ foi desqualificado." };
+  }
+
+  const now = new Date();
+  await db.orm.public.Participant
+    .where({ id: participant.id })
+    .updateFirst({
+      disqualified: true,
+      dropped: true,
+      disqualifiedAt: now,
+    });
+
+  const [stagesRaw, matchesRaw] = await Promise.all([
+    db.orm.public.TournamentStage.where({ tournamentId }).all(),
+    db.orm.public.Match.where({ tournamentId }).all(),
+  ]);
+
+  const stages = stagesRaw.sort((a, b) => a.order - b.order);
+  let activeStage = stages[0] ?? null;
+  for (let i = stages.length - 1; i >= 0; i--) {
+    if (matchesRaw.some((m) => m.stageId === stages[i].id)) {
+      activeStage = stages[i];
+      break;
+    }
+  }
+
+  let affectedMatches = 0;
+
+  if (activeStage) {
+    const playerStageMatches = matchesRaw
+      .filter(
+        (m) =>
+          m.stageId === activeStage.id &&
+          (m.participantAId === participantId ||
+            m.participantBId === participantId) &&
+          m.participantAId !== null &&
+          m.participantBId !== null
+      )
+      .sort((a, b) => b.roundNumber - a.roundNumber);
+
+    const markAsDqLoss = async (m: (typeof playerStageMatches)[number]) => {
+      const opponentId =
+        m.participantAId === participantId
+          ? m.participantBId!
+          : m.participantAId!;
+
+      await db.orm.public.Match
+        .where({ id: m.id })
+        .updateFirst({
+          scoreA: 0,
+          scoreB: 0,
+          winnerId: opponentId,
+          status: "COMPLETED",
+          resolution: "DISQUALIFICATION",
+          adminOverride: true,
+          version: m.version + 1,
+        });
+      affectedMatches++;
+    };
+
+    if (activeStage.format === "ROUND_ROBIN") {
+      // Grupos / Pontos Corridos: todos os confrontos da fase passam a vitÃ³ria tÃ©cnica aos adversÃ¡rios
+      for (const m of playerStageMatches) {
+        await markAsDqLoss(m);
+      }
+    } else {
+      // Mata-Mata / SuÃ­Ã§o / Dupla EliminaÃ§Ã£o:
+      // Aplica no confronto em aberto; se nÃ£o houver aberto, aplica somente no Ãºltimo confronto com resultado reportado
+      const openMatch = playerStageMatches.find(
+        (m) => m.status !== "COMPLETED" && m.status !== "BYE"
+      );
+      if (openMatch) {
+        await markAsDqLoss(openMatch);
+      } else {
+        const lastReported = playerStageMatches.find(
+          (m) => m.status === "COMPLETED"
+        );
+        if (lastReported) {
+          await markAsDqLoss(lastReported);
+        }
+      }
+    }
+  }
+
+  await db.orm.public.AuditLog.create({
+    actorUserId,
+    entityType: "PARTICIPANT",
+    entityId: participant.id,
+    action: "DISQUALIFY_PARTICIPANT",
+    payload: {
+      tournamentId,
+      stageFormat: activeStage?.format ?? null,
+      affectedMatches,
+    },
+  });
+
+  const autoRes = await tryAutoAdvanceTournament(tournamentId, actorUserId);
+
+  return {
+    ok: true,
+    affectedMatches,
+    message: autoRes.message
+      ? `Participante desqualificado (${affectedMatches} confronto(s) atualizado(s) para W.O.). ${autoRes.message}`
+      : `Participante desqualificado (${affectedMatches} confronto(s) atualizado(s) para vitÃ³ria tÃ©cnica ao adversÃ¡rio).`,
+  };
+}
+
+export async function tryAutoAdvanceTournament(
+  tournamentId: string,
+  actorUserId?: string | null
+): Promise<AutoAdvanceResult> {
+  const tournament = await db.orm.public.Tournament
+    .where({ id: tournamentId })
+    .first();
+
+  if (
+    !tournament ||
+    tournament.deletedAt ||
+    tournament.status !== "IN_PROGRESS"
+  ) {
+    return { advanced: false };
+  }
+
+  const allowAutoRound = tournament.isAtomic || tournament.autoAdvanceRound;
+  const allowAutoPhase = tournament.isAtomic || tournament.autoAdvancePhase;
+  if (!allowAutoRound && !allowAutoPhase) {
+    return { advanced: false };
+  }
+
+  const [stagesRaw, matchesRaw] = await Promise.all([
+    db.orm.public.TournamentStage.where({ tournamentId }).all(),
+    db.orm.public.Match.where({ tournamentId }).all(),
+  ]);
+
+  const stages = stagesRaw.sort((a, b) => a.order - b.order);
+  if (stages.length === 0 || matchesRaw.length === 0) {
+    return { advanced: false };
+  }
+
+  let activeStageIdx = -1;
+  for (let i = stages.length - 1; i >= 0; i--) {
+    if (matchesRaw.some((m) => m.stageId === stages[i].id)) {
+      activeStageIdx = i;
+      break;
+    }
+  }
+  if (activeStageIdx === -1) return { advanced: false };
+
+  const activeStage = stages[activeStageIdx];
+  const stageMatches = matchesRaw.filter((m) => m.stageId === activeStage.id);
+  const hasNextStage = activeStageIdx < stages.length - 1;
+
+  if (activeStage.releaseAllRoundsAtOnce) {
+    const anyOpenInStage = stageMatches.some(
+      (m) => m.status !== "COMPLETED" && m.status !== "BYE"
+    );
+    if (anyOpenInStage) return { advanced: false };
+
+    if (!hasNextStage) {
+      if (tournament.isAtomic) {
+        const fin = await finalizeTournamentAndAwards(
+          tournamentId,
+          actorUserId
+        );
+        return {
+          advanced: fin.ok,
+          finalized: fin.ok,
+          message: fin.message,
+        };
+      }
+      return {
+        advanced: false,
+        readyToFinalize: true,
+        message: "Fase final concluÃ­da! Torneio pronto para encerramento.",
+      };
+    }
+
+    if (!allowAutoPhase) return { advanced: false };
+
+    const nextRes = await generateNextRoundOrStage(tournamentId, {
+      actorUserId,
+    });
+    if (nextRes.ok) {
+      await db.orm.public.AuditLog.create({
+        actorUserId: actorUserId ?? null,
+        entityType: "TOURNAMENT",
+        entityId: tournamentId,
+        action: "AUTO_ADVANCE_PHASE",
+        payload: {
+          fromStageOrder: activeStage.order,
+          message: nextRes.message ?? null,
+        },
+      });
+      return { advanced: true, message: nextRes.message };
+    }
+    return { advanced: false };
+  }
+
+  const maxRound = Math.max(...stageMatches.map((m) => m.roundNumber));
+  const currentRoundMatches = stageMatches.filter(
+    (m) => m.roundNumber === maxRound
+  );
+  const anyOpenInRound = currentRoundMatches.some(
+    (m) => m.status !== "COMPLETED" && m.status !== "BYE"
+  );
+  if (anyOpenInRound) return { advanced: false };
+
+  if (!allowAutoRound && !allowAutoPhase) return { advanced: false };
+
+  const res = await generateNextRoundOrStage(tournamentId, { actorUserId });
+
+  if (res.ok) {
+    await db.orm.public.AuditLog.create({
+      actorUserId: actorUserId ?? null,
+      entityType: "TOURNAMENT",
+      entityId: tournamentId,
+      action: res.advancedStage ? "AUTO_ADVANCE_PHASE" : "AUTO_ADVANCE_ROUND",
+      payload: {
+        stageOrder: activeStage.order,
+        generatedRound: res.generatedRound ?? null,
+        message: res.message ?? null,
+      },
+    });
+    return { advanced: true, message: res.message };
+  }
+
+  if (res.tournamentReadyToFinalize) {
+    if (tournament.isAtomic) {
+      const fin = await finalizeTournamentAndAwards(tournamentId, actorUserId);
+      return {
+        advanced: fin.ok,
+        finalized: fin.ok,
+        message: fin.message,
+      };
+    }
+    return {
+      advanced: false,
+      readyToFinalize: true,
+      message: "Ãšltima rodada concluÃ­da! Torneio pronto para encerramento.",
+    };
+  }
+
+  return { advanced: false };
+}
+
+==================== FILE: src\lib\tournaments.ts ====================
+import { db } from "@/prisma/db";
+
+export {
+  BATTLE_FORMAT_LABELS,
+  STAGE_FORMAT_LABELS,
+  TOURNAMENT_STATUS_LABELS,
+  DEFAULT_TIEBREAKERS,
+  slugifyName,
+} from "./tournament-constants";
+
+export async function getTournamentAdminRole(
+  tournamentId: string,
+  userId: string
+): Promise<"MASTER" | "ADMIN" | null> {
+  const row = await db.orm.public.TournamentAdmin
+    .where({ tournamentId, userId })
+    .first();
+
+  if (!row) return null;
+  return row.role;
+}
+
+==================== FILE: src\lib\user-preferences.ts ====================
+export interface UserPreferences {
+  skipOrgModeConfirm: boolean;
+  chatBubbleVisible: boolean;
+  chatsEnabled: boolean;
+  mutedTournamentIds: string[];
+}
+
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  skipOrgModeConfirm: false,
+  chatBubbleVisible: true,
+  chatsEnabled: true,
+  mutedTournamentIds: [],
+};
+
+export function parseUserPreferences(raw: unknown): UserPreferences {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_USER_PREFERENCES };
+  }
+  const obj = raw as Record<string, unknown>;
+  const mutedRaw = Array.isArray(obj.mutedTournamentIds)
+    ? obj.mutedTournamentIds.filter((x): x is string => typeof x === "string")
+    : [];
+
+  return {
+    skipOrgModeConfirm: Boolean(obj.skipOrgModeConfirm),
+    chatBubbleVisible:
+      obj.chatBubbleVisible === undefined
+        ? true
+        : Boolean(obj.chatBubbleVisible),
+    chatsEnabled:
+      obj.chatsEnabled === undefined ? true : Boolean(obj.chatsEnabled),
+    mutedTournamentIds: [...new Set(mutedRaw)],
+  };
+}
+

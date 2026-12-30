@@ -88,6 +88,7 @@ const createTournamentSchema = z.object({
   teamMatchSize: z.number().int().min(1).max(15).nullable().optional(),
   teamMaxRosterSize: z.number().int().min(1).max(30).nullable().optional(),
   teamLineupMode: z.enum(["CAPTAIN", "AUTO"]).nullable().optional(),
+  allowMultiSquadPlayer: z.boolean().default(false),
   boardConfigs: z.array(boardConfigSchema).optional(),
 
   openImmediately: z.boolean().default(true),
@@ -140,6 +141,7 @@ export async function GET() {
         battleFormat: t.battleFormat,
         isHybridFormat: t.isHybridFormat,
         allowMegas: t.allowMegas,
+        allowMultiSquadPlayer: t.allowMultiSquadPlayer,
         customFormatName: t.customFormatName,
         allowedTags: [...t.allowedTags],
         bannedTags: [...t.bannedTags],
@@ -277,6 +279,8 @@ export async function POST(request: Request) {
 
     const registrationMode = d.isAtomic ? "OPEN_SIGNUP" : d.registrationMode;
     const isHybridFormat = d.mode === "TEAM" ? d.isHybridFormat : false;
+    const allowMultiSquadPlayer =
+      d.mode === "TEAM" ? d.allowMultiSquadPlayer : false;
     const effectiveSeedingMode =
       !d.leagueId && d.seedingMode === "LEAGUE_RANK"
         ? "RANDOM"
@@ -351,7 +355,6 @@ export async function POST(request: Request) {
         }
       : getFormatMegaRules(d.battleFormat, cleanBannedTags);
 
-    // Desempates sanitizados (sem LEAGUE_UPSET_SCORE; LEAGUE_RANK apenas quando há liga)
     const rawTiebreakers = (d.tiebreakerRules ?? []).filter((code) => {
       if (!VALID_TIEBREAKER_SET.has(code)) return false;
       if (code === "LEAGUE_RANK" && !d.leagueId) return false;
@@ -389,8 +392,10 @@ export async function POST(request: Request) {
       showSixLockPolicy: d.showSixLockPolicy,
       tiebreakerRules,
       teamMatchSize: d.mode === "TEAM" ? (d.teamMatchSize ?? 6) : null,
-      teamMaxRosterSize: d.mode === "TEAM" ? (d.teamMaxRosterSize ?? 10) : null,
+      teamMaxRosterSize:
+        d.mode === "TEAM" ? (d.teamMaxRosterSize ?? 10) : null,
       teamLineupMode: d.mode === "TEAM" ? (d.teamLineupMode ?? "CAPTAIN") : null,
+      allowMultiSquadPlayer,
       isAtomic: d.isAtomic,
       startMode: d.startMode,
       roundDurationMinutes: firstStageDuration,
@@ -479,6 +484,7 @@ export async function POST(request: Request) {
         battleFormat: created.battleFormat,
         isHybridFormat,
         allowMegas: created.allowMegas,
+        allowMultiSquadPlayer,
         autoAdvanceRound,
         autoAdvancePhase,
       },

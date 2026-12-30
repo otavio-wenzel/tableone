@@ -2,12 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { validateShowSixTeam } from "@/lib/show-six";
+import { validateShowSixTeam, type ResolvedShowSixSlot } from "@/lib/show-six";
 import {
   getSavedTeamLockInfo,
   replaceShowSixEntryPokemon,
 } from "@/lib/teams";
-import { BATTLE_FORMATS, VALID_CUP_TAG_SET, getFormatMegaRules } from "@/lib/battle-formats";
+import {
+  BATTLE_FORMATS,
+  VALID_CUP_TAG_SET,
+  getFormatMegaRules,
+} from "@/lib/battle-formats";
 
 const updateSavedTeamSchema = z.object({
   name: z
@@ -69,17 +73,21 @@ export async function PUT(
       );
     }
 
-    const anyOpenDisallowsMega = lockInfo.openEntriesToSync.some(
-      (e) => !e.allowMegas
-    );
-
     const allowedTags =
       parsed.data.battleFormat === "LIMITED_CUP"
-        ? [...new Set(parsed.data.allowedTags.filter((t) => VALID_CUP_TAG_SET.has(t)))]
+        ? [
+            ...new Set(
+              parsed.data.allowedTags.filter((t) => VALID_CUP_TAG_SET.has(t))
+            ),
+          ]
         : [];
     const bannedTags =
       parsed.data.battleFormat === "LIMITED_CUP"
-        ? [...new Set(parsed.data.bannedTags.filter((t) => VALID_CUP_TAG_SET.has(t)))]
+        ? [
+            ...new Set(
+              parsed.data.bannedTags.filter((t) => VALID_CUP_TAG_SET.has(t))
+            ),
+          ]
         : [];
 
     const megaRules = getFormatMegaRules(parsed.data.battleFormat, bannedTags);
@@ -100,11 +108,46 @@ export async function PUT(
       );
     }
 
+    // Revalida o novo time contra TODOS os torneios abertos onde ele já está inscrito
+    const validatedOpenSyncs: Array<{
+      entryId: string;
+      slots: ResolvedShowSixSlot[];
+    }> = [];
+
+    for (const openEntry of lockInfo.openEntriesToSync) {
+      const entryValidation = await validateShowSixTeam(parsed.data.team, {
+        enforceSpeciesClause: true,
+        allowMegas: openEntry.allowMegas,
+        maxMegasPerTeam: openEntry.maxMegasPerTeam,
+        battleFormat: openEntry.battleFormat,
+        allowedTags: openEntry.allowedTags,
+        bannedTags: openEntry.bannedTags,
+      });
+
+      if (!entryValidation.ok) {
+        return NextResponse.json(
+          {
+            errors: [
+              `Este time está inscrito no torneio "${openEntry.tournamentName}" e a alteração viola as regras dele: ${entryValidation.errors[0]} (Use "Duplicar" para criar um time separado.)`,
+            ],
+          },
+          { status: 422 }
+        );
+      }
+
+      validatedOpenSyncs.push({
+        entryId: openEntry.entryId,
+        slots: entryValidation.data,
+      });
+    }
+
     await db.orm.public.SavedShowSix
       .where({ id: existing.id })
       .updateFirst({
         name: parsed.data.name,
         battleFormat: parsed.data.battleFormat,
+        allowedTags,
+        bannedTags,
       });
 
     await db.orm.public.SavedShowSixPokemon
@@ -125,8 +168,8 @@ export async function PUT(
       }))
     );
 
-    for (const openEntry of lockInfo.openEntriesToSync) {
-      await replaceShowSixEntryPokemon(openEntry.entryId, validation.data);
+    for (const sync of validatedOpenSyncs) {
+      await replaceShowSixEntryPokemon(sync.entryId, sync.slots);
     }
 
     return NextResponse.json({
@@ -135,6 +178,8 @@ export async function PUT(
         id: existing.id,
         name: parsed.data.name,
         battleFormat: parsed.data.battleFormat,
+        allowedTags,
+        bannedTags,
         pokemon: validation.data,
       },
     });
