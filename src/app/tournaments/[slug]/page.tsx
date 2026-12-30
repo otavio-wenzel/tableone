@@ -26,6 +26,7 @@ import { OrgContextButton } from "@/components/OrgContextButton";
 import type { BestAwardBadge } from "@/lib/awards-constants";
 import type { BattleFormatCode } from "@/lib/battle-formats";
 import { CountryBadge } from "@/components/CountryBadge";
+import { METAGAME_ENABLED } from "@/lib/feature-flags";
 
 type PublicPageTab = "bracket" | "participants" | "players";
 
@@ -37,8 +38,16 @@ interface RosterMemberItem {
   bestAward: BestAwardBadge | null;
 }
 
+interface RosterPlayerSquadTag {
+  id: string;
+  tag: string;
+  name: string;
+  disqualified: boolean;
+}
+
 interface RosterPlayerFlat extends RosterMemberItem {
   participantId: string;
+  teams?: RosterPlayerSquadTag[];
   teamId: string | null;
   teamTag: string | null;
   teamName: string | null;
@@ -135,6 +144,21 @@ interface SavedTeamOption {
   }>;
 }
 
+function getPlayerTeams(pl: RosterPlayerFlat): RosterPlayerSquadTag[] {
+  if (pl.teams && pl.teams.length > 0) return pl.teams;
+  if (pl.teamId && pl.teamTag) {
+    return [
+      {
+        id: pl.teamId,
+        tag: pl.teamTag,
+        name: pl.teamName ?? "",
+        disqualified: pl.squadDisqualified,
+      },
+    ];
+  }
+  return [];
+}
+
 async function safeJson(res: Response) {
   const raw = await res.text();
   try {
@@ -227,12 +251,21 @@ function TournamentDetailContent() {
     const list = data?.rosterPlayers ?? [];
     const q = playerSearch.trim().toLowerCase();
     return list.filter((pl) => {
-      if (squadFilter !== "ALL" && pl.teamId !== squadFilter) return false;
+      const teams = getPlayerTeams(pl);
+      if (
+        squadFilter !== "ALL" &&
+        !teams.some((t) => t.id === squadFilter)
+      ) {
+        return false;
+      }
       if (
         q &&
         !pl.displayNick.toLowerCase().includes(q) &&
-        !(pl.teamTag?.toLowerCase().includes(q) ?? false) &&
-        !(pl.teamName?.toLowerCase().includes(q) ?? false)
+        !teams.some(
+          (t) =>
+            t.tag.toLowerCase().includes(q) ||
+            t.name.toLowerCase().includes(q)
+        )
       ) {
         return false;
       }
@@ -436,12 +469,13 @@ function TournamentDetailContent() {
                   </button>
                 )}
 
-              {tournament.requireShowSix &&
+              {METAGAME_ENABLED &&
+                tournament.requireShowSix &&
                 (tournament.status === "IN_PROGRESS" ||
                   tournament.status === "COMPLETED") && (
                   <Link
-                    href={`/metagame?tournament=${encodeURIComponent(
-                      tournament.slug
+                    href={`/metagame?tournamentId=${encodeURIComponent(
+                      tournament.id
                     )}`}
                     className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
                   >
@@ -951,39 +985,52 @@ function TournamentDetailContent() {
               </p>
             ) : (
               <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/50">
-                {filteredRosterPlayers.map((pl, idx) => (
-                  <div
-                    key={`${pl.participantId}-${pl.playerId}`}
-                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:text-sm"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="w-6 text-xs font-mono text-zinc-500">
-                        #{idx + 1}
-                      </span>
-                      <Link
-                        href={`/players/${encodeURIComponent(pl.displayNick)}`}
-                        className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
-                          pl.squadDisqualified
-                            ? "text-zinc-500 line-through"
-                            : "text-zinc-100"
-                        }`}
-                      >
-                        <span>{pl.displayNick}</span>
-                        <CountryBadge countryCode={pl.countryCode} />
-                      </Link>
-                      <AwardBadge award={pl.bestAward} />
-                    </div>
+                {filteredRosterPlayers.map((pl, idx) => {
+                  const plTeams = getPlayerTeams(pl);
+                  return (
+                    <div
+                      key={pl.playerId}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:text-sm"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="w-6 text-xs font-mono text-zinc-500">
+                          #{idx + 1}
+                        </span>
+                        <Link
+                          href={`/players/${encodeURIComponent(pl.displayNick)}`}
+                          className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
+                            pl.squadDisqualified
+                              ? "text-zinc-500 line-through"
+                              : "text-zinc-100"
+                          }`}
+                        >
+                          <span>{pl.displayNick}</span>
+                          <CountryBadge countryCode={pl.countryCode} />
+                        </Link>
+                        <AwardBadge award={pl.bestAward} />
+                      </div>
 
-                    {pl.teamTag && (
-                      <Link
-                        href={`/squads/${encodeURIComponent(pl.teamTag)}`}
-                        className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:border-sky-500/50"
-                      >
-                        {pl.teamTag} {pl.teamName}
-                      </Link>
-                    )}
-                  </div>
-                ))}
+                      {plTeams.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {plTeams.map((tm) => (
+                            <Link
+                              key={tm.id}
+                              href={`/squads/${encodeURIComponent(tm.tag)}`}
+                              title={tm.name}
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                                tm.disqualified
+                                  ? "border-red-500/30 bg-red-500/10 text-red-300 line-through"
+                                  : "border-zinc-800 bg-zinc-900 text-sky-200 hover:border-sky-500/50"
+                              }`}
+                            >
+                              {tm.tag}
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>

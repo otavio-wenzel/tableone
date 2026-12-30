@@ -9,13 +9,16 @@ import {
   dispatchOpenGlobalChat,
   GlobalChatWidget,
 } from "./GlobalChatWidget";
+import { METAGAME_ENABLED } from "@/lib/feature-flags";
 
 const USER_NAV_ITEMS = [
   { href: "/tournaments", label: "Torneios", icon: "trophy" },
   { href: "/leagues", label: "Ligas", icon: "crown" },
   { href: "/teams", label: "Times", icon: "grid" },
   { href: "/squads", label: "Esquadrões", icon: "shield" },
-  { href: "/metagame", label: "Meta", icon: "chart" },
+  ...(METAGAME_ENABLED
+    ? [{ href: "/metagame", label: "Meta", icon: "chart" }]
+    : []),
 ] as const;
 
 const ORG_NAV_ITEMS = [
@@ -96,7 +99,7 @@ function AppNavigationBars() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { mode, session, requestModeSwitch, updatePreferences, logout } =
-  useAccountMode();
+    useAccountMode();
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -244,7 +247,6 @@ function AppNavigationBars() {
                   >
                     {isOrg ? (
                       <>
-                        {/* 1ª opção no Modo Organização: voltar ao nome de usuário */}
                         <button
                           type="button"
                           role="menuitem"
@@ -270,7 +272,6 @@ function AppNavigationBars() {
                           <span>🎮</span>
                         </button>
 
-                        {/* Perfil continua independente */}
                         <Link
                           href={`/players/${encodeURIComponent(
                             session.player.displayNick
@@ -285,7 +286,6 @@ function AppNavigationBars() {
                       </>
                     ) : (
                       <>
-                        {/* 1ª opção no Modo Usuário: Perfil */}
                         <Link
                           href={`/players/${encodeURIComponent(
                             session.player.displayNick
@@ -298,7 +298,6 @@ function AppNavigationBars() {
                           <span className="text-zinc-500">→</span>
                         </Link>
 
-                        {/* 2ª opção: Organização */}
                         <button
                           type="button"
                           role="menuitem"

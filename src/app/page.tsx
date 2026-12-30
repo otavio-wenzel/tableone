@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth/session";
 import { formatFriendCode } from "@/lib/auth/nick";
 import { LogoutButton } from "@/components/LogoutButton";
+import { METAGAME_ENABLED } from "@/lib/feature-flags";
 
 async function SessionPanel() {
   const session = await getCurrentUser();
@@ -89,12 +90,14 @@ export default function HomePage() {
           >
             Esquadrões →
           </Link>
-          <Link
+          {METAGAME_ENABLED && (
+            <Link
             href="/metagame"
             className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm font-medium text-zinc-200 hover:border-emerald-500/50 hover:text-white"
           >
             Estatísticas de Metagame →
           </Link>
+          )}
         </div>
       </div>
     </main>

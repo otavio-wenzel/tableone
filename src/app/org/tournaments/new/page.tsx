@@ -157,6 +157,7 @@ export default function OrgNewTournamentPage() {
   const [teamLineupMode, setTeamLineupMode] = useState<"CAPTAIN" | "AUTO">(
     "CAPTAIN"
   );
+  const [allowMultiSquadPlayer, setAllowMultiSquadPlayer] = useState(false);
   const [boardConfigs, setBoardConfigs] = useState<BoardDraft[]>(() =>
     buildDefaultBoards(6)
   );
@@ -265,8 +266,9 @@ export default function OrgNewTournamentPage() {
 
   function handleModeChange(nextMode: "SOLO" | "TEAM") {
     setMode(nextMode);
-    if (nextMode === "SOLO" && modality === "CUSTOM_HYBRID") {
-      setModality("GREAT");
+    if (nextMode === "SOLO") {
+      if (modality === "CUSTOM_HYBRID") setModality("GREAT");
+      setAllowMultiSquadPlayer(false);
     }
   }
 
@@ -372,7 +374,6 @@ export default function OrgNewTournamentPage() {
     );
   }
 
-  // Presets rápidos atualizados
   function applyPreset(
     preset: "ATOMIC" | "GROUPS_PLAYOFFS" | "PLAY_POKEMON" | "HYBRID_SQUADS"
   ) {
@@ -389,6 +390,7 @@ export default function OrgNewTournamentPage() {
       setRequireShowSix(true);
       setShowSixVisibility("OPPONENT_ONLY");
       setShowSixLockPolicy("FIXED_TOURNAMENT");
+      setAllowMultiSquadPlayer(false);
       setStages([
         {
           name: "Suíço Atômico",
@@ -414,6 +416,7 @@ export default function OrgNewTournamentPage() {
       setAutoAdvance(true);
       setChatEnabled(true);
       setRequireShowSix(true);
+      setAllowMultiSquadPlayer(false);
       setStages([
         {
           name: "Fase de Grupos",
@@ -451,6 +454,7 @@ export default function OrgNewTournamentPage() {
       setAutoAdvance(false);
       setChatEnabled(true);
       setRequireShowSix(true);
+      setAllowMultiSquadPlayer(false);
       setStages([
         {
           name: "Grupos Play! Pokémon",
@@ -558,6 +562,7 @@ export default function OrgNewTournamentPage() {
         teamMatchSize: mode === "TEAM" ? teamMatchSize : null,
         teamMaxRosterSize: mode === "TEAM" ? teamMaxRosterSize : null,
         teamLineupMode: mode === "TEAM" ? teamLineupMode : null,
+        allowMultiSquadPlayer: mode === "TEAM" ? allowMultiSquadPlayer : false,
         boardConfigs: isHybrid
           ? boardConfigs.map((b) => ({
               boardNumber: b.boardNumber,
@@ -954,6 +959,23 @@ export default function OrgNewTournamentPage() {
                     </div>
                   </div>
 
+                  <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowMultiSquadPlayer}
+                      onChange={(e) =>
+                        setAllowMultiSquadPlayer(e.target.checked)
+                      }
+                      className="mt-0.5 h-4 w-4 accent-amber-400"
+                    />
+                    <span className="leading-snug text-zinc-200">
+                      Permitir que o mesmo jogador jogue por mais de um esquadrão neste torneio
+                      <span className="block text-[11px] text-zinc-400">
+                        Em confrontos diretos entre dois esquadrões com o mesmo jogador, quem o escalar primeiro fixa o jogador para o seu lado naquele confronto.
+                      </span>
+                    </span>
+                  </label>
+
                   {isHybrid && (
                     <div className="space-y-3 pt-1">
                       <p className="text-[11px] text-zinc-400">
@@ -1149,7 +1171,6 @@ export default function OrgNewTournamentPage() {
                       </div>
                     </div>
 
-                    {/* CONFIGURAÇÃO DE SUÍÇO (AUTOMÁTICO OU MANUAL) */}
                     {st.format === "SWISS" && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                         <div>
@@ -1219,14 +1240,12 @@ export default function OrgNewTournamentPage() {
                       </div>
                     )}
 
-                    {/* AVISO DE LIGA / PONTOS CORRIDOS EM FASE ÚNICA */}
                     {isSingleLeague && (
                       <p className="rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs text-zinc-400">
                         Modo <strong className="text-zinc-200">Liga / Pontos Corridos</strong>: todos os inscritos disputam em tabela única, enfrentando-se entre si.
                       </p>
                     )}
 
-                    {/* CONFIGURAÇÃO DE GRUPOS E CLASSIFICAÇÃO (2 OU 3 FASES) */}
                     {(isGroup || !isLast) && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         {isGroup && (
@@ -1308,7 +1327,6 @@ export default function OrgNewTournamentPage() {
                       </div>
                     )}
 
-                    {/* REGRA DE TEMPO DA FASE */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-zinc-800/80">
                       <div>
                         <label className="block text-xs text-zinc-400">

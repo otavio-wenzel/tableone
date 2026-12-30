@@ -63,6 +63,8 @@ interface SubMatchResponse {
   canEditTiebreakerSideB: boolean;
   usedPlayerIdsA: string[];
   usedPlayerIdsB: string[];
+  lockedByOtherSideForA?: string[];
+  lockedByOtherSideForB?: string[];
   isAdmin: boolean;
   myPlayerId: string | null;
   boards: BoardInfo[];
@@ -90,6 +92,9 @@ function getBoardBadge(status: string, resolution?: string | null) {
   }
   if (resolution === "TIMEOUT_WO") {
     return { label: "W.O. Prazo", cls: "bg-amber-500/20 text-amber-200" };
+  }
+  if (resolution === "DISQUALIFICATION") {
+    return { label: "W.O. (DQ)", cls: "bg-red-500/20 text-red-300" };
   }
   if (status === "COMPLETED") {
     return { label: "✔ Finalizada", cls: "bg-emerald-500/20 text-emerald-300" };
@@ -365,6 +370,13 @@ export function SquadSubMatchPanel({
         : data.usedPlayerIdsB
       : []
   );
+  const lockedByOpponentSet = new Set(
+    editingSide === "A"
+      ? (data.lockedByOtherSideForA ?? [])
+      : editingSide === "B"
+      ? (data.lockedByOtherSideForB ?? [])
+      : []
+  );
 
   return (
     <div className="mt-2.5 border-t border-zinc-800/90 pt-3 space-y-2.5">
@@ -474,7 +486,7 @@ export function SquadSubMatchPanel({
               <p className="text-[10px] text-zinc-400">
                 {editingTiebreakerOnly
                   ? "Apenas jogadores que ainda não atuaram neste confronto podem ser escalados."
-                  : "Você define apenas o seu lado; o adversário aparece ao lado como referência."}
+                  : "Você define apenas o seu lado; jogadores já escalados pelo adversário ficam fixados para o outro lado."}
               </p>
             </div>
 
@@ -529,6 +541,9 @@ export function SquadSubMatchPanel({
                   >
                     <option value="">Selecionar titular...</option>
                     {editorRoster.map((pl) => {
+                      const lockedByOpponent = lockedByOpponentSet.has(
+                        pl.playerId
+                      );
                       const alreadyUsedInPrevBoard =
                         editorUsedInOtherBoards.has(pl.playerId);
                       const pickedInAnotherSlot = Object.entries(
@@ -538,7 +553,9 @@ export function SquadSubMatchPanel({
                           Number(bn) !== b.boardNumber && pid === pl.playerId
                       );
                       const disabled =
-                        alreadyUsedInPrevBoard || pickedInAnotherSlot;
+                        lockedByOpponent ||
+                        alreadyUsedInPrevBoard ||
+                        pickedInAnotherSlot;
 
                       return (
                         <option
@@ -547,7 +564,9 @@ export function SquadSubMatchPanel({
                           disabled={disabled}
                         >
                           {pl.displayNick}
-                          {alreadyUsedInPrevBoard
+                          {lockedByOpponent
+                            ? " (escalado pelo adversário)"
+                            : alreadyUsedInPrevBoard
                             ? " (já jogou)"
                             : pickedInAnotherSlot
                             ? " (outra mesa)"

@@ -4,12 +4,29 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { CountryBadge } from "./CountryBadge";
 import { AwardBadge } from "./AwardBadge";
-import type { IndividualPlayerStatRow } from "@/lib/squad-stats";
+import type {
+  IndividualPlayerSquadTag,
+  IndividualPlayerStatRow,
+} from "@/lib/squad-stats";
 
 type SortByOption = "matchWins" | "battleWins" | "winRate";
 
 interface SquadIndividualRankingPanelProps {
   rows: IndividualPlayerStatRow[];
+}
+
+function getRowTeams(row: IndividualPlayerStatRow): IndividualPlayerSquadTag[] {
+  if (row.teams && row.teams.length > 0) return row.teams;
+  if (row.teamId && row.teamTag) {
+    return [
+      {
+        id: row.teamId,
+        tag: row.teamTag,
+        name: row.teamName ?? "",
+      },
+    ];
+  }
+  return [];
 }
 
 export function SquadIndividualRankingPanel({
@@ -22,11 +39,13 @@ export function SquadIndividualRankingPanel({
   const squadOptions = useMemo(() => {
     const map = new Map<string, { id: string; label: string }>();
     for (const r of rows) {
-      if (r.teamId && !map.has(r.teamId)) {
-        map.set(r.teamId, {
-          id: r.teamId,
-          label: `${r.teamTag ?? "SQUAD"} ${r.teamName ?? ""}`.trim(),
-        });
+      for (const tm of getRowTeams(r)) {
+        if (!map.has(tm.id)) {
+          map.set(tm.id, {
+            id: tm.id,
+            label: `${tm.tag} ${tm.name}`.trim(),
+          });
+        }
       }
     }
     return [...map.values()].sort((a, b) =>
@@ -37,12 +56,21 @@ export function SquadIndividualRankingPanel({
   const filteredAndSorted = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = rows.filter((r) => {
-      if (squadFilter !== "ALL" && r.teamId !== squadFilter) return false;
+      const teams = getRowTeams(r);
+      if (
+        squadFilter !== "ALL" &&
+        !teams.some((t) => t.id === squadFilter)
+      ) {
+        return false;
+      }
       if (
         q &&
         !r.displayNick.toLowerCase().includes(q) &&
-        !(r.teamTag?.toLowerCase().includes(q) ?? false) &&
-        !(r.teamName?.toLowerCase().includes(q) ?? false)
+        !teams.some(
+          (t) =>
+            t.tag.toLowerCase().includes(q) ||
+            t.name.toLowerCase().includes(q)
+        )
       ) {
         return false;
       }
@@ -157,6 +185,7 @@ export function SquadIndividualRankingPanel({
             </thead>
             <tbody className="divide-y divide-zinc-800/60">
               {filteredAndSorted.map((row, idx) => {
+                const teams = getRowTeams(row);
                 const medal =
                   row.matchesPlayed > 0 && idx === 0
                     ? "🥇"
@@ -184,14 +213,20 @@ export function SquadIndividualRankingPanel({
                         <AwardBadge award={row.bestAward} />
                       </div>
                     </td>
-                    <td className="py-2 pr-2 whitespace-nowrap">
-                      {row.teamTag ? (
-                        <Link
-                          href={`/squads/${encodeURIComponent(row.teamTag)}`}
-                          className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-500/50"
-                        >
-                          {row.teamTag}
-                        </Link>
+                    <td className="py-2 pr-2">
+                      {teams.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {teams.map((tm) => (
+                            <Link
+                              key={tm.id}
+                              href={`/squads/${encodeURIComponent(tm.tag)}`}
+                              title={tm.name}
+                              className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-500/50 whitespace-nowrap"
+                            >
+                              {tm.tag}
+                            </Link>
+                          ))}
+                        </div>
                       ) : (
                         <span className="text-zinc-500">—</span>
                       )}

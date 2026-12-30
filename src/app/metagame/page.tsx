@@ -3,7 +3,8 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { BATTLE_FORMAT_LABELS } from "@/lib/tournament-constants";
+import { METAGAME_ENABLED } from "@/lib/feature-flags";
+import { BATTLE_FORMATS, BATTLE_FORMAT_META } from "@/lib/battle-formats";
 
 interface MovesetStat {
   key: string;
@@ -14,7 +15,7 @@ interface MovesetStat {
   pct: number;
 }
 
-interface PokemonMetaStat {
+interface PokemonStat {
   speciesId: string;
   dex: number;
   name: string;
@@ -36,7 +37,7 @@ interface MetagameResponse {
     teamsCount: number;
     tournamentsCount: number;
   };
-  pokemon: PokemonMetaStat[];
+  pokemon: PokemonStat[];
   filters: {
     tournaments: Array<{
       id: string;
@@ -50,22 +51,58 @@ interface MetagameResponse {
   };
 }
 
+function MetagameDisabledNotice() {
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      <div className="mx-auto max-w-xl px-4 py-16">
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 text-center space-y-4">
+          <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/10 text-xl">
+            📊
+          </span>
+          <h1 className="text-xl font-bold text-zinc-100">
+            Estatísticas de Metagame em Breve
+          </h1>
+          <p className="text-sm text-zinc-400 leading-relaxed">
+            Esta seção está temporariamente desativada enquanto refinamos os
+            relatórios de uso de Pokémon e movesets dos torneios concluídos.
+          </p>
+          <div className="pt-2">
+            <Link
+              href="/tournaments"
+              className="inline-block rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+            >
+              Ir para Torneios
+            </Link>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 function MetagameContent() {
   const searchParams = useSearchParams();
 
   const [tournamentId, setTournamentId] = useState(
-    searchParams.get("tournamentId") ?? ""
+    () => searchParams.get("tournamentId") ?? ""
   );
-  const [leagueId, setLeagueId] = useState(searchParams.get("leagueId") ?? "");
-  const [seasonId, setSeasonId] = useState(searchParams.get("seasonId") ?? "");
+  const [tournamentSlug] = useState(
+    () => searchParams.get("tournament") ?? ""
+  );
+  const [leagueId, setLeagueId] = useState(
+    () => searchParams.get("leagueId") ?? ""
+  );
+  const [seasonId, setSeasonId] = useState(
+    () => searchParams.get("seasonId") ?? ""
+  );
   const [battleFormat, setBattleFormat] = useState(
-    searchParams.get("battleFormat") ?? "ALL"
+    () => searchParams.get("battleFormat") ?? "ALL"
   );
-  const [megaFilter, setMegaFilter] = useState("ALL");
+  const [megaFilter, setMegaFilter] = useState(
+    () => searchParams.get("megaFilter") ?? "ALL"
+  );
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [search, setSearch] = useState("");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const [data, setData] = useState<MetagameResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,6 +112,7 @@ function MetagameContent() {
     try {
       const qs = new URLSearchParams();
       if (tournamentId) qs.set("tournamentId", tournamentId);
+      else if (tournamentSlug) qs.set("tournament", tournamentSlug);
       if (leagueId) qs.set("leagueId", leagueId);
       if (seasonId) qs.set("seasonId", seasonId);
       if (battleFormat !== "ALL") qs.set("battleFormat", battleFormat);
@@ -84,13 +122,21 @@ function MetagameContent() {
 
       const res = await fetch(`/api/metagame?${qs.toString()}`);
       if (res.ok) {
-        setData(await res.json());
+        const json: MetagameResponse = await res.json();
+        setData(json);
+        if (!tournamentId && tournamentSlug) {
+          const matched = json.filters.tournaments.find(
+            (t) => t.slug === tournamentSlug
+          );
+          if (matched) setTournamentId(matched.id);
+        }
       }
     } finally {
       setLoading(false);
     }
   }, [
     tournamentId,
+    tournamentSlug,
     leagueId,
     seasonId,
     battleFormat,
@@ -103,7 +149,7 @@ function MetagameContent() {
     loadStats();
   }, [loadStats]);
 
-  function clearFilters() {
+  function resetFilters() {
     setTournamentId("");
     setLeagueId("");
     setSeasonId("");
@@ -111,59 +157,110 @@ function MetagameContent() {
     setMegaFilter("ALL");
     setDateFrom("");
     setDateTo("");
-    setSearch("");
   }
-
-  const filteredPokemon = (data?.pokemon ?? []).filter((p) => {
-    if (!search.trim()) return true;
-    return p.name.toLowerCase().includes(search.trim().toLowerCase());
-  });
 
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100">
       <div className="mx-auto max-w-6xl px-4 py-8 space-y-6">
-        <header className="border-b border-zinc-800 pb-5 space-y-2">
-          <Link
-            href="/"
-            className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
-          >
-            ← Voltar para Table One
-          </Link>
-          <h1 className="text-2xl sm:text-3xl font-extrabold">
-            Estatísticas de Metagame
-          </h1>
-          <p className="text-sm text-zinc-400">
-            Taxa de uso por Pokémon, proporção Shadow vs. Normal e distribuição normalizada de movesets por torneio, liga, modalidade ou período.
-          </p>
-        </header>
-
-        {/* PAINEL DE FILTROS */}
-        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-              Filtros da Amostragem
-            </h2>
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="text-xs text-emerald-400 hover:underline"
+        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-zinc-800 pb-5">
+          <div>
+            <Link
+              href="/tournaments"
+              className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
             >
-              Limpar filtros
-            </button>
+              ← Torneios
+            </Link>
+            <h1 className="mt-1 text-3xl font-extrabold">
+              Estatísticas de Metagame
+            </h1>
+            <p className="text-sm text-zinc-400">
+              Uso de Pokémon, proporção Shadow vs. Normal e distribuição exata de golpes nos times Show 6.
+            </p>
           </div>
 
+          {data && (
+            <div className="flex gap-3 text-xs">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
+                <p className="text-zinc-400">Amostra (N)</p>
+                <p className="text-lg font-bold text-emerald-400">
+                  {data.sample.teamsCount} times
+                </p>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2">
+                <p className="text-zinc-400">Torneios</p>
+                <p className="text-lg font-bold text-zinc-100">
+                  {data.sample.tournamentsCount}
+                </p>
+              </div>
+            </div>
+          )}
+        </header>
+
+        {/* FILTROS COMBINÁVEIS */}
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Modalidade
+              </label>
+              <select
+                value={battleFormat}
+                onChange={(e) => setBattleFormat(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs"
+              >
+                <option value="ALL">Todas as modalidades</option>
+                {BATTLE_FORMATS.map((code) => (
+                  <option key={code} value={code}>
+                    {BATTLE_FORMAT_META[code].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Regra de Megas
+              </label>
+              <select
+                value={megaFilter}
+                onChange={(e) => setMegaFilter(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs"
+              >
+                <option value="ALL">Todos (Com e Sem Mega)</option>
+                <option value="NO_MEGA">Apenas Sem Mega</option>
+                <option value="ONLY_MEGA">Apenas Com Mega</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-400">
+                Liga
+              </label>
+              <select
+                value={leagueId}
+                onChange={(e) => {
+                  setLeagueId(e.target.value);
+                  setTournamentId("");
+                }}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Todas as ligas</option>
+                {(data?.filters.leagues ?? []).map((lg) => (
+                  <option key={lg.id} value={lg.id}>
+                    {lg.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div>
               <label className="block text-[11px] font-medium text-zinc-400">
                 Torneio específico
               </label>
               <select
                 value={tournamentId}
-                onChange={(e) => {
-                  setTournamentId(e.target.value);
-                  if (e.target.value) setLeagueId("");
-                }}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
+                onChange={(e) => setTournamentId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs"
               >
                 <option value="">Todos os torneios</option>
                 {(data?.filters.tournaments ?? []).map((t) => (
@@ -176,20 +273,17 @@ function MetagameContent() {
 
             <div>
               <label className="block text-[11px] font-medium text-zinc-400">
-                Liga
+                Temporada
               </label>
               <select
-                value={leagueId}
-                onChange={(e) => {
-                  setLeagueId(e.target.value);
-                  if (e.target.value) setTournamentId("");
-                }}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
+                value={seasonId}
+                onChange={(e) => setSeasonId(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs"
               >
-                <option value="">Todas as ligas</option>
-                {(data?.filters.leagues ?? []).map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
+                <option value="">Todas as temporadas</option>
+                {(data?.filters.seasons ?? []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
                   </option>
                 ))}
               </select>
@@ -197,284 +291,167 @@ function MetagameContent() {
 
             <div>
               <label className="block text-[11px] font-medium text-zinc-400">
-                Modalidade (BattleFormat)
-              </label>
-              <select
-                value={battleFormat}
-                onChange={(e) => setBattleFormat(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
-              >
-                <option value="ALL">Todas as modalidades</option>
-                <option value="GREAT">Great League</option>
-                <option value="ULTRA">Ultra League</option>
-                <option value="MASTER">Master League</option>
-                <option value="LIMITED_CUP">Copa Temática</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-zinc-400">
-                Regra de Megas
-              </label>
-              <select
-                value={megaFilter}
-                onChange={(e) => setMegaFilter(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
-              >
-                <option value="ALL">Com e sem Megas</option>
-                <option value="NO_MEGA">Apenas torneios sem Megas</option>
-                <option value="ONLY_MEGA">Apenas torneios com Megas</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {(data?.filters.seasons.length ?? 0) > 0 && (
-              <div>
-                <label className="block text-[11px] font-medium text-zinc-400">
-                  Temporada
-                </label>
-                <select
-                  value={seasonId}
-                  onChange={(e) => setSeasonId(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
-                >
-                  <option value="">Todas as temporadas</option>
-                  {(data?.filters.seasons ?? []).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-[11px] font-medium text-zinc-400">
-                Período — De
+                Data inicial
               </label>
               <input
                 type="date"
                 value={dateFrom}
                 onChange={(e) => setDateFrom(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs"
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs"
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-medium text-zinc-400">
-                Período — Até
+                Data final
               </label>
               <input
                 type="date"
                 value={dateTo}
                 onChange={(e) => setDateTo(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs"
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs"
               />
             </div>
 
-            <div>
-              <label className="block text-[11px] font-medium text-zinc-400">
-                Buscar Pokémon na lista
-              </label>
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Ex: Ninetales, Sableye..."
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
-              />
+            <div className="flex items-end">
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-500"
+              >
+                Limpar Filtros
+              </button>
             </div>
           </div>
         </section>
 
-        {/* RESUMO DA AMOSTRAGEM */}
-        <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-            <p className="text-xs text-emerald-200/80">
-              Amostragem (Equipes Show 6)
-            </p>
-            <p className="mt-1 text-2xl font-extrabold text-emerald-300">
-              N = {data?.sample.teamsCount ?? 0}
-            </p>
-          </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-            <p className="text-xs text-zinc-400">Torneios na Amostra</p>
-            <p className="mt-1 text-2xl font-bold">
-              {data?.sample.tournamentsCount ?? 0}
-            </p>
-          </div>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-            <p className="text-xs text-zinc-400">Espécies Distintas Usadas</p>
-            <p className="mt-1 text-2xl font-bold text-sky-300">
-              {data?.pokemon.length ?? 0}
-            </p>
-          </div>
-        </section>
-
-        {/* RANKING DO METAGAME */}
+        {/* RANKING DE POKÉMON */}
         {loading ? (
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-10 text-center text-sm text-zinc-400">
             Calculando estatísticas de metagame...
           </div>
-        ) : filteredPokemon.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-10 text-center space-y-2">
-            <p className="text-zinc-300 font-medium">
-              Nenhum time Show 6 encontrado para os filtros selecionados.
-            </p>
-            <p className="text-xs text-zinc-500">
-              Inscreva times Show 6 em torneios para alimentar automaticamente o relatório de metagame.
-            </p>
+        ) : !data || data.pokemon.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 p-10 text-center text-sm text-zinc-500">
+            Nenhum time Show 6 público encontrado para os filtros selecionados.
           </div>
         ) : (
-          <div className="space-y-3">
-            {filteredPokemon.map((p, idx) => {
-              const isExpanded = expandedId === p.speciesId;
-              const topMoveset = p.movesets[0];
+          <section className="space-y-3">
+            {data.pokemon.map((pk, idx) => (
+              <div
+                key={pk.speciesId}
+                className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <span className="w-7 text-center font-mono text-sm font-bold text-zinc-500">
+                      #{idx + 1}
+                    </span>
 
-              return (
-                <div
-                  key={p.speciesId}
-                  className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-7 text-xs font-mono font-bold text-zinc-500">
-                        #{idx + 1}
-                      </span>
-                      {p.spriteUrl && (
-                        <img
-                          src={p.spriteUrl}
-                          alt={p.name}
-                          className="h-12 w-12 object-contain shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-base font-bold text-zinc-100">
-                            {p.name}
-                          </h3>
-                          {p.isMega && (
-                            <span className="rounded bg-pink-500/20 border border-pink-500/40 px-1.5 py-0.5 text-[10px] font-bold text-pink-200">
-                              MEGA
-                            </span>
-                          )}
-                        </div>
-                        {topMoveset && (
-                          <p className="text-xs text-zinc-400 truncate">
-                            Principal ({topMoveset.pct}%):{" "}
-                            <span className="text-zinc-200">
-                              {topMoveset.fastMoveName} ·{" "}
-                              {topMoveset.chargedMoveNames.join(" / ")}
-                              {topMoveset.megaMoveName
-                                ? ` · 🔒 ${topMoveset.megaMoveName}`
-                                : ""}
-                            </span>
-                          </p>
+                    {pk.spriteUrl && (
+                      <img
+                        src={pk.spriteUrl}
+                        alt={pk.name}
+                        loading="lazy"
+                        className="h-14 w-14 object-contain"
+                      />
+                    )}
+
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-bold text-zinc-100">
+                          {pk.name}
+                        </h2>
+                        {pk.isMega && (
+                          <span className="rounded bg-pink-500/20 border border-pink-400/40 px-1.5 py-0.5 text-[10px] font-bold text-pink-200">
+                            MEGA
+                          </span>
+                        )}
+                        <span className="text-[11px] uppercase text-zinc-500">
+                          {pk.types.join(" / ")}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+                        <span>
+                          Presente em{" "}
+                          <strong className="text-emerald-300">
+                            {pk.usagePct}%
+                          </strong>{" "}
+                          dos times ({pk.teamCount}/{data.sample.teamsCount})
+                        </span>
+
+                        {pk.shadowEligible && !pk.isMega && (
+                          <span>
+                            ·{" "}
+                            <strong className="text-purple-300">
+                              {pk.shadowPct}% Shadow
+                            </strong>{" "}
+                            ({pk.shadowCount}) /{" "}
+                            <strong className="text-zinc-200">
+                              {pk.normalPct}% Normal
+                            </strong>{" "}
+                            ({pk.normalCount})
+                          </span>
                         )}
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
-                        <p className="text-lg font-extrabold text-emerald-300">
-                          {p.usagePct}%
-                        </p>
-                        <p className="text-[11px] text-zinc-400">
-                          {p.teamCount} de {data?.sample.teamsCount} equipes
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedId(isExpanded ? null : p.speciesId)
-                        }
-                        className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:border-emerald-500"
-                      >
-                        {isExpanded
-                          ? "Ocultar"
-                          : `Movesets (${p.movesets.length})`}
-                      </button>
-                    </div>
                   </div>
 
-                  {/* BARRA DE USO + PROPORÇÃO SHADOW VS NORMAL */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-zinc-400">
-                        <span>Presença no Meta</span>
-                        <span>{p.usagePct}%</span>
-                      </div>
-                      <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
-                        <div
-                          className="h-full bg-emerald-500 rounded-full"
-                          style={{ width: `${Math.min(100, p.usagePct)}%` }}
-                        />
-                      </div>
+                  {/* BARRA DE USO */}
+                  <div className="w-full sm:w-44 space-y-1">
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className="h-full rounded-full bg-emerald-500"
+                        style={{ width: `${Math.min(100, pk.usagePct)}%` }}
+                      />
                     </div>
-
-                    {(p.shadowEligible || p.shadowCount > 0) && (
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-[11px]">
-                          <span className="text-purple-300">
-                            🔥 Shadow: {p.shadowPct}% ({p.shadowCount})
-                          </span>
-                          <span className="text-zinc-400">
-                            Normal: {p.normalPct}% ({p.normalCount})
-                          </span>
-                        </div>
-                        <div className="h-2 w-full rounded-full bg-zinc-700 overflow-hidden flex">
-                          <div
-                            className="h-full bg-purple-500"
-                            style={{ width: `${p.shadowPct}%` }}
-                          />
-                        </div>
+                    {pk.shadowEligible && !pk.isMega && (
+                      <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          className="h-full bg-purple-500"
+                          style={{ width: `${pk.shadowPct}%` }}
+                          title={`Shadow: ${pk.shadowPct}%`}
+                        />
+                        <div
+                          className="h-full bg-zinc-400"
+                          style={{ width: `${pk.normalPct}%` }}
+                          title={`Normal: ${pk.normalPct}%`}
+                        />
                       </div>
                     )}
                   </div>
+                </div>
 
-                  {/* DISTRIBUIÇÃO COMPLETA DE MOVESETS */}
-                  {isExpanded && (
-                    <div className="border-t border-zinc-800/80 pt-3 space-y-2">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                        Distribuição de Movesets (normalizada)
-                      </p>
-                      <div className="space-y-2">
-                        {p.movesets.map((ms) => (
-                          <div
-                            key={ms.key}
-                            className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs space-y-1"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-medium text-zinc-200">
-                                {ms.fastMoveName} ·{" "}
-                                {ms.chargedMoveNames.join(" + ")}
-                                {ms.megaMoveName && (
-                                  <span className="ml-1.5 text-pink-300">
-                                    + 🔒 {ms.megaMoveName}
-                                  </span>
-                                )}
-                              </span>
-                              <span className="font-mono text-emerald-300 font-semibold">
-                                {ms.pct}% ({ms.count})
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
-                              <div
-                                className="h-full bg-sky-400 rounded-full"
-                                style={{ width: `${ms.pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        ))}
+                {/* DISTRIBUIÇÃO DE MOVESETS */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-zinc-800/80">
+                  {pk.movesets.map((ms) => (
+                    <div
+                      key={ms.key}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-zinc-200 truncate">
+                          ⚡ {ms.fastMoveName}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          • {ms.chargedMoveNames.join(" + ")}
+                        </p>
+                        {ms.megaMoveName && (
+                          <p className="text-[11px] font-semibold text-pink-300 truncate">
+                            🔒 {ms.megaMoveName}
+                          </p>
+                        )}
+                      </div>
+                      <div className="shrink-0 text-right font-mono">
+                        <p className="font-bold text-emerald-300">{ms.pct}%</p>
+                        <p className="text-[10px] text-zinc-500">{ms.count}x</p>
                       </div>
                     </div>
-                  )}
+                  ))}
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            ))}
+          </section>
         )}
       </div>
     </main>
@@ -482,11 +459,15 @@ function MetagameContent() {
 }
 
 export default function MetagamePage() {
+  if (!METAGAME_ENABLED) {
+    return <MetagameDisabledNotice />;
+  }
+
   return (
     <Suspense
       fallback={
         <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
-          Carregando estatísticas de metagame...
+          Carregando estatísticas...
         </main>
       }
     >

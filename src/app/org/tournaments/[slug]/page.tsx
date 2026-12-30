@@ -27,6 +27,7 @@ import { TournamentBracketPanel } from "@/components/TournamentBracketPanel";
 import { AwardBadge } from "@/components/AwardBadge";
 import { CountryBadge } from "@/components/CountryBadge";
 import { ActionToast, type ToastMessage } from "@/components/ActionToast";
+import { OrgContextButton } from "@/components/OrgContextButton";
 import type { BestAwardBadge } from "@/lib/awards-constants";
 
 type OrgTab = "control" | "participants" | "settings";
@@ -48,6 +49,13 @@ interface StageDetail {
   matchCount: number;
 }
 
+interface RosterPlayerSquadTag {
+  id: string;
+  tag: string;
+  name: string;
+  disqualified: boolean;
+}
+
 interface TournamentDetailData {
   tournament: {
     id: string;
@@ -63,6 +71,7 @@ interface TournamentDetailData {
     battleFormat: string;
     isHybridFormat: boolean;
     allowMegas: boolean;
+    allowMultiSquadPlayer?: boolean;
     cupRulesSummary: string | null;
     requireShowSix: boolean;
     showSixVisibility: "OPPONENT_ONLY" | "PUBLIC";
@@ -121,6 +130,7 @@ interface TournamentDetailData {
     hasAccount: boolean;
     bestAward: BestAwardBadge | null;
     participantId: string;
+    teams?: RosterPlayerSquadTag[];
     teamId: string | null;
     teamTag: string | null;
     teamName: string | null;
@@ -204,6 +214,7 @@ function OrgTournamentManageContent() {
   const [editLockPolicy, setEditLockPolicy] = useState<
     "FIXED_TOURNAMENT" | "PER_ROUND"
   >("FIXED_TOURNAMENT");
+  const [editAllowMultiSquad, setEditAllowMultiSquad] = useState(false);
   const [editAutoAdvance, setEditAutoAdvance] = useState(false);
   const [editChatEnabled, setEditChatEnabled] = useState(false);
   const [editStartMode, setEditStartMode] = useState<"MANUAL" | "AUTOMATIC">(
@@ -244,6 +255,7 @@ function OrgTournamentManageContent() {
       setEditRequireShowSix(t.requireShowSix);
       setEditVisibility(t.showSixVisibility);
       setEditLockPolicy(t.showSixLockPolicy);
+      setEditAllowMultiSquad(Boolean(t.allowMultiSquadPlayer));
       setEditAutoAdvance(t.autoAdvanceRound || t.autoAdvancePhase);
       setEditChatEnabled(t.chatEnabled);
       setEditStartMode(t.startMode);
@@ -305,14 +317,34 @@ function OrgTournamentManageContent() {
     const list = data?.rosterPlayers ?? [];
     const q = orgPlayerSearch.trim().toLowerCase();
     return list.filter((pl) => {
-      if (orgSquadFilter !== "ALL" && pl.teamId !== orgSquadFilter) {
+      const teams =
+        pl.teams && pl.teams.length > 0
+          ? pl.teams
+          : pl.teamId && pl.teamTag
+          ? [
+              {
+                id: pl.teamId,
+                tag: pl.teamTag,
+                name: pl.teamName ?? "",
+                disqualified: pl.squadDisqualified,
+              },
+            ]
+          : [];
+
+      if (
+        orgSquadFilter !== "ALL" &&
+        !teams.some((t) => t.id === orgSquadFilter)
+      ) {
         return false;
       }
       if (
         q &&
         !pl.displayNick.toLowerCase().includes(q) &&
-        !(pl.teamTag?.toLowerCase().includes(q) ?? false) &&
-        !(pl.teamName?.toLowerCase().includes(q) ?? false)
+        !teams.some(
+          (t) =>
+            t.tag.toLowerCase().includes(q) ||
+            t.name.toLowerCase().includes(q)
+        )
       ) {
         return false;
       }
@@ -468,6 +500,9 @@ function OrgTournamentManageContent() {
         payload.showSixLockPolicy = editLockPolicy;
         payload.startMode = editStartMode;
         payload.startsAt = toIsoOrNull(editStartsAt);
+        if (data.tournament.mode === "TEAM") {
+          payload.allowMultiSquadPlayer = editAllowMultiSquad;
+        }
       }
 
       const res = await fetch(`/api/tournaments/${slug}`, {
@@ -726,12 +761,11 @@ function OrgTournamentManageContent() {
               </div>
             </div>
 
-            <Link
-              href={`/tournaments/${tournament.slug}`}
-              className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
-            >
-              🎮 Ver como Usuário
-            </Link>
+            <OrgContextButton
+              direction="to-user"
+              targetHref={`/tournaments/${tournament.slug}`}
+              label="Ver como Usuário"
+            />
           </div>
 
           {/* 3 ABAS LIMPAS */}
@@ -1070,49 +1104,75 @@ function OrgTournamentManageContent() {
                   </p>
                 ) : (
                   <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/60">
-                    {filteredRosterPlayers.map((pl, idx) => (
-                      <div
-                        key={`${pl.participantId}-${pl.playerId}`}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs sm:text-sm"
-                      >
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span className="w-6 font-mono text-xs text-zinc-500">
-                            #{idx + 1}
-                          </span>
-                          <Link
-                            href={`/players/${encodeURIComponent(pl.displayNick)}`}
-                            className={`font-semibold hover:text-emerald-300 ${
-                              pl.squadDisqualified
-                                ? "text-zinc-500 line-through"
-                                : "text-zinc-100"
-                            }`}
-                          >
-                            {pl.displayNick}
-                          </Link>
-                          <CountryBadge countryCode={pl.countryCode} />
-                          <AwardBadge award={pl.bestAward} />
-                          {!pl.hasAccount && (
-                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                              Sem conta
+                    {filteredRosterPlayers.map((pl, idx) => {
+                      const plTeams =
+                        pl.teams && pl.teams.length > 0
+                          ? pl.teams
+                          : pl.teamId && pl.teamTag
+                          ? [
+                              {
+                                id: pl.teamId,
+                                tag: pl.teamTag,
+                                name: pl.teamName ?? "",
+                                disqualified: pl.squadDisqualified,
+                              },
+                            ]
+                          : [];
+
+                      return (
+                        <div
+                          key={pl.playerId}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs sm:text-sm"
+                        >
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="w-6 font-mono text-xs text-zinc-500">
+                              #{idx + 1}
                             </span>
-                          )}
-                          {pl.squadDisqualified && (
-                            <span className="rounded border border-red-500/35 bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
-                              DQ
-                            </span>
+                            <Link
+                              href={`/players/${encodeURIComponent(pl.displayNick)}`}
+                              className={`font-semibold hover:text-emerald-300 ${
+                                pl.squadDisqualified
+                                  ? "text-zinc-500 line-through"
+                                  : "text-zinc-100"
+                              }`}
+                            >
+                              {pl.displayNick}
+                            </Link>
+                            <CountryBadge countryCode={pl.countryCode} />
+                            <AwardBadge award={pl.bestAward} />
+                            {!pl.hasAccount && (
+                              <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                                Sem conta
+                              </span>
+                            )}
+                            {pl.squadDisqualified && (
+                              <span className="rounded border border-red-500/35 bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                                DQ
+                              </span>
+                            )}
+                          </div>
+
+                          {plTeams.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {plTeams.map((tm) => (
+                                <Link
+                                  key={tm.id}
+                                  href={`/squads/${encodeURIComponent(tm.tag)}`}
+                                  title={tm.name}
+                                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                                    tm.disqualified
+                                      ? "border-red-500/30 bg-red-500/10 text-red-300 line-through"
+                                      : "border-zinc-800 bg-zinc-900 text-sky-200 hover:border-sky-500/50"
+                                  }`}
+                                >
+                                  {tm.tag}
+                                </Link>
+                              ))}
+                            </div>
                           )}
                         </div>
-
-                        {pl.teamTag && (
-                          <Link
-                            href={`/squads/${encodeURIComponent(pl.teamTag)}`}
-                            className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:border-sky-500/50"
-                          >
-                            {pl.teamTag} {pl.teamName}
-                          </Link>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -1285,7 +1345,7 @@ function OrgTournamentManageContent() {
                 </div>
               </div>
 
-              {/* SHOW 6, AUTOMAÇÃO E CHAT */}
+              {/* SHOW 6, MULTI-ESQUADRÃO, AUTOMAÇÃO E CHAT */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-800/80">
                 <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs">
                   <input
@@ -1311,6 +1371,24 @@ function OrgTournamentManageContent() {
                     {tournament.isAtomic && "(Atômico)"}
                   </span>
                 </label>
+
+                {isTeamMode && (
+                  <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      disabled={!isPreStart || isEnded}
+                      checked={editAllowMultiSquad}
+                      onChange={(e) => setEditAllowMultiSquad(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-amber-400"
+                    />
+                    <span className="leading-snug">
+                      Permitir jogador em mais de um esquadrão {!isPreStart && "🔒"}
+                      <span className="block text-[11px] text-zinc-500">
+                        Em confrontos entre dois esquadrões com o mesmo jogador, quem escalar primeiro fixa o jogador para o seu lado.
+                      </span>
+                    </span>
+                  </label>
+                )}
 
                 <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 space-y-1.5 sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
