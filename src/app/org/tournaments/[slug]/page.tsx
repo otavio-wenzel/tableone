@@ -103,11 +103,29 @@ interface TournamentDetailData {
     showSixLocked: boolean;
     disqualified: boolean;
     bestAward: BestAwardBadge | null;
+    rosterCount?: number;
+    roster?: Array<{
+      playerId: string;
+      displayNick: string;
+      countryCode: string | null;
+    }>;
   }>;
   viewer: {
     authenticated: boolean;
     adminRole: "MASTER" | "ADMIN" | null;
   };
+  rosterPlayers?: Array<{
+    playerId: string;
+    displayNick: string;
+    countryCode: string | null;
+    hasAccount: boolean;
+    bestAward: BestAwardBadge | null;
+    participantId: string;
+    teamId: string | null;
+    teamTag: string | null;
+    teamName: string | null;
+    squadDisqualified: boolean;
+  }>;
 }
 
 interface TournamentAdminRow {
@@ -162,6 +180,12 @@ function OrgTournamentManageContent() {
     id: string;
     displayNick: string;
   } | null>(null);
+
+  const [orgParticipantView, setOrgParticipantView] = useState<
+    "squads" | "players"
+  >("squads");
+  const [orgPlayerSearch, setOrgPlayerSearch] = useState("");
+  const [orgSquadFilter, setOrgSquadFilter] = useState("ALL");
 
   // Configurações gerais editáveis
   const [editName, setEditName] = useState("");
@@ -276,6 +300,25 @@ function OrgTournamentManageContent() {
     () => data?.activeStage?.format === "ROUND_ROBIN",
     [data?.activeStage?.format]
   );
+
+  const filteredRosterPlayers = useMemo(() => {
+    const list = data?.rosterPlayers ?? [];
+    const q = orgPlayerSearch.trim().toLowerCase();
+    return list.filter((pl) => {
+      if (orgSquadFilter !== "ALL" && pl.teamId !== orgSquadFilter) {
+        return false;
+      }
+      if (
+        q &&
+        !pl.displayNick.toLowerCase().includes(q) &&
+        !(pl.teamTag?.toLowerCase().includes(q) ?? false) &&
+        !(pl.teamName?.toLowerCase().includes(q) ?? false)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data?.rosterPlayers, orgPlayerSearch, orgSquadFilter]);
 
   async function handleStatusChange(nextStatus: string) {
     if (
@@ -570,6 +613,7 @@ function OrgTournamentManageContent() {
   }
 
   const { tournament, stages, boardConfigs, participants, viewer } = data;
+  const isTeamMode = tournament.mode === "TEAM";
   const isMaster = viewer.adminRole === "MASTER";
   const isPreStart =
     tournament.status === "DRAFT" || tournament.status === "REGISTRATION_OPEN";
@@ -669,7 +713,10 @@ function OrgTournamentManageContent() {
                     : BATTLE_FORMAT_LABELS[tournament.battleFormat] ??
                       tournament.battleFormat}
                 </span>
-                <span>· {participants.length} inscrito(s)</span>
+                <span>
+                  · {participants.length}{" "}
+                  {isTeamMode ? "esquadrão(ões)" : "inscrito(s)"}
+                </span>
                 <span>· {formatBestOfShort(tournament.bestOf)}</span>
                 {tournament.cupRulesSummary && (
                   <span className="text-emerald-300">
@@ -693,7 +740,9 @@ function OrgTournamentManageContent() {
               { id: "control" as const, label: "Controle & Chaves" },
               {
                 id: "participants" as const,
-                label: `Participantes (${participants.length})`,
+                label: isTeamMode
+                  ? `Esquadrões & Jogadores (${participants.length})`
+                  : `Participantes (${participants.length})`,
               },
               { id: "settings" as const, label: "Configurações" },
             ].map((item) => {
@@ -798,7 +847,7 @@ function OrgTournamentManageContent() {
           </div>
         )}
 
-        {/* ABA 2: PARTICIPANTES (REMOVER ANTES DE INICIAR / DESQUALIFICAR EM ANDAMENTO) */}
+        {/* ABA 2: PARTICIPANTES (ESQUADRÕES / JOGADORES INDIVIDUAIS) */}
         {tab === "participants" && (
           <div className="space-y-5">
             {isPreStart && tournament.mode === "SOLO" && (
@@ -828,101 +877,246 @@ function OrgTournamentManageContent() {
               </form>
             )}
 
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+            {isTeamMode && (
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold">
-                  Inscritos ({participants.length}
-                  {tournament.maxParticipants
-                    ? `/${tournament.maxParticipants}`
-                    : ""}
-                  )
-                </h2>
-                {isInProgress && (
-                  <span className="text-[11px] text-zinc-500">
-                    Após iniciar, participantes não são excluídos — use Desqualificar para preservar o histórico.
-                  </span>
-                )}
-              </div>
-
-              {participants.length === 0 ? (
-                <p className="text-xs text-zinc-500 py-4 text-center">
-                  Nenhum participante inscrito ainda.
-                </p>
-              ) : (
-                <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/60">
-                  {participants.map((p, idx) => (
-                    <div
-                      key={p.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs sm:text-sm"
-                    >
-                      <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <span className="w-6 font-mono text-xs text-zinc-500">
-                          #{idx + 1}
-                        </span>
-                        <span
-                          className={`font-semibold ${
-                            p.disqualified
-                              ? "text-zinc-500 line-through"
-                              : "text-zinc-100"
-                          }`}
-                        >
-                          {p.displayNick}
-                        </span>
-                        <CountryBadge countryCode={p.countryCode} />
-                        <AwardBadge award={p.bestAward} />
-                        {!p.hasAccount && !p.teamId && (
-                          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                            Sem conta
-                          </span>
-                        )}
-                        {p.disqualified && (
-                          <span className="rounded bg-red-500/20 border border-red-500/35 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
-                            DESQUALIFICADO
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {p.hasShowSix && (
-                          <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
-                            {p.showSixLocked ? "🔒 Show 6" : "✔ Show 6"}
-                          </span>
-                        )}
-
-                        {isPreStart && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              handleRemoveBeforeStart(p.id, p.displayNick)
-                            }
-                            className="rounded-lg border border-red-500/35 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-500/10"
-                          >
-                            Remover
-                          </button>
-                        )}
-
-                        {isInProgress && !p.disqualified && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              setDqTarget({
-                                id: p.id,
-                                displayNick: p.displayNick,
-                              })
-                            }
-                            className="rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/20"
-                          >
-                            Desqualificar
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setOrgParticipantView("squads")}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                      orgParticipantView === "squads"
+                        ? "border-amber-400/70 bg-amber-500/15 text-amber-200"
+                        : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    Esquadrões ({participants.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrgParticipantView("players")}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                      orgParticipantView === "players"
+                        ? "border-sky-400/70 bg-sky-500/15 text-sky-200"
+                        : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    Jogadores Individuais ({(data.rosterPlayers ?? []).length})
+                  </button>
                 </div>
-              )}
-            </section>
+              </div>
+            )}
+
+            {!(isTeamMode && orgParticipantView === "players") ? (
+              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold">
+                    {isTeamMode ? "Esquadrões Inscritos" : "Inscritos"} (
+                    {participants.length}
+                    {tournament.maxParticipants
+                      ? `/${tournament.maxParticipants}`
+                      : ""}
+                    )
+                  </h2>
+                  {isInProgress && (
+                    <span className="text-[11px] text-zinc-500">
+                      Após iniciar, participantes não são excluídos — use Desqualificar para preservar o histórico.
+                    </span>
+                  )}
+                </div>
+
+                {participants.length === 0 ? (
+                  <p className="text-xs text-zinc-500 py-4 text-center">
+                    Nenhum {isTeamMode ? "esquadrão" : "participante"} inscrito ainda.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/60">
+                    {participants.map((p, idx) => (
+                      <div
+                        key={p.id}
+                        className="px-3.5 py-2.5 space-y-2 text-xs sm:text-sm"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="w-6 font-mono text-xs text-zinc-500">
+                              #{idx + 1}
+                            </span>
+                            <span
+                              className={`font-semibold ${
+                                p.disqualified
+                                  ? "text-zinc-500 line-through"
+                                  : "text-zinc-100"
+                              }`}
+                            >
+                              {p.displayNick}
+                            </span>
+                            <CountryBadge countryCode={p.countryCode} />
+                            <AwardBadge award={p.bestAward} />
+                            {!p.hasAccount && !p.teamId && (
+                              <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                                Sem conta
+                              </span>
+                            )}
+                            {p.disqualified && (
+                              <span className="rounded bg-red-500/20 border border-red-500/35 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                                DESQUALIFICADO
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {isTeamMode && (
+                              <span className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400">
+                                {p.rosterCount ?? 0} jogador(es)
+                              </span>
+                            )}
+
+                            {p.hasShowSix && (
+                              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                                {p.showSixLocked ? "🔒 Show 6" : "✔ Show 6"}
+                              </span>
+                            )}
+
+                            {isPreStart && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleRemoveBeforeStart(p.id, p.displayNick)
+                                }
+                                className="rounded-lg border border-red-500/35 px-2.5 py-1 text-[11px] text-red-300 hover:bg-red-500/10"
+                              >
+                                Remover
+                              </button>
+                            )}
+
+                            {isInProgress && !p.disqualified && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  setDqTarget({
+                                    id: p.id,
+                                    displayNick: p.displayNick,
+                                  })
+                                }
+                                className="rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/20"
+                              >
+                                Desqualificar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isTeamMode && p.roster && p.roster.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pl-8">
+                            {p.roster.map((m) => (
+                              <Link
+                                key={m.playerId}
+                                href={`/players/${encodeURIComponent(m.displayNick)}`}
+                                className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/70 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-400/40 hover:text-amber-200"
+                              >
+                                <span>{m.displayNick}</span>
+                                <CountryBadge countryCode={m.countryCode} />
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-sky-200">
+                    Jogadores Individuais ({(data.rosterPlayers ?? []).length})
+                  </h2>
+                  <span className="text-[11px] text-zinc-500">
+                    Todos os jogadores inscritos nos elencos dos esquadrões.
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={orgPlayerSearch}
+                    onChange={(e) => setOrgPlayerSearch(e.target.value)}
+                    placeholder="Buscar por nick ou esquadrão..."
+                    className="flex-1 min-w-44 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
+                  />
+                  {participants.length > 1 && (
+                    <select
+                      value={orgSquadFilter}
+                      onChange={(e) => setOrgSquadFilter(e.target.value)}
+                      className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus:border-sky-500 focus:outline-none"
+                    >
+                      <option value="ALL">Todos os Esquadrões</option>
+                      {participants.map(
+                        (p) =>
+                          p.teamId && (
+                            <option key={p.teamId} value={p.teamId}>
+                              {p.displayNick}
+                            </option>
+                          )
+                      )}
+                    </select>
+                  )}
+                </div>
+
+                {filteredRosterPlayers.length === 0 ? (
+                  <p className="text-xs text-zinc-500 py-4 text-center">
+                    Nenhum jogador encontrado.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/60">
+                    {filteredRosterPlayers.map((pl, idx) => (
+                      <div
+                        key={`${pl.participantId}-${pl.playerId}`}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs sm:text-sm"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="w-6 font-mono text-xs text-zinc-500">
+                            #{idx + 1}
+                          </span>
+                          <Link
+                            href={`/players/${encodeURIComponent(pl.displayNick)}`}
+                            className={`font-semibold hover:text-emerald-300 ${
+                              pl.squadDisqualified
+                                ? "text-zinc-500 line-through"
+                                : "text-zinc-100"
+                            }`}
+                          >
+                            {pl.displayNick}
+                          </Link>
+                          <CountryBadge countryCode={pl.countryCode} />
+                          <AwardBadge award={pl.bestAward} />
+                          {!pl.hasAccount && (
+                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                              Sem conta
+                            </span>
+                          )}
+                          {pl.squadDisqualified && (
+                            <span className="rounded border border-red-500/35 bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                              DQ
+                            </span>
+                          )}
+                        </div>
+
+                        {pl.teamTag && (
+                          <Link
+                            href={`/squads/${encodeURIComponent(pl.teamTag)}`}
+                            className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:border-sky-500/50"
+                          >
+                            {pl.teamTag} {pl.teamName}
+                          </Link>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         )}
 

@@ -32,6 +32,7 @@ model Player {
   region         String?
   userId         Uuid?              @unique
   createdAt      DateTime           @default(now()) @onCreate(now())
+  lastActivityAt DateTime           @default(now()) @onCreate(now())
   updatedAt      temporal.UpdatedAt
 
   user               User?                   @relation(fields: [userId], references: [id])
@@ -50,6 +51,7 @@ model Player {
   subMatchesWon SubMatch[] @relation("SubMatchWinner")
 
   @@index([countryCode, region])
+  @@index([lastActivityAt])
 }
 
 // ==========================================
@@ -126,12 +128,16 @@ model Team {
   countryCode String?
   logoUrl     String?
   createdAt   DateTime  @default(now()) @onCreate(now())
+  lastActivityAt DateTime @default(now()) @onCreate(now())
   deletedAt   DateTime?
 
   members         TeamMember[]
   participations  Participant[]
   leagueStandings LeagueStanding[]
   awards          Award[]
+
+  
+  @@index([lastActivityAt])
 }
 
 model TeamMember {
@@ -250,6 +256,7 @@ model League {
   countryCode String?
   region      String?
   createdAt   DateTime  @default(now()) @onCreate(now())
+  lastActivityAt DateTime @default(now()) @onCreate(now())
   deletedAt   DateTime?
 
   admins      LeagueAdmin[]
@@ -257,6 +264,8 @@ model League {
   standings   LeagueStanding[]
   awards      Award[]
   members     LeagueMember[]
+
+  @@index([lastActivityAt])
 }
 
 model LeagueAdmin {
@@ -321,6 +330,7 @@ model Tournament {
   maxParticipants   Int?              // NULL = sem limite de vagas
   bestOf            Int               @default(3)
   startMode         StartMode         @default(MANUAL)
+  lastActivityAt    DateTime          @default(now()) @onCreate(now())
   registrationOpensAt     DateTime?
 
   // Modalidade e Megas (usado quando isHybridFormat = false)
@@ -376,6 +386,7 @@ model Tournament {
   awards       Award[]
 
   @@index([leagueId])
+  @@index([lastActivityAt])
   @@index([seasonId, battleFormat])
   @@index([startsAt, battleFormat])
   @@index([chatExpiresAt])
@@ -582,6 +593,8 @@ enum MatchResolution {
   NORMAL
   BYE
   DISQUALIFICATION
+  VOIDED
+  TIMEOUT_WO
 }
 
 model Match {
@@ -621,16 +634,17 @@ model Match {
 }
 
 model SubMatch {
-  id             Uuid         @id @onCreate(uuid(7))
+  id             Uuid            @id @onCreate(uuid(7))
   matchId        Uuid
   boardNumber    Int
-  battleFormat   BattleFormat @default(GREAT)
-  playerAId      Uuid
-  playerBId      Uuid
-  scoreA         Int          @default(0)
-  scoreB         Int          @default(0)
+  battleFormat   BattleFormat    @default(GREAT)
+  playerAId      Uuid?
+  playerBId      Uuid?
+  scoreA         Int             @default(0)
+  scoreB         Int             @default(0)
   winnerPlayerId Uuid?
-  status         MatchStatus  @default(SCHEDULED)
+  status         MatchStatus     @default(SCHEDULED)
+  resolution     MatchResolution @default(NORMAL)
 
   reportedScoreAByA Int?
   reportedScoreBByA Int?
@@ -641,8 +655,8 @@ model SubMatch {
   updatedAt         temporal.UpdatedAt
 
   match        Match   @relation(fields: [matchId], references: [id], onDelete: Cascade)
-  playerA      Player  @relation("SubMatchPlayerA", fields: [playerAId], references: [id])
-  playerB      Player  @relation("SubMatchPlayerB", fields: [playerBId], references: [id])
+  playerA      Player? @relation("SubMatchPlayerA", fields: [playerAId], references: [id])
+  playerB      Player? @relation("SubMatchPlayerB", fields: [playerBId], references: [id])
   winnerPlayer Player? @relation("SubMatchWinner", fields: [winnerPlayerId], references: [id])
 
   @@unique([matchId, boardNumber])

@@ -3,9 +3,15 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { validateShowSixTeam } from "@/lib/show-six";
+import {
+  touchPlayerActivity,
+  touchTournamentActivity,
+} from "@/lib/activity";
 
 const updateShowSixSchema = z.object({
   savedShowSixId: z.string().uuid(),
+  matchId: z.string().uuid().optional(),
+  subMatchId: z.string().uuid().optional(),
 });
 
 export async function POST(
@@ -34,17 +40,6 @@ export async function POST(
       );
     }
 
-    const participant = await db.orm.public.Participant
-      .where({ tournamentId: tournament.id, playerId: session.player.id })
-      .first();
-
-    if (!participant || participant.disqualified || participant.dropped) {
-      return NextResponse.json(
-        { error: "Você não é um participante ativo deste torneio." },
-        { status: 403 }
-      );
-    }
-
     const body = await request.json();
     const parsed = updateShowSixSchema.safeParse(body);
     if (!parsed.success) {
@@ -54,88 +49,241 @@ export async function POST(
       );
     }
 
+    const { savedShowSixId, matchId, subMatchId } = parsed.data;
+
     let targetStageOrder = 0;
     let targetRoundNumber = 0;
+    let targetBoardNumber = 0;
+    let targetBattleFormat = tournament.battleFormat;
+    let targetAllowMegas = tournament.allowMegas;
+    let targetMaxMegas = tournament.maxMegasPerTeam;
+    let targetAllowedTags: readonly string[] = tournament.allowedTags;
+    let targetBannedTags: readonly string[] = tournament.bannedTags;
+    let lockEntryImmediately = false;
 
-    if (tournament.status === "IN_PROGRESS") {
-      if (tournament.showSixLockPolicy !== "PER_ROUND") {
+    // =====================================================
+    // FLUXO A: MESA INDIVIDUAL DE TORNEIO DE ESQUADRÕES
+    // =====================================================
+    if (tournament.mode === "TEAM" || subMatchId) {
+      if (!subMatchId) {
         return NextResponse.json(
-          {
-            error:
-              "Este torneio utiliza time fixo e já foi iniciado — o Show 6 está travado.",
-          },
+          { error: "Abra a sua mesa do confronto para registrar seu time Show 6." },
+          { status: 400 }
+        );
+      }
+
+      if (tournament.status !== "IN_PROGRESS") {
+        return NextResponse.json(
+          { error: "O registro de Show 6 por mesa só está disponível com o torneio em andamento." },
           { status: 409 }
         );
       }
 
-      const [stagesRaw, matchesRaw] = await Promise.all([
-        db.orm.public.TournamentStage
-          .where({ tournamentId: tournament.id })
-          .all(),
-        db.orm.public.Match.where({ tournamentId: tournament.id }).all(),
-      ]);
-
-      const stages = stagesRaw.sort((a, b) => a.order - b.order);
-      let activeStage = stages[0] ?? null;
-      for (let i = stages.length - 1; i >= 0; i--) {
-        if (matchesRaw.some((m) => m.stageId === stages[i].id)) {
-          activeStage = stages[i];
-          break;
-        }
-      }
-
-      if (!activeStage) {
+      const subMatch = await db.orm.public.SubMatch
+        .where({ id: subMatchId })
+        .first();
+      if (!subMatch) {
         return NextResponse.json(
-          { error: "Nenhuma fase ativa encontrada." },
-          { status: 409 }
+          { error: "Mesa do confronto não encontrada." },
+          { status: 404 }
         );
       }
-
-      const stageMatches = matchesRaw.filter(
-        (m) => m.stageId === activeStage.id
-      );
-      const currentRound =
-        stageMatches.length > 0
-          ? Math.max(...stageMatches.map((m) => m.roundNumber))
-          : 1;
-
-      const myCurrentMatch = stageMatches.find(
-        (m) =>
-          m.roundNumber === currentRound &&
-          (m.participantAId === participant.id ||
-            m.participantBId === participant.id)
-      );
 
       if (
-        myCurrentMatch &&
-        (myCurrentMatch.status === "COMPLETED" ||
-          myCurrentMatch.status === "BYE" ||
-          myCurrentMatch.reportedScoreAByA !== null ||
-          myCurrentMatch.reportedScoreAByB !== null)
+        subMatch.playerAId !== session.player.id &&
+        subMatch.playerBId !== session.player.id
+      ) {
+        return NextResponse.json(
+          { error: "Apenas os jogadores escalados nesta mesa podem enviar o time." },
+          { status: 403 }
+        );
+      }
+
+      if (
+        subMatch.status !== "SCHEDULED" ||
+        subMatch.reportedScoreAByA !== null ||
+        subMatch.reportedScoreAByB !== null
       ) {
         return NextResponse.json(
           {
             error:
-              "Seu confronto desta rodada já recebeu reporte ou foi encerrado; o time está travado nesta rodada.",
+              "Esta mesa já recebeu reporte ou foi encerrada; o Show 6 não pode mais ser alterado.",
           },
           { status: 409 }
         );
       }
 
-      targetStageOrder = activeStage.order;
-      targetRoundNumber = currentRound;
-    } else if (
-      tournament.status !== "DRAFT" &&
-      tournament.status !== "REGISTRATION_OPEN"
-    ) {
-      return NextResponse.json(
-        { error: "Não é possível alterar o time após o encerramento do torneio." },
-        { status: 409 }
-      );
+      const match = await db.orm.public.Match
+        .where({ id: subMatch.matchId, tournamentId: tournament.id })
+        .first();
+      if (!match) {
+        return NextResponse.json(
+          { error: "Confronto não pertence a este torneio." },
+          { status: 404 }
+        );
+      }
+
+      const [stage, boardCfg] = await Promise.all([
+        db.orm.public.TournamentStage.where({ id: match.stageId }).first(),
+        db.orm.public.TournamentBoardConfig
+          .where({
+            tournamentId: tournament.id,
+            boardNumber: subMatch.boardNumber,
+          })
+          .first(),
+      ]);
+
+      targetBoardNumber = subMatch.boardNumber;
+      targetBattleFormat = boardCfg?.battleFormat ?? subMatch.battleFormat;
+      targetAllowMegas = boardCfg ? boardCfg.allowMegas : tournament.allowMegas;
+      targetMaxMegas = boardCfg
+        ? boardCfg.maxMegasPerTeam
+        : tournament.maxMegasPerTeam;
+      targetAllowedTags = boardCfg ? boardCfg.allowedTags : tournament.allowedTags;
+      targetBannedTags = boardCfg ? boardCfg.bannedTags : tournament.bannedTags;
+
+      if (tournament.showSixLockPolicy === "PER_ROUND") {
+        targetStageOrder = stage?.order ?? 1;
+        targetRoundNumber = match.roundNumber;
+      } else {
+        // FIXED_TOURNAMENT em Squad: jogador pode registrar na sua 1ª mesa daquela modalidade e depois trava
+        targetStageOrder = 0;
+        targetRoundNumber = 0;
+        lockEntryImmediately = true;
+
+        const existingFixed = await db.orm.public.ShowSixEntry
+          .where({
+            tournamentId: tournament.id,
+            playerId: session.player.id,
+          })
+          .all();
+
+        const lockedSameFormat = existingFixed.find(
+          (e) => e.battleFormat === targetBattleFormat && e.lockedAt !== null
+        );
+        if (lockedSameFormat) {
+          return NextResponse.json(
+            {
+              error:
+                "Este torneio usa Show 6 fixo e seu time para esta modalidade já foi travado.",
+            },
+            { status: 409 }
+          );
+        }
+      }
+    } else {
+      // =====================================================
+      // FLUXO B: TORNEIO SOLO
+      // =====================================================
+      const participant = await db.orm.public.Participant
+        .where({ tournamentId: tournament.id, playerId: session.player.id })
+        .first();
+
+      if (!participant || participant.disqualified || participant.dropped) {
+        return NextResponse.json(
+          { error: "Você não é um participante ativo deste torneio." },
+          { status: 403 }
+        );
+      }
+
+      if (tournament.status === "IN_PROGRESS") {
+        if (tournament.showSixLockPolicy !== "PER_ROUND") {
+          return NextResponse.json(
+            {
+              error:
+                "Este torneio utiliza time fixo e já foi iniciado — o Show 6 está travado.",
+            },
+            { status: 409 }
+          );
+        }
+
+        const [stagesRaw, matchesRaw] = await Promise.all([
+          db.orm.public.TournamentStage
+            .where({ tournamentId: tournament.id })
+            .all(),
+          db.orm.public.Match.where({ tournamentId: tournament.id }).all(),
+        ]);
+
+        const stages = stagesRaw.sort((a, b) => a.order - b.order);
+        const stageById = new Map(stages.map((s) => [s.id, s]));
+
+        let targetMatch = matchId
+          ? matchesRaw.find(
+              (m) =>
+                m.id === matchId &&
+                (m.participantAId === participant.id ||
+                  m.participantBId === participant.id)
+            ) ?? null
+          : null;
+
+        if (targetMatch) {
+          const st = stageById.get(targetMatch.stageId);
+          targetStageOrder = st?.order ?? 1;
+          targetRoundNumber = targetMatch.roundNumber;
+        } else {
+          let activeStage = stages[0] ?? null;
+          for (let i = stages.length - 1; i >= 0; i--) {
+            if (matchesRaw.some((m) => m.stageId === stages[i].id)) {
+              activeStage = stages[i];
+              break;
+            }
+          }
+
+          if (!activeStage) {
+            return NextResponse.json(
+              { error: "Nenhuma fase ativa encontrada." },
+              { status: 409 }
+            );
+          }
+
+          const stageMatches = matchesRaw.filter(
+            (m) => m.stageId === activeStage.id
+          );
+          const currentRound =
+            stageMatches.length > 0
+              ? Math.max(...stageMatches.map((m) => m.roundNumber))
+              : 1;
+
+          targetMatch =
+            stageMatches.find(
+              (m) =>
+                m.roundNumber === currentRound &&
+                (m.participantAId === participant.id ||
+                  m.participantBId === participant.id)
+            ) ?? null;
+
+          targetStageOrder = activeStage.order;
+          targetRoundNumber = currentRound;
+        }
+
+        if (
+          targetMatch &&
+          (targetMatch.status === "COMPLETED" ||
+            targetMatch.status === "BYE" ||
+            targetMatch.reportedScoreAByA !== null ||
+            targetMatch.reportedScoreAByB !== null)
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                "Seu confronto desta rodada já recebeu reporte ou foi encerrado; o time está travado nesta rodada.",
+            },
+            { status: 409 }
+          );
+        }
+      } else if (
+        tournament.status !== "DRAFT" &&
+        tournament.status !== "REGISTRATION_OPEN"
+      ) {
+        return NextResponse.json(
+          { error: "Não é possível alterar o time após o encerramento do torneio." },
+          { status: 409 }
+        );
+      }
     }
 
     const savedTeam = await db.orm.public.SavedShowSix
-      .where({ id: parsed.data.savedShowSixId, playerId: session.player.id })
+      .where({ id: savedShowSixId, playerId: session.player.id })
       .first();
 
     if (!savedTeam) {
@@ -162,25 +310,25 @@ export async function POST(
         })),
       {
         enforceSpeciesClause: true,
-        allowMegas: tournament.allowMegas,
-        maxMegasPerTeam: tournament.maxMegasPerTeam,
-        battleFormat: tournament.battleFormat,
-        allowedTags: tournament.allowedTags,
-        bannedTags: tournament.bannedTags,
+        allowMegas: targetAllowMegas,
+        maxMegasPerTeam: targetMaxMegas,
+        battleFormat: targetBattleFormat,
+        allowedTags: targetAllowedTags,
+        bannedTags: targetBannedTags,
       }
     );
 
     if (!validation.ok) {
       return NextResponse.json(
         {
-          error: `Seu time "${savedTeam.name}" não atende às regras deste torneio: ${validation.errors[0]}`,
+          error: `Seu time "${savedTeam.name}" não atende às regras desta mesa/torneio: ${validation.errors[0]}`,
           errors: validation.errors,
         },
         { status: 422 }
       );
     }
 
-    // Remove entrada anterior do mesmo slot (stageOrder, roundNumber) se existir
+    // Remove entrada anterior conflitante para o mesmo jogador neste slot/rodada
     const existingEntries = await db.orm.public.ShowSixEntry
       .where({
         tournamentId: tournament.id,
@@ -188,30 +336,30 @@ export async function POST(
       })
       .all();
 
-    const toReplace = existingEntries.find(
+    const toReplaceList = existingEntries.filter(
       (e) =>
         e.stageOrder === targetStageOrder &&
         e.roundNumber === targetRoundNumber &&
-        e.boardNumber === 0
+        (e.boardNumber === targetBoardNumber ||
+          e.battleFormat === targetBattleFormat)
     );
 
-    if (toReplace) {
+    for (const old of toReplaceList) {
       await db.orm.public.ShowSixPokemon
-        .where({ showSixEntryId: toReplace.id })
+        .where({ showSixEntryId: old.id })
         .deleteAll();
-      await db.orm.public.ShowSixEntry
-        .where({ id: toReplace.id })
-        .deleteFirst();
+      await db.orm.public.ShowSixEntry.where({ id: old.id }).deleteFirst();
     }
 
     const createdEntry = await db.orm.public.ShowSixEntry.create({
       tournamentId: tournament.id,
       playerId: session.player.id,
-      battleFormat: tournament.battleFormat,
-      boardNumber: 0,
+      battleFormat: targetBattleFormat,
+      boardNumber: targetBoardNumber,
       stageOrder: targetStageOrder,
       roundNumber: targetRoundNumber,
       savedShowSixId: savedTeam.id,
+      lockedAt: lockEntryImmediately ? new Date() : null,
     });
 
     await db.orm.public.ShowSixPokemon.createAll(
@@ -228,10 +376,17 @@ export async function POST(
       }))
     );
 
+    await Promise.all([
+      touchPlayerActivity(session.player.id),
+      touchTournamentActivity(tournament.id, tournament.leagueId),
+    ]);
+
     return NextResponse.json({
       ok: true,
       message:
-        targetRoundNumber > 0
+        targetBoardNumber > 0
+          ? `Time "${savedTeam.name}" registrado para a Mesa ${targetBoardNumber}!`
+          : targetRoundNumber > 0
           ? `Time "${savedTeam.name}" registrado para a Rodada ${targetRoundNumber}!`
           : `Time "${savedTeam.name}" atualizado com sucesso!`,
     });

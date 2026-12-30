@@ -5,6 +5,10 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
+import {
+  touchPlayerActivity,
+  touchTournamentActivity,
+} from "@/lib/activity";
 
 const sendMessageSchema = z.object({
   content: z
@@ -22,7 +26,6 @@ async function getChatContext(slug: string) {
   const isExpired =
     tournament.chatExpiresAt !== null && tournament.chatExpiresAt <= now;
 
-  // Limpeza automática sob demanda caso o prazo de 7 dias já tenha expirado
   if (isExpired) {
     await db.orm.public.TournamentChatMessage
       .where({ tournamentId: tournament.id })
@@ -30,6 +33,59 @@ async function getChatContext(slug: string) {
   }
 
   return { tournament, isExpired };
+}
+
+/**
+ * Resolve todos os jogadores habilitados a participar do chat:
+ * - Solo: Participant.playerId (ativo)
+ * - Esquadrões: jogadores no TournamentRoster + Master/Admin/Capitão dos esquadrões inscritos
+ */
+async function getEligibleChatPlayerIds(tournamentId: string) {
+  const participants = await db.orm.public.Participant
+    .where({ tournamentId })
+    .all();
+
+  const activeParticipants = participants.filter(
+    (p) => !p.disqualified && !p.dropped
+  );
+
+  const soloPlayerIds = activeParticipants
+    .map((p) => p.playerId)
+    .filter((id): id is string => Boolean(id));
+
+  const teamParticipantIds = activeParticipants
+    .filter((p) => Boolean(p.teamId))
+    .map((p) => p.id);
+
+  const teamIds = activeParticipants
+    .map((p) => p.teamId)
+    .filter((id): id is string => Boolean(id));
+
+  const [rosters, teamMembers] = await Promise.all([
+    teamParticipantIds.length > 0
+      ? db.orm.public.TournamentRoster
+          .where((r) => r.participantId.in(teamParticipantIds))
+          .all()
+      : Promise.resolve([]),
+    teamIds.length > 0
+      ? db.orm.public.TeamMember.where((m) => m.teamId.in(teamIds)).all()
+      : Promise.resolve([]),
+  ]);
+
+  const rosterPlayerIds = rosters.map((r) => r.playerId);
+  const squadLeaderIds = teamMembers
+    .filter(
+      (m) =>
+        m.status === "ACCEPTED" &&
+        (m.role === "MASTER" || m.role === "ADMIN" || m.isCaptain)
+    )
+    .map((m) => m.playerId);
+
+  return new Set<string>([
+    ...soloPlayerIds,
+    ...rosterPlayerIds,
+    ...squadLeaderIds,
+  ]);
 }
 
 export async function GET(
@@ -59,8 +115,8 @@ export async function GET(
       ? await getTournamentAdminRole(tournament.id, session.user.id)
       : null;
 
-    const [participants, admins, messagesRaw] = await Promise.all([
-      db.orm.public.Participant.where({ tournamentId: tournament.id }).all(),
+    const [eligiblePlayerIds, admins, messagesRaw] = await Promise.all([
+      getEligibleChatPlayerIds(tournament.id),
       db.orm.public.TournamentAdmin.where({ tournamentId: tournament.id }).all(),
       isExpired
         ? Promise.resolve([])
@@ -69,21 +125,19 @@ export async function GET(
             .all(),
     ]);
 
-    const isParticipant = Boolean(
-      session && participants.some((p) => p.playerId === session.player.id)
+    const isParticipantOrSquadMember = Boolean(
+      session && eligiblePlayerIds.has(session.player.id)
     );
     const canPost = Boolean(
-      session && !isExpired && (isParticipant || adminRole)
+      session && !isExpired && (isParticipantOrSquadMember || adminRole)
     );
 
     const adminUserIds = new Set(admins.map((a) => a.userId));
     const allPlayerIds = [
-      ...new Set(
-        [
-          ...participants.map((p) => p.playerId),
-          ...messagesRaw.map((m) => m.playerId),
-        ].filter((id): id is string => Boolean(id))
-      ),
+      ...new Set([
+        ...eligiblePlayerIds,
+        ...messagesRaw.map((m) => m.playerId),
+      ]),
     ];
 
     const [players, bestAwards] = await Promise.all([
@@ -109,22 +163,20 @@ export async function GET(
           sender: {
             playerId: m.playerId,
             displayNick: sender?.displayNick ?? "Treinador",
-            isAdmin: Boolean(
-              adminRole && sender?.userId && adminUserIds.has(sender.userId)
-            ),
+            isAdmin: Boolean(sender?.userId && adminUserIds.has(sender.userId)),
             bestAward: bestAwards[m.playerId] ?? null,
           },
         };
       });
 
-    const mentions = participants
-      .map((p) => (p.playerId ? playerById[p.playerId] : null))
+    const mentions = [...eligiblePlayerIds]
+      .map((pid) => playerById[pid])
       .filter((pl): pl is (typeof players)[number] => Boolean(pl))
       .map((pl) => ({
         playerId: pl.id,
         displayNick: pl.displayNick,
       }))
-      .sort((a, b) => a.displayNick.localeCompare(b.displayNick));
+      .sort((a, b) => a.displayNick.localeCompare(b.displayNick, "pt-BR"));
 
     return NextResponse.json({
       enabled: true,
@@ -182,18 +234,16 @@ export async function POST(
       );
     }
 
-    const [adminRole, participant] = await Promise.all([
+    const [adminRole, eligiblePlayerIds] = await Promise.all([
       getTournamentAdminRole(tournament.id, session.user.id),
-      db.orm.public.Participant
-        .where({ tournamentId: tournament.id, playerId: session.player.id })
-        .first(),
+      getEligibleChatPlayerIds(tournament.id),
     ]);
 
-    if (!adminRole && !participant) {
+    if (!adminRole && !eligiblePlayerIds.has(session.player.id)) {
       return NextResponse.json(
         {
           error:
-            "Apenas jogadores inscritos e administradores podem interagir neste chat.",
+            "Apenas jogadores inscritos (Solo ou Esquadrão) e administradores podem interagir neste chat.",
         },
         { status: 403 }
       );
@@ -208,7 +258,6 @@ export async function POST(
       );
     }
 
-    // Extrai menções @nick e resolve os Player IDs
     const rawMentions = parsed.data.content.match(/@([a-zA-Z0-9]{3,15})/g) ?? [];
     const normalizedMentions = [
       ...new Set(rawMentions.map((m) => normalizeNick(m.slice(1)))),
@@ -228,6 +277,11 @@ export async function POST(
       content: parsed.data.content,
       mentionedPlayerIds,
     });
+
+    await Promise.all([
+      touchPlayerActivity(session.player.id),
+      touchTournamentActivity(tournament.id, tournament.leagueId),
+    ]);
 
     return NextResponse.json({ ok: true, id: created.id }, { status: 201 });
   } catch (err) {

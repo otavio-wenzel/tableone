@@ -48,6 +48,16 @@ export async function POST(
       );
     }
 
+    if (!subMatch.playerAId || !subMatch.playerBId) {
+      return NextResponse.json(
+        {
+          error:
+            "Ambos os esquadrões precisam escalar seus jogadores nesta mesa antes de reportar placar.",
+        },
+        { status: 409 }
+      );
+    }
+
     const body = await request.json();
     const parsed = reportSubMatchSchema.safeParse(body);
     if (!parsed.success) {

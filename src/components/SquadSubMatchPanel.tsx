@@ -1,36 +1,74 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BATTLE_FORMAT_LABELS } from "@/lib/tournament-constants";
+import type { CatalogMove, CatalogSpecies } from "./ShowSixBuilder";
+import type { TeamCardSlot } from "./ShowSixTeamCard";
+import {
+  MatchDetailModal,
+  type MatchDetailModalData,
+} from "./MatchDetailModal";
+
+interface BoardInfo {
+  boardNumber: number;
+  isTiebreaker?: boolean;
+  battleFormat: string;
+  allowMegas: boolean;
+  summary: string;
+}
 
 interface SubMatchRow {
   id: string;
   boardNumber: number;
   battleFormat: string;
-  playerAId: string;
-  playerANick: string;
-  playerBId: string;
-  playerBNick: string;
+  playerAId: string | null;
+  playerANick: string | null;
+  playerAFriendCode: string | null;
+  playerBId: string | null;
+  playerBNick: string | null;
+  playerBFriendCode: string | null;
   scoreA: number;
   scoreB: number;
   winnerPlayerId: string | null;
   status: string;
+  resolution?: string | null;
+  reportedScoreAByA: number | null;
+  reportedScoreBByA: number | null;
+  reportedScoreAByB: number | null;
+  reportedScoreBByB: number | null;
+  hasShowSixA: boolean;
+  hasShowSixB: boolean;
 }
 
 interface SubMatchResponse {
   matchId: string;
+  stageOrder: number;
+  roundNumber: number;
+  deadlineAt: string | null;
   bestOf: number;
+  requireShowSix: boolean;
+  showSixLockPolicy: string;
+  showSixVisibility: string;
+  teamAName: string;
+  teamBName: string;
   canManageLineup: boolean;
+  canEditSideA: boolean;
+  canEditSideB: boolean;
+  isSquadManagerA: boolean;
+  isSquadManagerB: boolean;
+  lineupLockedForSquads: boolean;
+  baseBoardCount: number;
+  openTiebreakerBoardNumbers: number[];
+  canEditTiebreakerSideA: boolean;
+  canEditTiebreakerSideB: boolean;
+  usedPlayerIdsA: string[];
+  usedPlayerIdsB: string[];
   isAdmin: boolean;
   myPlayerId: string | null;
-  boards: Array<{
-    boardNumber: number;
-    battleFormat: string;
-    allowMegas: boolean;
-    summary?: string;
-  }>;
+  boards: BoardInfo[];
   rosterA: Array<{ playerId: string; displayNick: string }>;
   rosterB: Array<{ playerId: string; displayNick: string }>;
+  showSixByBoardPlayer: Record<string, TeamCardSlot[]>;
   subMatches: SubMatchRow[];
 }
 
@@ -39,7 +77,30 @@ interface SquadSubMatchPanelProps {
   matchId: string;
   tournamentStatus: string;
   isAdmin?: boolean;
-  onUpdated: () => void;
+  catalog: {
+    species: CatalogSpecies[];
+    moves: Record<string, CatalogMove>;
+  } | null;
+  onUpdated: () => Promise<void> | void;
+}
+
+function getBoardBadge(status: string, resolution?: string | null) {
+  if (resolution === "VOIDED") {
+    return { label: "Anulada", cls: "bg-zinc-800 text-zinc-400" };
+  }
+  if (resolution === "TIMEOUT_WO") {
+    return { label: "W.O. Prazo", cls: "bg-amber-500/20 text-amber-200" };
+  }
+  if (status === "COMPLETED") {
+    return { label: "✔ Finalizada", cls: "bg-emerald-500/20 text-emerald-300" };
+  }
+  if (status === "DISPUTED") {
+    return { label: "⚠ Disputa", cls: "bg-red-500/20 text-red-300" };
+  }
+  if (status === "AWAITING_CONFIRMATION") {
+    return { label: "Aguardando", cls: "bg-amber-500/20 text-amber-200" };
+  }
+  return { label: "A jogar", cls: "bg-zinc-800 text-zinc-300" };
 }
 
 export function SquadSubMatchPanel({
@@ -47,22 +108,26 @@ export function SquadSubMatchPanel({
   matchId,
   tournamentStatus,
   isAdmin,
+  catalog,
   onUpdated,
 }: SquadSubMatchPanelProps) {
   const [data, setData] = useState<SubMatchResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [editingLineup, setEditingLineup] = useState(false);
-  const [lineupDraft, setLineupDraft] = useState<
-    Record<number, { a: string; b: string }>
-  >({});
-  const [scoreDrafts, setScoreDrafts] = useState<
-    Record<string, { a: string; b: string }>
-  >({});
+  const [notice, setNotice] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  // Qual lado está em edição: "A", "B" ou null
+  const [editingSide, setEditingSide] = useState<"A" | "B" | null>(null);
+  const [editingTiebreakerOnly, setEditingTiebreakerOnly] = useState(false);
+  const [sideDraft, setSideDraft] = useState<Record<number, string>>({});
+
+  // Modal flutuante de mesa selecionada
+  const [activeSubMatchId, setActiveSubMatchId] = useState<string | null>(null);
 
   const loadSubMatches = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(
         `/api/tournaments/${slug}/matches/${matchId}/submatches`
@@ -70,19 +135,6 @@ export function SquadSubMatchPanel({
       if (!res.ok) return;
       const json: SubMatchResponse = await res.json();
       setData(json);
-
-      const initialDraft: Record<number, { a: string; b: string }> = {};
-      for (let i = 0; i < json.boards.length; i++) {
-        const b = json.boards[i];
-        const existing = json.subMatches.find(
-          (sm) => sm.boardNumber === b.boardNumber
-        );
-        initialDraft[b.boardNumber] = {
-          a: existing?.playerAId ?? json.rosterA[i]?.playerId ?? "",
-          b: existing?.playerBId ?? json.rosterB[i]?.playerId ?? "",
-        };
-      }
-      setLineupDraft(initialDraft);
     } finally {
       setLoading(false);
     }
@@ -92,318 +144,574 @@ export function SquadSubMatchPanel({
     loadSubMatches();
   }, [loadSubMatches]);
 
-  async function handleAutoLineup() {
+  const showAdminControls = Boolean((isAdmin ?? data?.isAdmin) && data?.isAdmin);
+
+  const boardByNum = useMemo(() => {
+    const map = new Map<number, BoardInfo>();
+    for (const b of data?.boards ?? []) map.set(b.boardNumber, b);
+    return map;
+  }, [data?.boards]);
+
+  const subMatchByBoard = useMemo(() => {
+    const map = new Map<number, SubMatchRow>();
+    for (const sm of data?.subMatches ?? []) map.set(sm.boardNumber, sm);
+    return map;
+  }, [data?.subMatches]);
+
+  function openSideEditor(side: "A" | "B", tiebreakerOnly: boolean) {
+    if (!data) return;
+    const targetBoards = tiebreakerOnly
+      ? data.boards.filter((b) =>
+          data.openTiebreakerBoardNumbers.includes(b.boardNumber)
+        )
+      : data.boards.filter((b) => b.boardNumber <= data.baseBoardCount);
+
+    const draft: Record<number, string> = {};
+    for (const b of targetBoards) {
+      const sm = subMatchByBoard.get(b.boardNumber);
+      draft[b.boardNumber] =
+        (side === "A" ? sm?.playerAId : sm?.playerBId) ?? "";
+    }
+    setSideDraft(draft);
+    setEditingTiebreakerOnly(tiebreakerOnly);
+    setEditingSide(side);
+    setNotice(null);
+  }
+
+  async function handleSaveSideLineup() {
+    if (!data || !editingSide) return;
+    const boards = Object.entries(sideDraft)
+      .filter(([, playerId]) => Boolean(playerId))
+      .map(([boardNumber, playerId]) => ({
+        boardNumber: Number(boardNumber),
+        playerId,
+      }));
+
+    if (boards.length === 0) {
+      setNotice({
+        type: "err",
+        text: "Selecione ao menos um jogador para confirmar a escalação.",
+      });
+      return;
+    }
+
     setBusy(true);
     setNotice(null);
     try {
       const res = await fetch(
         `/api/tournaments/${slug}/matches/${matchId}/submatches`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "auto_lineup" }),
-        }
-      );
-      const json = await res.json();
-      setNotice(json.message ?? json.error ?? null);
-      if (res.ok) {
-        await loadSubMatches();
-        onUpdated();
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSaveManualLineup() {
-    if (!data) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      const boards = data.boards
-        .map((b) => ({
-          boardNumber: b.boardNumber,
-          playerAId: lineupDraft[b.boardNumber]?.a ?? "",
-          playerBId: lineupDraft[b.boardNumber]?.b ?? "",
-        }))
-        .filter((item) => item.playerAId && item.playerBId);
-
-      const res = await fetch(
-        `/api/tournaments/${slug}/matches/${matchId}/submatches`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "set_lineup", boards }),
-        }
-      );
-      const json = await res.json();
-      setNotice(json.message ?? json.error ?? null);
-      if (res.ok) {
-        setEditingLineup(false);
-        await loadSubMatches();
-        onUpdated();
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleReportBoard(subMatchId: string, asAdmin: boolean) {
-    if (!data) return;
-    const defaultWin = Math.floor(data.bestOf / 2) + 1;
-    const draft = scoreDrafts[subMatchId] ?? { a: String(defaultWin), b: "0" };
-
-    setBusy(true);
-    setNotice(null);
-    try {
-      const res = await fetch(
-        `/api/tournaments/${slug}/matches/${matchId}/submatches/${subMatchId}/report`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            scoreA: Number(draft.a),
-            scoreB: Number(draft.b),
-            asAdmin,
+            action: "set_side_lineup",
+            side: editingSide,
+            boards,
           }),
         }
       );
       const json = await res.json();
-      setNotice(json.message ?? json.error ?? null);
-      if (res.ok) {
-        await loadSubMatches();
-        onUpdated();
+      if (!res.ok) {
+        setNotice({ type: "err", text: json.error ?? "Erro ao salvar." });
+        return;
       }
+      setEditingSide(null);
+      setNotice({ type: "ok", text: json.message ?? "Escalação confirmada!" });
+      await loadSubMatches();
+      await onUpdated();
     } finally {
       setBusy(false);
     }
   }
 
+  async function handleAutoLineup(side?: "A" | "B") {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch(
+        `/api/tournaments/${slug}/matches/${matchId}/submatches`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "auto_lineup", side }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        setNotice({ type: "err", text: json.error ?? "Erro ao sortear." });
+        return;
+      }
+      setEditingSide(null);
+      setNotice({ type: "ok", text: json.message ?? "Escalação sorteada!" });
+      await loadSubMatches();
+      await onUpdated();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Monta payload do modal para a mesa clicada
+  const activeModalData: MatchDetailModalData | null = useMemo(() => {
+    if (!data || !activeSubMatchId) return null;
+    const sm = data.subMatches.find((s) => s.id === activeSubMatchId);
+    if (!sm) return null;
+
+    const bInfo = boardByNum.get(sm.boardNumber);
+    const summary =
+      bInfo?.summary ??
+      BATTLE_FORMAT_LABELS[sm.battleFormat] ??
+      sm.battleFormat;
+
+    const isPlayerA = Boolean(data.myPlayerId && sm.playerAId === data.myPlayerId);
+    const isPlayerB = Boolean(data.myPlayerId && sm.playerBId === data.myPlayerId);
+    const bothAssigned = Boolean(sm.playerAId && sm.playerBId);
+    const isOpen =
+      tournamentStatus === "IN_PROGRESS" &&
+      sm.status !== "COMPLETED" &&
+      sm.status !== "BYE";
+
+    const canSelectShowSix = Boolean(
+      data.requireShowSix &&
+        tournamentStatus === "IN_PROGRESS" &&
+        (isPlayerA || isPlayerB) &&
+        sm.status === "SCHEDULED" &&
+        sm.reportedScoreAByA === null &&
+        sm.reportedScoreAByB === null
+    );
+
+    const keyA = sm.playerAId ? `${sm.boardNumber}:${sm.playerAId}` : null;
+    const keyB = sm.playerBId ? `${sm.boardNumber}:${sm.playerBId}` : null;
+
+    return {
+      kind: "SUBMATCH",
+      matchId: data.matchId,
+      subMatchId: sm.id,
+      boardNumber: sm.boardNumber,
+      title: `Mesa ${sm.boardNumber} · ${summary}`,
+      subtitle: `${data.teamAName} × ${data.teamBName} · Rodada ${data.roundNumber}`,
+      battleFormat: bInfo?.battleFormat ?? sm.battleFormat,
+      deadlineAt: data.deadlineAt,
+      status: sm.status,
+      resolution: sm.resolution,
+      scoreA: sm.scoreA,
+      scoreB: sm.scoreB,
+      winnerSide:
+        sm.winnerPlayerId && sm.winnerPlayerId === sm.playerAId
+          ? "A"
+          : sm.winnerPlayerId && sm.winnerPlayerId === sm.playerBId
+          ? "B"
+          : null,
+      reportedScoreAByA: sm.reportedScoreAByA,
+      reportedScoreBByA: sm.reportedScoreBByA,
+      reportedScoreAByB: sm.reportedScoreAByB,
+      reportedScoreBByB: sm.reportedScoreBByB,
+      sideA: {
+        displayNick: sm.playerANick ?? "A definir",
+        friendCode: sm.playerAFriendCode,
+        isMe: isPlayerA,
+        hasShowSix: sm.hasShowSixA,
+        showSixSlots: keyA ? (data.showSixByBoardPlayer[keyA] ?? null) : null,
+      },
+      sideB: {
+        displayNick: sm.playerBNick ?? "A definir",
+        friendCode: sm.playerBFriendCode,
+        isMe: isPlayerB,
+        hasShowSix: sm.hasShowSixB,
+        showSixSlots: keyB ? (data.showSixByBoardPlayer[keyB] ?? null) : null,
+      },
+      canReportPlayer: Boolean(bothAssigned && isOpen && (isPlayerA || isPlayerB)),
+      canAdminSet: Boolean(bothAssigned && showAdminControls && tournamentStatus === "IN_PROGRESS"),
+      canSelectShowSix,
+    };
+  }, [data, activeSubMatchId, boardByNum, tournamentStatus, showAdminControls]);
+
   if (loading) {
     return (
-      <p className="text-xs text-zinc-500 pt-2">Carregando mesas do confronto...</p>
+      <p className="text-[11px] text-zinc-500 pt-2">
+        Carregando mesas do confronto...
+      </p>
     );
   }
 
   if (!data) return null;
 
-  const defaultWin = Math.floor(data.bestOf / 2) + 1;
-  const showAdminOverride = Boolean((isAdmin ?? data.isAdmin) && data.isAdmin);
+  const isInProgress = tournamentStatus === "IN_PROGRESS";
+  const allowRegularA =
+    isInProgress && (showAdminControls ? data.canEditSideA : data.isSquadManagerA && !data.lineupLockedForSquads);
+  const allowRegularB =
+    isInProgress && (showAdminControls ? data.canEditSideB : data.isSquadManagerB && !data.lineupLockedForSquads);
+  const allowTieA =
+    isInProgress &&
+    data.openTiebreakerBoardNumbers.length > 0 &&
+    (showAdminControls || data.isSquadManagerA);
+  const allowTieB =
+    isInProgress &&
+    data.openTiebreakerBoardNumbers.length > 0 &&
+    (showAdminControls || data.isSquadManagerB);
 
-  const boardSummaryByNum = new Map(
-    data.boards.map((b) => [
-      b.boardNumber,
-      b.summary ?? BATTLE_FORMAT_LABELS[b.battleFormat] ?? b.battleFormat,
-    ])
+  const editorBoards = editingSide
+    ? editingTiebreakerOnly
+      ? data.boards.filter((b) =>
+          data.openTiebreakerBoardNumbers.includes(b.boardNumber)
+        )
+      : data.boards.filter((b) => b.boardNumber <= data.baseBoardCount)
+    : [];
+
+  const editorRoster = editingSide === "A" ? data.rosterA : data.rosterB;
+  const editorUsedInOtherBoards = new Set(
+    editingTiebreakerOnly
+      ? editingSide === "A"
+        ? data.usedPlayerIdsA
+        : data.usedPlayerIdsB
+      : []
   );
 
   return (
-    <div className="mt-3 border-t border-zinc-800 pt-3 space-y-3">
+    <div className="mt-2.5 border-t border-zinc-800/90 pt-3 space-y-2.5">
+      {/* CABEÇALHO + BOTÕES DE ESCALAÇÃO POR LADO */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-bold uppercase tracking-wider text-sky-300">
-          Mesas Individuais ({data.boards.length}×{data.boards.length})
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+            Mesas ({data.baseBoardCount}×{data.baseBoardCount}
+            {data.boards.length > data.baseBoardCount
+              ? ` + ${data.boards.length - data.baseBoardCount} desempate`
+              : ""}
+            )
+          </span>
+          {data.lineupLockedForSquads &&
+            (data.isSquadManagerA || data.isSquadManagerB) &&
+            !showAdminControls && (
+              <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                🔒 Escalação travada
+              </span>
+            )}
+        </div>
 
-        {data.canManageLineup && tournamentStatus === "IN_PROGRESS" && (
-          <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
+          {allowRegularA && (
             <button
               type="button"
               disabled={busy}
-              onClick={handleAutoLineup}
-              className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 disabled:opacity-40"
+              onClick={() => openSideEditor("A", false)}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-40"
             >
-              🎲 Escalação Automática
+              ✏️ Escalar {showAdminControls ? data.teamAName : "meu esquadrão"}
             </button>
+          )}
+
+          {allowRegularB && (
             <button
               type="button"
-              onClick={() => setEditingLineup((v) => !v)}
-              className="rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:border-zinc-500"
+              disabled={busy}
+              onClick={() => openSideEditor("B", false)}
+              className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 disabled:opacity-40"
             >
-              {editingLineup ? "Cancelar" : "✏️ Escalar Mesas"}
+              ✏️ Escalar {showAdminControls ? data.teamBName : "meu esquadrão"}
             </button>
-          </div>
-        )}
+          )}
+
+          {allowTieA && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => openSideEditor("A", true)}
+              className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+            >
+              ⚡ Escalar Desempate ({data.teamAName})
+            </button>
+          )}
+
+          {allowTieB && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => openSideEditor("B", true)}
+              className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+            >
+              ⚡ Escalar Desempate ({data.teamBName})
+            </button>
+          )}
+
+          {showAdminControls && isInProgress && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleAutoLineup(undefined)}
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-zinc-500 disabled:opacity-40"
+            >
+              🎲 Sortear Ambos
+            </button>
+          )}
+        </div>
       </div>
 
       {notice && (
-        <p className="text-[11px] text-emerald-300">{notice}</p>
+        <div
+          className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+            notice.type === "ok"
+              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+              : "border-red-500/35 bg-red-500/10 text-red-300"
+          }`}
+        >
+          {notice.text}
+        </div>
       )}
 
-      {editingLineup ? (
-        <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/80 p-3">
-          {data.boards.map((b) => (
-            <div
-              key={b.boardNumber}
-              className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs"
-            >
-              <span className="sm:col-span-3 font-semibold text-zinc-300">
-                boardSummaryByNum.get(b.boardNumber)
-              </span>
-              <select
-                value={lineupDraft[b.boardNumber]?.a ?? ""}
-                onChange={(e) =>
-                  setLineupDraft((prev) => ({
-                    ...prev,
-                    [b.boardNumber]: {
-                      a: e.target.value,
-                      b: prev[b.boardNumber]?.b ?? "",
-                    },
-                  }))
-                }
-                className="sm:col-span-4 rounded border border-zinc-700 bg-zinc-950 px-2 py-1"
-              >
-                <option value="">Titular A...</option>
-                {data.rosterA.map((r) => (
-                  <option key={r.playerId} value={r.playerId}>
-                    {r.displayNick}
-                  </option>
-                ))}
-              </select>
-              <span className="sm:col-span-1 text-center text-zinc-500">vs</span>
-              <select
-                value={lineupDraft[b.boardNumber]?.b ?? ""}
-                onChange={(e) =>
-                  setLineupDraft((prev) => ({
-                    ...prev,
-                    [b.boardNumber]: {
-                      a: prev[b.boardNumber]?.a ?? "",
-                      b: e.target.value,
-                    },
-                  }))
-                }
-                className="sm:col-span-4 rounded border border-zinc-700 bg-zinc-950 px-2 py-1"
-              >
-                <option value="">Titular B...</option>
-                {data.rosterB.map((r) => (
-                  <option key={r.playerId} value={r.playerId}>
-                    {r.displayNick}
-                  </option>
-                ))}
-              </select>
+      {/* FORMULÁRIO DE ESCALAÇÃO INDEPENDENTE (APENAS O PRÓPRIO LADO) */}
+      {editingSide && (
+        <div className="rounded-xl border border-zinc-700 bg-zinc-950/90 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-zinc-100">
+                {editingTiebreakerOnly
+                  ? `Escalação da Mesa de Desempate — ${
+                      editingSide === "A" ? data.teamAName : data.teamBName
+                    }`
+                  : `Escalação — ${
+                      editingSide === "A" ? data.teamAName : data.teamBName
+                    }`}
+              </p>
+              <p className="text-[10px] text-zinc-400">
+                {editingTiebreakerOnly
+                  ? "Apenas jogadores que ainda não atuaram neste confronto podem ser escalados."
+                  : "Você define apenas o seu lado; o adversário aparece ao lado como referência."}
+              </p>
             </div>
-          ))}
-          <div className="flex justify-end pt-1">
+
+            <div className="flex items-center gap-1.5">
+              {!editingTiebreakerOnly && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleAutoLineup(editingSide)}
+                  className="rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/20"
+                >
+                  🎲 Auto
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setEditingSide(null)}
+                className="rounded-md border border-zinc-700 px-2 py-1 text-[10px] text-zinc-400 hover:text-zinc-200"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {editorBoards.map((b) => {
+              const sm = subMatchByBoard.get(b.boardNumber);
+              const opponentNick =
+                editingSide === "A"
+                  ? (sm?.playerBNick ?? "A definir")
+                  : (sm?.playerANick ?? "A definir");
+              const chosenId = sideDraft[b.boardNumber] ?? "";
+
+              return (
+                <div
+                  key={b.boardNumber}
+                  className="grid grid-cols-1 sm:grid-cols-[1.2fr_1fr_auto_0.9fr] items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-2.5 py-2 text-xs"
+                >
+                  <span className="font-semibold text-sky-200 truncate">
+                    M{b.boardNumber} · {b.summary}
+                  </span>
+
+                  <select
+                    value={chosenId}
+                    onChange={(e) =>
+                      setSideDraft((prev) => ({
+                        ...prev,
+                        [b.boardNumber]: e.target.value,
+                      }))
+                    }
+                    className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                  >
+                    <option value="">Selecionar titular...</option>
+                    {editorRoster.map((pl) => {
+                      const alreadyUsedInPrevBoard =
+                        editorUsedInOtherBoards.has(pl.playerId);
+                      const pickedInAnotherSlot = Object.entries(
+                        sideDraft
+                      ).some(
+                        ([bn, pid]) =>
+                          Number(bn) !== b.boardNumber && pid === pl.playerId
+                      );
+                      const disabled =
+                        alreadyUsedInPrevBoard || pickedInAnotherSlot;
+
+                      return (
+                        <option
+                          key={pl.playerId}
+                          value={pl.playerId}
+                          disabled={disabled}
+                        >
+                          {pl.displayNick}
+                          {alreadyUsedInPrevBoard
+                            ? " (já jogou)"
+                            : pickedInAnotherSlot
+                            ? " (outra mesa)"
+                            : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  <span className="hidden sm:inline text-center text-[10px] text-zinc-500">
+                    vs
+                  </span>
+
+                  <span className="text-[11px] text-zinc-400 truncate sm:text-right">
+                    Adv: <strong className="text-zinc-300">{opponentNick}</strong>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex justify-end">
             <button
               type="button"
               disabled={busy}
-              onClick={handleSaveManualLineup}
-              className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950"
+              onClick={handleSaveSideLineup}
+              className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
             >
-              Salvar Escalação
+              {busy ? "Salvando..." : "Confirmar minha Escalação"}
             </button>
           </div>
         </div>
-      ) : data.subMatches.length === 0 ? (
-        <p className="text-xs text-zinc-500">
-          Escalação das mesas ainda não definida.
-        </p>
-      ) : (
-        <div className="space-y-2">
-          {data.subMatches.map((sm) => {
-            const isMyBoard =
-              data.myPlayerId !== null &&
-              (sm.playerAId === data.myPlayerId ||
-                sm.playerBId === data.myPlayerId);
-            const canReport =
-              isMyBoard &&
-              sm.status !== "COMPLETED" &&
-              tournamentStatus === "IN_PROGRESS";
-            const draft = scoreDrafts[sm.id] ?? {
-              a: String(sm.status === "COMPLETED" ? sm.scoreA : defaultWin),
-              b: String(sm.status === "COMPLETED" ? sm.scoreB : 0),
-            };
+      )}
 
-            return (
-              <div
-                key={sm.id}
-                className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5 text-xs space-y-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
-                      boardSummaryByNum.get(sm.boardNumber)
+      {/* LISTA COMPACTA DAS MESAS (CLICÁVEIS PARA ABRIR O MATCH MODAL) */}
+      <div className="space-y-1.5">
+        {data.boards.map((b) => {
+          const sm = subMatchByBoard.get(b.boardNumber);
+          const isMyBoard = Boolean(
+            sm &&
+              data.myPlayerId &&
+              (sm.playerAId === data.myPlayerId ||
+                sm.playerBId === data.myPlayerId)
+          );
+          const badge = sm
+            ? getBoardBadge(sm.status, sm.resolution)
+            : { label: "Aguardando escalação", cls: "bg-zinc-900 text-zinc-500" };
+
+          const needsMyShowSix = Boolean(
+            sm &&
+              data.requireShowSix &&
+              isMyBoard &&
+              sm.status === "SCHEDULED" &&
+              ((sm.playerAId === data.myPlayerId && !sm.hasShowSixA) ||
+                (sm.playerBId === data.myPlayerId && !sm.hasShowSixB))
+          );
+
+          const isClickable = Boolean(sm);
+
+          return (
+            <button
+              key={b.boardNumber}
+              type="button"
+              disabled={!isClickable}
+              onClick={() => sm && setActiveSubMatchId(sm.id)}
+              className={`w-full text-left rounded-xl border px-3 py-2 text-xs transition ${
+                isMyBoard
+                  ? "border-emerald-400/70 bg-emerald-500/10 ring-1 ring-emerald-500/30 hover:bg-emerald-500/15"
+                  : b.isTiebreaker
+                  ? "border-amber-400/45 bg-amber-500/[0.06] hover:border-amber-400/80"
+                  : isClickable
+                  ? "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600"
+                  : "border-zinc-800/70 bg-zinc-950/40 cursor-default"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                      b.isTiebreaker
+                        ? "bg-amber-500/20 text-amber-200"
+                        : "bg-sky-500/15 text-sky-200"
+                    }`}
+                  >
+                    M{b.boardNumber} · {b.summary}
+                  </span>
+
+                  {isMyBoard && (
+                    <span className="rounded-full bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
+                      ★ Sua mesa
                     </span>
-                    <span
-                      className={
-                        sm.winnerPlayerId === sm.playerAId
-                          ? "font-bold text-emerald-300"
-                          : "text-zinc-200"
-                      }
-                    >
-                      {sm.playerANick}
+                  )}
+
+                  {needsMyShowSix && (
+                    <span className="rounded-full bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
+                      Enviar Show 6
                     </span>
-                    <span className="font-mono font-bold text-zinc-100">
-                      {sm.scoreA}–{sm.scoreB}
-                    </span>
-                    <span
-                      className={
-                        sm.winnerPlayerId === sm.playerBId
-                          ? "font-bold text-emerald-300"
-                          : "text-zinc-200"
-                      }
-                    >
-                      {sm.playerBNick}
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-zinc-400">{sm.status}</span>
+                  )}
                 </div>
 
-                {(canReport || (showAdminOverride && tournamentStatus === "IN_PROGRESS")) && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={0}
-                      max={data.bestOf}
-                      value={draft.a}
-                      onChange={(e) =>
-                        setScoreDrafts((prev) => ({
-                          ...prev,
-                          [sm.id]: { ...draft, a: e.target.value },
-                        }))
-                      }
-                      className="w-12 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-center font-mono"
-                    />
-                    <span className="text-zinc-500">×</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={data.bestOf}
-                      value={draft.b}
-                      onChange={(e) =>
-                        setScoreDrafts((prev) => ({
-                          ...prev,
-                          [sm.id]: { ...draft, b: e.target.value },
-                        }))
-                      }
-                      className="w-12 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-center font-mono"
-                    />
-                    {canReport && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleReportBoard(sm.id, false)}
-                        className="rounded bg-emerald-500 px-2.5 py-0.5 font-semibold text-zinc-950"
-                      >
-                        Reportar
-                      </button>
-                    )}
-                    {showAdminOverride && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleReportBoard(sm.id, true)}
-                        className="rounded border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 font-semibold text-amber-200"
-                      >
-                        Admin
-                      </button>
-                    )}
-                  </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${badge.cls}`}
+                >
+                  {badge.label}
+                </span>
+              </div>
+
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`truncate font-semibold ${
+                      sm?.winnerPlayerId && sm.winnerPlayerId === sm.playerAId
+                        ? "text-emerald-300"
+                        : sm?.playerANick
+                        ? "text-zinc-100"
+                        : "text-zinc-500 italic"
+                    }`}
+                  >
+                    {sm?.playerANick ?? "A definir"}
+                  </span>
+
+                  <span className="font-mono font-bold text-zinc-200 shrink-0 px-1">
+                    {sm ? `${sm.scoreA}–${sm.scoreB}` : "—"}
+                  </span>
+
+                  <span
+                    className={`truncate font-semibold ${
+                      sm?.winnerPlayerId && sm.winnerPlayerId === sm.playerBId
+                        ? "text-emerald-300"
+                        : sm?.playerBNick
+                        ? "text-zinc-100"
+                        : "text-zinc-500 italic"
+                    }`}
+                  >
+                    {sm?.playerBNick ?? "A definir"}
+                  </span>
+                </div>
+
+                {isClickable && (
+                  <span className="shrink-0 text-[10px] font-semibold text-emerald-400">
+                    {isMyBoard ? "Abrir Match →" : "Detalhes →"}
+                  </span>
                 )}
               </div>
-            );
-          })}
-        </div>
-      )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* MODAL FLUTUANTE DA MESA */}
+      <MatchDetailModal
+        slug={slug}
+        bestOf={data.bestOf}
+        requireShowSix={data.requireShowSix}
+        showSixLockPolicy={data.showSixLockPolicy}
+        showSixVisibility={data.showSixVisibility}
+        catalog={catalog}
+        data={activeModalData}
+        onClose={() => setActiveSubMatchId(null)}
+        onUpdated={async () => {
+          await loadSubMatches();
+          await onUpdated();
+        }}
+      />
     </div>
   );
 }

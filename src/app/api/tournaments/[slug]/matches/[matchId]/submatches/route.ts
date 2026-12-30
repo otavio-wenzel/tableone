@@ -3,26 +3,50 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
-import { getSquadMembership, canManageSquadCompetition } from "@/lib/squads";
-import { type BattleFormatCode } from "@/lib/battle-formats";
-import { formatBoardFormatSummary } from "@/lib/battle-formats";
+import {
+  canManageSquadCompetition,
+  getSquadMembership,
+} from "@/lib/squads";
+import {
+  formatBoardFormatSummary,
+  type BattleFormatCode,
+} from "@/lib/battle-formats";
+import {
+  touchPlayerActivity,
+  touchSquadActivity,
+  touchTournamentActivity,
+} from "@/lib/activity";
 
-const setLineupSchema = z.discriminatedUnion("action", [
+const lineupActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("set_side_lineup"),
+    side: z.enum(["A", "B"]),
+    boards: z
+      .array(
+        z.object({
+          boardNumber: z.number().int().min(1).max(20),
+          playerId: z.string().uuid(),
+        })
+      )
+      .min(1)
+      .max(20),
+  }),
   z.object({
     action: z.literal("auto_lineup"),
+    side: z.enum(["A", "B"]).optional(),
   }),
   z.object({
     action: z.literal("set_lineup"),
     boards: z
       .array(
         z.object({
-          boardNumber: z.number().int().min(1).max(15),
+          boardNumber: z.number().int().min(1).max(20),
           playerAId: z.string().uuid(),
           playerBId: z.string().uuid(),
         })
       )
       .min(1)
-      .max(15),
+      .max(20),
   }),
 ]);
 
@@ -56,34 +80,53 @@ export async function GET(
       ? await getTournamentAdminRole(tournament.id, session.user.id)
       : null;
 
-    const [pA, pB, boardConfigsRaw, subMatchesRaw, rosterA, rosterB] =
-      await Promise.all([
-        db.orm.public.Participant.where({ id: match.participantAId }).first(),
-        db.orm.public.Participant.where({ id: match.participantBId }).first(),
-        db.orm.public.TournamentBoardConfig
-          .where({ tournamentId: tournament.id })
-          .all(),
-        db.orm.public.SubMatch.where({ matchId: match.id }).all(),
-        db.orm.public.TournamentRoster
-          .where({ participantId: match.participantAId })
-          .all(),
-        db.orm.public.TournamentRoster
-          .where({ participantId: match.participantBId })
-          .all(),
-      ]);
+    const [
+      pA,
+      pB,
+      stage,
+      boardConfigsRaw,
+      subMatchesRaw,
+      rosterA,
+      rosterB,
+      showSixEntries,
+    ] = await Promise.all([
+      db.orm.public.Participant.where({ id: match.participantAId }).first(),
+      db.orm.public.Participant.where({ id: match.participantBId }).first(),
+      db.orm.public.TournamentStage.where({ id: match.stageId }).first(),
+      db.orm.public.TournamentBoardConfig
+        .where({ tournamentId: tournament.id })
+        .all(),
+      db.orm.public.SubMatch.where({ matchId: match.id }).all(),
+      db.orm.public.TournamentRoster
+        .where({ participantId: match.participantAId })
+        .all(),
+      db.orm.public.TournamentRoster
+        .where({ participantId: match.participantBId })
+        .all(),
+      db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
+    ]);
 
     const playerIds = [
-      ...new Set([
-        ...rosterA.map((r) => r.playerId),
-        ...rosterB.map((r) => r.playerId),
-        ...subMatchesRaw.map((sm) => sm.playerAId),
-        ...subMatchesRaw.map((sm) => sm.playerBId),
-      ]),
+      ...new Set(
+        [
+          ...rosterA.map((r) => r.playerId),
+          ...rosterB.map((r) => r.playerId),
+          ...subMatchesRaw.map((sm) => sm.playerAId),
+          ...subMatchesRaw.map((sm) => sm.playerBId),
+        ].filter((id): id is string => Boolean(id))
+      ),
     ];
 
-    const [players, roleA, roleB] = await Promise.all([
+    const teamIds = [pA?.teamId, pB?.teamId].filter((id): id is string =>
+      Boolean(id)
+    );
+
+    const [players, teams, memA, memB] = await Promise.all([
       playerIds.length > 0
         ? db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
+        : Promise.resolve([]),
+      teamIds.length > 0
+        ? db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
         : Promise.resolve([]),
       session && pA?.teamId
         ? getSquadMembership(pA.teamId, session.player.id)
@@ -93,52 +136,275 @@ export async function GET(
         : Promise.resolve(null),
     ]);
 
-    const nickById: Record<string, string> = {};
-    for (const pl of players) nickById[pl.id] = pl.displayNick;
+    const playerById: Record<string, (typeof players)[number]> = {};
+    for (const pl of players) playerById[pl.id] = pl;
 
-    const boardCount = tournament.teamMatchSize ?? 6;
-    const boardConfigByNum: Record<number, (typeof boardConfigsRaw)[number]> = {};
+    const teamById: Record<string, (typeof teams)[number]> = {};
+    for (const tm of teams) teamById[tm.id] = tm;
+
+    const isSquadManagerA = canManageSquadCompetition(memA);
+    const isSquadManagerB = canManageSquadCompetition(memB);
+
+    const baseBoardCount = tournament.teamMatchSize ?? 6;
+    const maxExistingBoard =
+      subMatchesRaw.length > 0
+        ? Math.max(...subMatchesRaw.map((sm) => sm.boardNumber))
+        : 0;
+    const totalBoards = Math.max(baseBoardCount, maxExistingBoard);
+
+    // Bloqueia escalação regular para squads assim que qualquer mesa regular tiver reporte ou resultado
+    const lineupLockedForSquads = subMatchesRaw.some(
+      (sm) =>
+        sm.boardNumber <= baseBoardCount &&
+        (sm.status !== "SCHEDULED" ||
+          sm.reportedScoreAByA !== null ||
+          sm.reportedScoreAByB !== null)
+    );
+
+    const canEditSideA = Boolean(
+      adminRole || (isSquadManagerA && !lineupLockedForSquads)
+    );
+    const canEditSideB = Boolean(
+      adminRole || (isSquadManagerB && !lineupLockedForSquads)
+    );
+
+    const boardConfigByNum: Record<number, (typeof boardConfigsRaw)[number]> =
+      {};
     for (const b of boardConfigsRaw) boardConfigByNum[b.boardNumber] = b;
 
-    const boards = Array.from({ length: boardCount }, (_, idx) => {
+    const boards = Array.from({ length: totalBoards }, (_, idx) => {
       const boardNumber = idx + 1;
+      const isTiebreaker = boardNumber > baseBoardCount;
       const cfg = boardConfigByNum[boardNumber];
       const battleFormat = cfg?.battleFormat ?? tournament.battleFormat;
-      const allowedTags = cfg ? [...cfg.allowedTags] : [...tournament.allowedTags];
+      const allowedTags = cfg
+        ? [...cfg.allowedTags]
+        : [...tournament.allowedTags];
       const bannedTags = cfg ? [...cfg.bannedTags] : [...tournament.bannedTags];
       const customLabel = cfg ? cfg.customLabel : tournament.customFormatName;
-      return {
-        boardNumber,
+      const baseSummary = formatBoardFormatSummary({
         battleFormat,
-        allowMegas: cfg ? cfg.allowMegas : tournament.allowMegas,
         allowedTags,
         bannedTags,
         customLabel,
-        summary: formatBoardFormatSummary({
-          battleFormat,
-          allowedTags,
-          bannedTags,
-          customLabel,
-        }),
+      });
+
+      return {
+        boardNumber,
+        isTiebreaker,
+        battleFormat,
+        allowMegas: cfg ? cfg.allowMegas : tournament.allowMegas,
+        maxMegasPerTeam: cfg ? cfg.maxMegasPerTeam : tournament.maxMegasPerTeam,
+        allowedTags,
+        bannedTags,
+        customLabel,
+        summary: isTiebreaker ? `Desempate · ${baseSummary}` : baseSummary,
       };
     });
 
+    const openTiebreakerBoardNumbers = subMatchesRaw
+      .filter(
+        (sm) =>
+          sm.boardNumber > baseBoardCount &&
+          sm.status === "SCHEDULED" &&
+          sm.reportedScoreAByA === null &&
+          sm.reportedScoreAByB === null
+      )
+      .map((sm) => sm.boardNumber);
+
+    const canEditTiebreakerSideA = Boolean(
+      openTiebreakerBoardNumbers.length > 0 && (adminRole || isSquadManagerA)
+    );
+    const canEditTiebreakerSideB = Boolean(
+      openTiebreakerBoardNumbers.length > 0 && (adminRole || isSquadManagerB)
+    );
+
+    const usedPlayerIdsA = [
+      ...new Set(
+        subMatchesRaw
+          .filter(
+            (sm) => sm.boardNumber <= baseBoardCount || sm.status !== "SCHEDULED"
+          )
+          .map((sm) => sm.playerAId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+    const usedPlayerIdsB = [
+      ...new Set(
+        subMatchesRaw
+          .filter(
+            (sm) => sm.boardNumber <= baseBoardCount || sm.status !== "SCHEDULED"
+          )
+          .map((sm) => sm.playerBId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+
+    // Resolve visibilidade do Show 6 por mesa/jogador
+    const stageOrder = stage?.order ?? 1;
+    const roundNumber = match.roundNumber;
+
+    const pickEntry = (playerId: string, boardNumber: number) => {
+      const playerEntries = showSixEntries.filter(
+        (e) => e.playerId === playerId
+      );
+      if (playerEntries.length === 0) return null;
+
+      if (tournament.showSixLockPolicy === "PER_ROUND") {
+        const exact = playerEntries.find(
+          (e) =>
+            e.stageOrder === stageOrder &&
+            e.roundNumber === roundNumber &&
+            (e.boardNumber === boardNumber || e.boardNumber === 0)
+        );
+        if (exact) return exact;
+      }
+
+      const boardMatch = playerEntries.find(
+        (e) => e.boardNumber === boardNumber
+      );
+      if (boardMatch) return boardMatch;
+
+      return playerEntries.sort(
+        (a, b) => b.stageOrder - a.stageOrder || b.roundNumber - a.roundNumber
+      )[0];
+    };
+
+    const showSixKeyEntries: Array<{
+      key: string;
+      entry: (typeof showSixEntries)[number];
+    }> = [];
+
+    const isStartedOrEnded =
+      tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
+
+    for (const sm of subMatchesRaw) {
+      const entryA = sm.playerAId ? pickEntry(sm.playerAId, sm.boardNumber) : null;
+      const entryB = sm.playerBId ? pickEntry(sm.playerBId, sm.boardNumber) : null;
+
+      const viewerIsA = Boolean(session && sm.playerAId === session.player.id);
+      const viewerIsB = Boolean(session && sm.playerBId === session.player.id);
+
+      const canSeeA = Boolean(
+        entryA &&
+          (adminRole ||
+            viewerIsA ||
+            (tournament.showSixVisibility === "PUBLIC" && isStartedOrEnded) ||
+            (viewerIsB &&
+              isStartedOrEnded &&
+              (tournament.showSixLockPolicy !== "PER_ROUND" || Boolean(entryB))))
+      );
+
+      const canSeeB = Boolean(
+        entryB &&
+          (adminRole ||
+            viewerIsB ||
+            (tournament.showSixVisibility === "PUBLIC" && isStartedOrEnded) ||
+            (viewerIsA &&
+              isStartedOrEnded &&
+              (tournament.showSixLockPolicy !== "PER_ROUND" || Boolean(entryA))))
+      );
+
+      if (canSeeA && entryA) {
+        showSixKeyEntries.push({
+          key: `${sm.boardNumber}:${sm.playerAId}`,
+          entry: entryA,
+        });
+      }
+      if (canSeeB && entryB) {
+        showSixKeyEntries.push({
+          key: `${sm.boardNumber}:${sm.playerBId}`,
+          entry: entryB,
+        });
+      }
+    }
+
+    const entryIds = [...new Set(showSixKeyEntries.map((x) => x.entry.id))];
+    const showSixPokemonRaw =
+      entryIds.length > 0
+        ? await db.orm.public.ShowSixPokemon
+            .where((pk) => pk.showSixEntryId.in(entryIds))
+            .all()
+        : [];
+
+    const pokemonByEntry: Record<string, typeof showSixPokemonRaw> = {};
+    for (const pk of showSixPokemonRaw) {
+      if (!pokemonByEntry[pk.showSixEntryId]) {
+        pokemonByEntry[pk.showSixEntryId] = [];
+      }
+      pokemonByEntry[pk.showSixEntryId].push(pk);
+    }
+
+    const showSixByBoardPlayer: Record<
+      string,
+      Array<{
+        slot: number;
+        speciesId: string;
+        isShadow: boolean;
+        fastMoveId: string;
+        chargedMove1Id: string;
+        chargedMove2Id: string | null;
+        chargedMove3Id: string | null;
+      }>
+    > = {};
+
+    for (const item of showSixKeyEntries) {
+      showSixByBoardPlayer[item.key] = (pokemonByEntry[item.entry.id] ?? [])
+        .sort((a, b) => a.slot - b.slot)
+        .map((pk) => ({
+          slot: pk.slot,
+          speciesId: pk.speciesId,
+          isShadow: pk.isShadow,
+          fastMoveId: pk.fastMoveId,
+          chargedMove1Id: pk.chargedMove1Id,
+          chargedMove2Id: pk.chargedMove2Id,
+          chargedMove3Id: pk.chargedMove3Id,
+        }));
+    }
+
+    const teamA = pA?.teamId ? teamById[pA.teamId] : null;
+    const teamB = pB?.teamId ? teamById[pB.teamId] : null;
+
     return NextResponse.json({
       matchId: match.id,
+      stageOrder,
+      roundNumber,
+      deadlineAt: match.deadlineAt,
       bestOf: tournament.bestOf,
+      requireShowSix: tournament.requireShowSix,
+      showSixLockPolicy: tournament.showSixLockPolicy,
+      showSixVisibility: tournament.showSixVisibility,
       teamLineupMode: tournament.teamLineupMode ?? "CAPTAIN",
-      canManageLineup: Boolean(adminRole || canManageSquadCompetition(roleA) || canManageSquadCompetition(roleB)),
+      teamAName: teamA ? `${teamA.tag} ${teamA.name}` : "Esquadrão A",
+      teamBName: teamB ? `${teamB.tag} ${teamB.name}` : "Esquadrão B",
+      canManageLineup:
+        canEditSideA ||
+        canEditSideB ||
+        canEditTiebreakerSideA ||
+        canEditTiebreakerSideB,
+      canEditSideA,
+      canEditSideB,
+      isSquadManagerA,
+      isSquadManagerB,
+      lineupLockedForSquads,
+      baseBoardCount,
+      openTiebreakerBoardNumbers,
+      canEditTiebreakerSideA,
+      canEditTiebreakerSideB,
+      usedPlayerIdsA,
+      usedPlayerIdsB,
       isAdmin: Boolean(adminRole),
       myPlayerId: session?.player.id ?? null,
       boards,
       rosterA: rosterA.map((r) => ({
         playerId: r.playerId,
-        displayNick: nickById[r.playerId] ?? "Treinador",
+        displayNick: playerById[r.playerId]?.displayNick ?? "Treinador",
       })),
       rosterB: rosterB.map((r) => ({
         playerId: r.playerId,
-        displayNick: nickById[r.playerId] ?? "Treinador",
+        displayNick: playerById[r.playerId]?.displayNick ?? "Treinador",
       })),
+      showSixByBoardPlayer,
       subMatches: subMatchesRaw
         .sort((a, b) => a.boardNumber - b.boardNumber)
         .map((sm) => ({
@@ -146,17 +412,34 @@ export async function GET(
           boardNumber: sm.boardNumber,
           battleFormat: sm.battleFormat,
           playerAId: sm.playerAId,
-          playerANick: nickById[sm.playerAId] ?? "Treinador",
+          playerANick: sm.playerAId
+            ? (playerById[sm.playerAId]?.displayNick ?? "Treinador")
+            : null,
+          playerAFriendCode: sm.playerAId
+            ? (playerById[sm.playerAId]?.friendCode ?? null)
+            : null,
           playerBId: sm.playerBId,
-          playerBNick: nickById[sm.playerBId] ?? "Treinador",
+          playerBNick: sm.playerBId
+            ? (playerById[sm.playerBId]?.displayNick ?? "Treinador")
+            : null,
+          playerBFriendCode: sm.playerBId
+            ? (playerById[sm.playerBId]?.friendCode ?? null)
+            : null,
           scoreA: sm.scoreA,
           scoreB: sm.scoreB,
           winnerPlayerId: sm.winnerPlayerId,
           status: sm.status,
+          resolution: sm.resolution,
           reportedScoreAByA: sm.reportedScoreAByA,
           reportedScoreBByA: sm.reportedScoreBByA,
           reportedScoreAByB: sm.reportedScoreAByB,
           reportedScoreBByB: sm.reportedScoreBByB,
+          hasShowSixA: Boolean(
+            sm.playerAId && pickEntry(sm.playerAId, sm.boardNumber)
+          ),
+          hasShowSixB: Boolean(
+            sm.playerBId && pickEntry(sm.playerBId, sm.boardNumber)
+          ),
         })),
     });
   } catch (err) {
@@ -187,6 +470,16 @@ export async function POST(
       );
     }
 
+    if (tournament.status !== "IN_PROGRESS") {
+      return NextResponse.json(
+        {
+          error:
+            "A escalação só pode ser alterada com o torneio em andamento.",
+        },
+        { status: 409 }
+      );
+    }
+
     const match = await db.orm.public.Match
       .where({ id: matchId, tournamentId: tournament.id })
       .first();
@@ -204,7 +497,7 @@ export async function POST(
       getTournamentAdminRole(tournament.id, session.user.id),
     ]);
 
-    const [roleA, roleB] = await Promise.all([
+    const [memA, memB] = await Promise.all([
       pA?.teamId
         ? getSquadMembership(pA.teamId, session.player.id)
         : Promise.resolve(null),
@@ -213,9 +506,15 @@ export async function POST(
         : Promise.resolve(null),
     ]);
 
-    if (!adminRole && !canManageSquadCompetition(roleA) && !canManageSquadCompetition(roleB)) {
+    const canManageA = Boolean(adminRole || canManageSquadCompetition(memA));
+    const canManageB = Boolean(adminRole || canManageSquadCompetition(memB));
+
+    if (!canManageA && !canManageB) {
       return NextResponse.json(
-        { error: "Apenas capitães ou administradores podem definir a escalação." },
+        {
+          error:
+            "Apenas Master/Admin/Capitão do esquadrão ou admin do torneio podem escalar.",
+        },
         { status: 403 }
       );
     }
@@ -224,19 +523,8 @@ export async function POST(
       .where({ matchId: match.id })
       .all();
 
-    const anyStarted = existingSubMatches.some((sm) => sm.status !== "SCHEDULED");
-    if (anyStarted && !adminRole) {
-      return NextResponse.json(
-        {
-          error:
-            "Já existem mesas com placar reportado. Apenas o admin pode redefinir a escalação.",
-        },
-        { status: 409 }
-      );
-    }
-
     const body = await request.json();
-    const parsed = setLineupSchema.safeParse(body);
+    const parsed = lineupActionSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: "Dados de escalação inválidos." },
@@ -256,87 +544,319 @@ export async function POST(
         .all(),
     ]);
 
-    const boardCount = tournament.teamMatchSize ?? 6;
-    const boardConfigByNum: Record<number, (typeof boardConfigsRaw)[number]> = {};
+    const baseBoardCount = tournament.teamMatchSize ?? 6;
+    const maxExistingBoard =
+      existingSubMatches.length > 0
+        ? Math.max(...existingSubMatches.map((sm) => sm.boardNumber))
+        : baseBoardCount;
+    const boardCount = Math.max(baseBoardCount, maxExistingBoard);
+
+    const anyRegularReported = existingSubMatches.some(
+      (sm) =>
+        sm.boardNumber <= baseBoardCount &&
+        (sm.status !== "SCHEDULED" ||
+          sm.reportedScoreAByA !== null ||
+          sm.reportedScoreAByB !== null)
+    );
+
+    const boardConfigByNum: Record<number, (typeof boardConfigsRaw)[number]> =
+      {};
     for (const b of boardConfigsRaw) boardConfigByNum[b.boardNumber] = b;
+
+    const existingByBoard = new Map(
+      existingSubMatches.map((sm) => [sm.boardNumber, sm])
+    );
 
     const rosterASet = new Set(rosterA.map((r) => r.playerId));
     const rosterBSet = new Set(rosterB.map((r) => r.playerId));
 
-    let pairsToCreate: Array<{
-      boardNumber: number;
-      battleFormat: BattleFormatCode;
-      playerAId: string;
-      playerBId: string;
-    }> = [];
+    const getBoardFormat = (boardNumber: number): BattleFormatCode =>
+      (boardConfigByNum[boardNumber]?.battleFormat ??
+        tournament.battleFormat) as BattleFormatCode;
 
-    if (parsed.data.action === "auto_lineup") {
-      const count = Math.min(boardCount, rosterA.length, rosterB.length);
-      if (count === 0) {
+    // Helper que atualiza apenas 1 lado (A ou B) sem sobrescrever o adversário nem repetir jogadores
+    const upsertSideLineup = async (
+      side: "A" | "B",
+      assignments: Array<{ boardNumber: number; playerId: string }>
+    ) => {
+      const allowedSet = side === "A" ? rosterASet : rosterBSet;
+      const targetBoardSet = new Set(assignments.map((a) => a.boardNumber));
+
+      // Jogadores já escalados em OUTRAS mesas deste mesmo confronto não podem ser reutilizados
+      const lockedPlayersOnOtherBoards = new Set<string>();
+      for (const sm of existingSubMatches) {
+        if (targetBoardSet.has(sm.boardNumber)) continue;
+        const pid = side === "A" ? sm.playerAId : sm.playerBId;
+        if (pid) lockedPlayersOnOtherBoards.add(pid);
+      }
+
+      const used = new Set<string>();
+
+      for (const item of assignments) {
+        if (item.boardNumber < 1 || item.boardNumber > boardCount) {
+          return {
+            ok: false as const,
+            error: `Mesa ${item.boardNumber} inválida.`,
+          };
+        }
+
+        const existing = existingByBoard.get(item.boardNumber);
+        const isTiebreakerBoard = item.boardNumber > baseBoardCount;
+
+        if (!adminRole) {
+          if (!isTiebreakerBoard && anyRegularReported) {
+            return {
+              ok: false as const,
+              error:
+                "A primeira mesa já recebeu reporte/resultado. A escalação regular está bloqueada.",
+            };
+          }
+          if (
+            isTiebreakerBoard &&
+            existing &&
+            (existing.status !== "SCHEDULED" ||
+              existing.reportedScoreAByA !== null ||
+              existing.reportedScoreAByB !== null)
+          ) {
+            return {
+              ok: false as const,
+              error:
+                "Esta mesa de desempate já recebeu reporte e não pode mais ser alterada.",
+            };
+          }
+        }
+
+        if (!allowedSet.has(item.playerId)) {
+          return {
+            ok: false as const,
+            error: `Mesa ${item.boardNumber}: jogador não pertence ao elenco inscrito deste esquadrão.`,
+          };
+        }
+        if (
+          used.has(item.playerId) ||
+          lockedPlayersOnOtherBoards.has(item.playerId)
+        ) {
+          return {
+            ok: false as const,
+            error:
+              "Um jogador não pode ser escalado novamente neste mesmo confronto/rodada.",
+          };
+        }
+        used.add(item.playerId);
+      }
+
+      for (const item of assignments) {
+        const existing = existingByBoard.get(item.boardNumber);
+        if (existing) {
+          await db.orm.public.SubMatch
+            .where({ id: existing.id })
+            .updateFirst(
+              side === "A"
+                ? { playerAId: item.playerId }
+                : { playerBId: item.playerId }
+            );
+        } else {
+          await db.orm.public.SubMatch.create({
+            matchId: match.id,
+            boardNumber: item.boardNumber,
+            battleFormat: getBoardFormat(item.boardNumber),
+            playerAId: side === "A" ? item.playerId : null,
+            playerBId: side === "B" ? item.playerId : null,
+          });
+        }
+      }
+
+      return { ok: true as const, count: assignments.length };
+    };
+
+    const d = parsed.data;
+
+    // 1. ESCALAÇÃO INDEPENDENTE DE UM LADO (ESQUADRÃO A OU B)
+    if (d.action === "set_side_lineup") {
+      if (d.side === "A" && !canManageA) {
         return NextResponse.json(
-          { error: "Ambas as equipes precisam ter jogadores inscritos no elenco." },
+          {
+            error:
+              "Você só pode escalar os jogadores do seu próprio esquadrão.",
+          },
+          { status: 403 }
+        );
+      }
+      if (d.side === "B" && !canManageB) {
+        return NextResponse.json(
+          {
+            error:
+              "Você só pode escalar os jogadores do seu próprio esquadrão.",
+          },
+          { status: 403 }
+        );
+      }
+
+      const res = await upsertSideLineup(d.side, d.boards);
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error }, { status: 400 });
+      }
+
+      await Promise.all([
+        touchPlayerActivity(session.player.id),
+        touchSquadActivity(d.side === "A" ? pA?.teamId : pB?.teamId),
+        touchTournamentActivity(tournament.id, tournament.leagueId),
+      ]);
+
+      return NextResponse.json({
+        ok: true,
+        message: `Escalação do seu esquadrão confirmada (${res.count} mesa(s))!`,
+      });
+    }
+
+    // 2. ESCALAÇÃO AUTOMÁTICA (MESAS REGULARES DO PRÓPRIO LADO, OU AMBOS SE ADMIN)
+    if (d.action === "auto_lineup") {
+      if (anyRegularReported && !adminRole) {
+        return NextResponse.json(
+          {
+            error:
+              "A escalação regular já está bloqueada. Escale manualmente a mesa de desempate, se houver.",
+          },
+          { status: 409 }
+        );
+      }
+
+      const targetSide =
+        d.side ??
+        (adminRole ? null : canManageA && !canManageB ? "A" : "B");
+
+      if (targetSide === "A") {
+        if (!canManageA) {
+          return NextResponse.json(
+            { error: "Sem permissão para o lado A." },
+            { status: 403 }
+          );
+        }
+        const shuffled = [...rosterA].sort(() => Math.random() - 0.5);
+        const count = Math.min(baseBoardCount, shuffled.length);
+        const res = await upsertSideLineup(
+          "A",
+          shuffled.slice(0, count).map((r, i) => ({
+            boardNumber: i + 1,
+            playerId: r.playerId,
+          }))
+        );
+        if (!res.ok) {
+          return NextResponse.json({ error: res.error }, { status: 400 });
+        }
+        await Promise.all([
+          touchPlayerActivity(session.player.id),
+          touchSquadActivity(pA?.teamId),
+          touchTournamentActivity(tournament.id, tournament.leagueId),
+        ]);
+        return NextResponse.json({
+          ok: true,
+          message: `Escalação automática do seu esquadrão aplicada (${count} mesa(s))!`,
+        });
+      }
+
+      if (targetSide === "B") {
+        if (!canManageB) {
+          return NextResponse.json(
+            { error: "Sem permissão para o lado B." },
+            { status: 403 }
+          );
+        }
+        const shuffled = [...rosterB].sort(() => Math.random() - 0.5);
+        const count = Math.min(baseBoardCount, shuffled.length);
+        const res = await upsertSideLineup(
+          "B",
+          shuffled.slice(0, count).map((r, i) => ({
+            boardNumber: i + 1,
+            playerId: r.playerId,
+          }))
+        );
+        if (!res.ok) {
+          return NextResponse.json({ error: res.error }, { status: 400 });
+        }
+        await Promise.all([
+          touchPlayerActivity(session.player.id),
+          touchSquadActivity(pB?.teamId),
+          touchTournamentActivity(tournament.id, tournament.leagueId),
+        ]);
+        return NextResponse.json({
+          ok: true,
+          message: `Escalação automática do seu esquadrão aplicada (${count} mesa(s))!`,
+        });
+      }
+
+      // Admin do torneio sorteando ambos os lados
+      const listA = [...rosterA].sort(() => Math.random() - 0.5);
+      const listB = [...rosterB].sort(() => Math.random() - 0.5);
+      const countA = Math.min(baseBoardCount, listA.length);
+      const countB = Math.min(baseBoardCount, listB.length);
+      if (countA === 0 || countB === 0) {
+        return NextResponse.json(
+          { error: "Ambos os esquadrões precisam ter elenco inscrito." },
           { status: 400 }
         );
       }
 
-      const listA = [...rosterA].sort(() => Math.random() - 0.5);
-      const listB = [...rosterB].sort(() => Math.random() - 0.5);
-
-      for (let i = 0; i < count; i++) {
-        const boardNumber = i + 1;
-        pairsToCreate.push({
-          boardNumber,
-          battleFormat:
-            boardConfigByNum[boardNumber]?.battleFormat ?? tournament.battleFormat,
-          playerAId: listA[i].playerId,
-          playerBId: listB[i].playerId,
-        });
+      const resA = await upsertSideLineup(
+        "A",
+        listA.slice(0, countA).map((r, i) => ({
+          boardNumber: i + 1,
+          playerId: r.playerId,
+        }))
+      );
+      if (!resA.ok) {
+        return NextResponse.json({ error: resA.error }, { status: 400 });
       }
-    } else {
-      const usedA = new Set<string>();
-      const usedB = new Set<string>();
 
-      for (const item of parsed.data.boards) {
-        if (!rosterASet.has(item.playerAId) || !rosterBSet.has(item.playerBId)) {
-          return NextResponse.json(
-            { error: `Mesa ${item.boardNumber}: jogador não pertence ao elenco inscrito.` },
-            { status: 400 }
-          );
-        }
-        if (usedA.has(item.playerAId) || usedB.has(item.playerBId)) {
-          return NextResponse.json(
-            { error: "Um jogador não pode ser escalado em duas mesas na mesma rodada." },
-            { status: 400 }
-          );
-        }
-        usedA.add(item.playerAId);
-        usedB.add(item.playerBId);
-
-        pairsToCreate.push({
-          boardNumber: item.boardNumber,
-          battleFormat:
-            boardConfigByNum[item.boardNumber]?.battleFormat ??
-            tournament.battleFormat,
-          playerAId: item.playerAId,
-          playerBId: item.playerBId,
-        });
+      const resB = await upsertSideLineup(
+        "B",
+        listB.slice(0, countB).map((r, i) => ({
+          boardNumber: i + 1,
+          playerId: r.playerId,
+        }))
+      );
+      if (!resB.ok) {
+        return NextResponse.json({ error: resB.error }, { status: 400 });
       }
+
+      await touchTournamentActivity(tournament.id, tournament.leagueId);
+      return NextResponse.json({
+        ok: true,
+        message: "Escalação automática aplicada para ambos os esquadrões!",
+      });
     }
 
-    await db.orm.public.SubMatch.where({ matchId: match.id }).deleteAll();
-    await db.orm.public.SubMatch.createAll(
-      pairsToCreate.map((item) => ({
-        matchId: match.id,
-        boardNumber: item.boardNumber,
-        battleFormat: item.battleFormat,
-        playerAId: item.playerAId,
-        playerBId: item.playerBId,
-      }))
-    );
+    // 3. LEGADO / ADMIN: DEFINIR AMBOS OS LADOS DE UMA VEZ
+    if (!adminRole) {
+      return NextResponse.json(
+        {
+          error:
+            "Apenas administradores do torneio podem escalar os dois lados juntos.",
+        },
+        { status: 403 }
+      );
+    }
 
+    const resA = await upsertSideLineup(
+      "A",
+      d.boards.map((b) => ({ boardNumber: b.boardNumber, playerId: b.playerAId }))
+    );
+    if (!resA.ok) {
+      return NextResponse.json({ error: resA.error }, { status: 400 });
+    }
+
+    const resB = await upsertSideLineup(
+      "B",
+      d.boards.map((b) => ({ boardNumber: b.boardNumber, playerId: b.playerBId }))
+    );
+    if (!resB.ok) {
+      return NextResponse.json({ error: resB.error }, { status: 400 });
+    }
+
+    await touchTournamentActivity(tournament.id, tournament.leagueId);
     return NextResponse.json({
       ok: true,
-      message: `Escalação confirmada (${pairsToCreate.length} mesa(s) gerada(s)).`,
+      message: `Escalação confirmada (${d.boards.length} mesa(s))!`,
     });
   } catch (err) {
     console.error("Erro em POST submatches:", err);

@@ -34,15 +34,34 @@ export function canManageSquadCompetition(m: SquadMembership | null): boolean {
   );
 }
 
+export function isEliminationStageFormat(format: string | null | undefined): boolean {
+  return (
+    format === "SINGLE_ELIMINATION" ||
+    format === "DOUBLE_ELIMINATION" ||
+    format === "DOUBLE_ELIM_GROUPS"
+  );
+}
+
 /**
- * Recalcula o placar do confronto de equipes (Match) a partir das SubMatches concluídas.
- * Quando todas as mesas são finalizadas, fecha o Match automaticamente (ou marca vencedor por maioria).
+ * Recalcula o placar do confronto de esquadrões (Match) somando CADA BATALHA vencida nas mesas.
+ * - Ex.: Mesa 1 (2×1) + Mesa 2 (1×2) = placar total 3×3.
+ * - Se terminar empatado:
+ *   - Em Grupos / Pontos Corridos / Suíço: encerra como empate (winnerId = null, 1 pt).
+ *   - Em Eliminatórias: abre automaticamente uma nova mesa de desempate se ambos os elencos
+ *     ainda tiverem pelo menos 1 jogador que não atuou neste confronto.
  */
-export async function recalculateTeamMatchFromSubMatches(matchId: string) {
+export async function recalculateTeamMatchFromSubMatches(
+  matchId: string,
+  options?: { allowTiebreakerBoard?: boolean }
+) {
+  const allowTiebreakerBoard = options?.allowTiebreakerBoard ?? true;
+
   const match = await db.orm.public.Match.where({ id: matchId }).first();
   if (!match || !match.participantAId || !match.participantBId) return null;
 
-  const [subMatches, rosterA, rosterB] = await Promise.all([
+  const [tournament, stage, subMatches, rosterA, rosterB] = await Promise.all([
+    db.orm.public.Tournament.where({ id: match.tournamentId }).first(),
+    db.orm.public.TournamentStage.where({ id: match.stageId }).first(),
     db.orm.public.SubMatch.where({ matchId }).all(),
     db.orm.public.TournamentRoster
       .where({ participantId: match.participantAId })
@@ -54,61 +73,134 @@ export async function recalculateTeamMatchFromSubMatches(matchId: string) {
 
   if (subMatches.length === 0) return null;
 
-  const rosterAIds = new Set(rosterA.map((r) => r.playerId));
-  const rosterBIds = new Set(rosterB.map((r) => r.playerId));
-
-  let winsA = 0;
-  let winsB = 0;
+  let totalBattlesA = 0;
+  let totalBattlesB = 0;
   let completedCount = 0;
   let hasDisputed = false;
+  let allVoided = true;
 
   for (const sm of subMatches) {
     if (sm.status === "DISPUTED") hasDisputed = true;
-    if (sm.status === "COMPLETED" && sm.winnerPlayerId) {
+
+    if (sm.status === "COMPLETED" || sm.status === "BYE") {
       completedCount++;
-      if (
-        sm.winnerPlayerId === sm.playerAId ||
-        rosterAIds.has(sm.winnerPlayerId)
-      ) {
-        winsA++;
-      } else if (
-        sm.winnerPlayerId === sm.playerBId ||
-        rosterBIds.has(sm.winnerPlayerId)
-      ) {
-        winsB++;
+      if (sm.resolution !== "VOIDED") {
+        allVoided = false;
+        totalBattlesA += sm.scoreA;
+        totalBattlesB += sm.scoreB;
       }
+    } else {
+      allVoided = false;
     }
   }
 
-  const allFinished = completedCount === subMatches.length;
+  const expectedBoards = Math.max(
+    tournament?.teamMatchSize ?? subMatches.length,
+    subMatches.length
+  );
+  const allFinished = expectedBoards > 0 && completedCount >= expectedBoards;
+
   let nextStatus: "SCHEDULED" | "IN_PROGRESS" | "DISPUTED" | "COMPLETED" =
     completedCount > 0 ? "IN_PROGRESS" : "SCHEDULED";
+  let nextResolution: "NORMAL" | "BYE" | "DISQUALIFICATION" | "VOIDED" | "TIMEOUT_WO" =
+    "NORMAL";
   let winnerId: string | null = null;
+  let tiebreakerBoardCreated = false;
+  let nextDeadlineAt = match.deadlineAt;
 
   if (hasDisputed) {
     nextStatus = "DISPUTED";
   } else if (allFinished) {
-    if (winsA > winsB) {
+    if (allVoided && totalBattlesA === 0 && totalBattlesB === 0) {
+      nextStatus = "COMPLETED";
+      nextResolution = "VOIDED";
+      winnerId = null;
+    } else if (totalBattlesA > totalBattlesB) {
       winnerId = match.participantAId;
       nextStatus = "COMPLETED";
-    } else if (winsB > winsA) {
+    } else if (totalBattlesB > totalBattlesA) {
       winnerId = match.participantBId;
       nextStatus = "COMPLETED";
     } else {
-      // Empate nas mesas (ex.: 3x3 em 6x6) → aguarda critério/desempate do admin
-      nextStatus = "DISPUTED";
+      // EMPATE NO TOTAL DE BATALHAS
+      const isElim = isEliminationStageFormat(stage?.format);
+
+      if (!isElim) {
+        // Grupos / Pontos Corridos / Suíço: permanece empatado (1 pt cada)
+        winnerId = null;
+        nextStatus = "COMPLETED";
+        nextResolution = "NORMAL";
+      } else if (allowTiebreakerBoard && tournament) {
+        // Fase eliminatória: libera nova mesa se ambos os lados tiverem jogadores ainda não utilizados
+        const usedA = new Set(
+          subMatches
+            .map((sm) => sm.playerAId)
+            .filter((id): id is string => Boolean(id))
+        );
+        const usedB = new Set(
+          subMatches
+            .map((sm) => sm.playerBId)
+            .filter((id): id is string => Boolean(id))
+        );
+
+        const unusedA = rosterA.filter((r) => !usedA.has(r.playerId));
+        const unusedB = rosterB.filter((r) => !usedB.has(r.playerId));
+
+        if (unusedA.length > 0 && unusedB.length > 0) {
+          const maxBoardNum = Math.max(...subMatches.map((sm) => sm.boardNumber));
+          const nextBoardNumber = maxBoardNum + 1;
+
+          await db.orm.public.SubMatch.create({
+            matchId: match.id,
+            boardNumber: nextBoardNumber,
+            battleFormat: tournament.battleFormat,
+            playerAId: null,
+            playerBId: null,
+            status: "SCHEDULED",
+            resolution: "NORMAL",
+          });
+
+          tiebreakerBoardCreated = true;
+          nextStatus = "IN_PROGRESS";
+          winnerId = null;
+
+          // Garante janela mínima para jogar a mesa de desempate caso o prazo esteja quase vencendo
+          const now = Date.now();
+          const minExtraMs = Math.min(stage?.durationMinutes ?? 60, 60) * 60 * 1000;
+          if (!nextDeadlineAt || nextDeadlineAt.getTime() - now < 15 * 60 * 1000) {
+            nextDeadlineAt = new Date(now + Math.max(minExtraMs, 20 * 60 * 1000));
+          }
+        } else {
+          // Sem reservas disponíveis em pelo menos um esquadrão → encaminha para admin
+          nextStatus = "DISPUTED";
+          winnerId = null;
+        }
+      } else {
+        // Sem abertura de mesa extra (ex.: durante expiração de prazo)
+        nextStatus = "DISPUTED";
+        winnerId = null;
+      }
     }
   }
 
   await db.orm.public.Match
     .where({ id: match.id })
     .updateFirst({
-      scoreA: winsA,
-      scoreB: winsB,
+      scoreA: totalBattlesA,
+      scoreB: totalBattlesB,
       winnerId,
       status: nextStatus,
+      resolution: nextResolution,
+      deadlineAt: nextDeadlineAt,
       version: match.version + 1,
     });
 
-  return { scoreA: winsA, scoreB: winsB, winnerId, status: nextStatus };
+  return {
+    scoreA: totalBattlesA,
+    scoreB: totalBattlesB,
+    winnerId,
+    status: nextStatus,
+    resolution: nextResolution,
+    tiebreakerBoardCreated,
+  };
 }

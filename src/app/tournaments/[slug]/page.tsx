@@ -27,6 +27,24 @@ import type { BestAwardBadge } from "@/lib/awards-constants";
 import type { BattleFormatCode } from "@/lib/battle-formats";
 import { CountryBadge } from "@/components/CountryBadge";
 
+type PublicPageTab = "bracket" | "participants" | "players";
+
+interface RosterMemberItem {
+  playerId: string;
+  displayNick: string;
+  countryCode: string | null;
+  hasAccount: boolean;
+  bestAward: BestAwardBadge | null;
+}
+
+interface RosterPlayerFlat extends RosterMemberItem {
+  participantId: string;
+  teamId: string | null;
+  teamTag: string | null;
+  teamName: string | null;
+  squadDisqualified: boolean;
+}
+
 interface TournamentDetailResponse {
   tournament: {
     id: string;
@@ -76,7 +94,10 @@ interface TournamentDetailResponse {
     showSixLocked: boolean;
     bestAward?: BestAwardBadge | null;
     disqualified?: boolean;
+    rosterCount?: number;
+    roster?: RosterMemberItem[];
   }>;
+  rosterPlayers?: RosterPlayerFlat[];
   viewer: {
     authenticated: boolean;
     adminRole: "MASTER" | "ADMIN" | null;
@@ -134,6 +155,11 @@ function TournamentDetailContent() {
     moves: Record<string, CatalogMove>;
   } | null>(null);
 
+  const [pageTab, setPageTab] = useState<PublicPageTab>("bracket");
+  const [tabInitialized, setTabInitialized] = useState(false);
+  const [playerSearch, setPlayerSearch] = useState("");
+  const [squadFilter, setSquadFilter] = useState("ALL");
+
   const [signupTeamTab, setSignupTeamTab] = useState<"saved" | "new">("saved");
   const [selectedTeamId, setSelectedTeamId] = useState("");
   const [newTeamName, setNewTeamName] = useState("");
@@ -153,7 +179,15 @@ function TournamentDetailContent() {
       ]);
 
       if (tRes.ok) {
-        setData(await tRes.json());
+        const tJson: TournamentDetailResponse = await tRes.json();
+        setData(tJson);
+        if (!tabInitialized) {
+          const started =
+            tJson.tournament.status === "IN_PROGRESS" ||
+            tJson.tournament.status === "COMPLETED";
+          setPageTab(started ? "bracket" : "participants");
+          setTabInitialized(true);
+        }
       } else {
         setData(null);
       }
@@ -173,7 +207,7 @@ function TournamentDetailContent() {
     } finally {
       setLoading(false);
     }
-  }, [slug]);
+  }, [slug, tabInitialized]);
 
   useEffect(() => {
     loadAll();
@@ -188,6 +222,23 @@ function TournamentDetailContent() {
     () => savedTeams.find((t) => t.id === selectedTeamId) ?? null,
     [savedTeams, selectedTeamId]
   );
+
+  const filteredRosterPlayers = useMemo(() => {
+    const list = data?.rosterPlayers ?? [];
+    const q = playerSearch.trim().toLowerCase();
+    return list.filter((pl) => {
+      if (squadFilter !== "ALL" && pl.teamId !== squadFilter) return false;
+      if (
+        q &&
+        !pl.displayNick.toLowerCase().includes(q) &&
+        !(pl.teamTag?.toLowerCase().includes(q) ?? false) &&
+        !(pl.teamName?.toLowerCase().includes(q) ?? false)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data?.rosterPlayers, playerSearch, squadFilter]);
 
   async function handleSelfSignup() {
     setBusy(true);
@@ -314,7 +365,7 @@ function TournamentDetailContent() {
     }
   }
 
-  if (loading) {
+  if (loading && !data) {
     return (
       <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
         Carregando torneio...
@@ -334,6 +385,8 @@ function TournamentDetailContent() {
   }
 
   const { tournament, stages, boardConfigs, participants, viewer } = data;
+  const rosterPlayers = data.rosterPlayers ?? [];
+  const isTeamMode = tournament.mode === "TEAM";
   const primaryStage = stages[0];
   const showBracket =
     tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
@@ -342,8 +395,9 @@ function TournamentDetailContent() {
     <main className="min-h-screen bg-zinc-950 text-zinc-100">
       <ActionToast toast={toast} onClose={clearToast} />
 
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:py-8 space-y-6">
-        <header className="border-b border-zinc-800 pb-5 space-y-3">
+      <div className="mx-auto max-w-6xl px-4 py-5 sm:py-7 space-y-5">
+        {/* CABEÇALHO COMPACTO + ABAS PRINCIPAIS */}
+        <header className="border-b border-zinc-800 pb-4 space-y-3">
           <Link
             href="/tournaments"
             className="text-xs font-semibold uppercase tracking-wider text-emerald-400 hover:underline"
@@ -439,7 +493,7 @@ function TournamentDetailContent() {
           )}
 
           {tournament.isHybridFormat && boardConfigs.length > 0 && (
-            <div className="flex flex-wrap gap-2 pt-1 text-xs">
+            <div className="flex flex-wrap gap-2 pt-0.5 text-xs">
               {boardConfigs.map((b) => (
                 <span
                   key={b.boardNumber}
@@ -453,6 +507,51 @@ function TournamentDetailContent() {
               ))}
             </div>
           )}
+
+          {/* ABAS PRINCIPAIS DA PÁGINA */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
+            {showBracket && (
+              <button
+                type="button"
+                onClick={() => setPageTab("bracket")}
+                className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  pageTab === "bracket"
+                    ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200"
+                    : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Chaves &amp; Classificação
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setPageTab("participants")}
+              className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                pageTab === "participants"
+                  ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200"
+                  : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {isTeamMode
+                ? `Esquadrões (${participants.length})`
+                : `Participantes (${participants.length})`}
+            </button>
+
+            {isTeamMode && (
+              <button
+                type="button"
+                onClick={() => setPageTab("players")}
+                className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  pageTab === "players"
+                    ? "border-sky-400/70 bg-sky-500/15 text-sky-200"
+                    : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Jogadores ({rosterPlayers.length})
+              </button>
+            )}
+          </div>
         </header>
 
         {/* PAINEL DE INSCRIÇÃO (SOLO OU ESQUADRÃO) */}
@@ -460,9 +559,7 @@ function TournamentDetailContent() {
           tournament.registrationMode === "OPEN_SIGNUP" && (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5 space-y-4">
               <h2 className="text-base font-bold">
-                {tournament.mode === "TEAM"
-                  ? "Inscrição de Esquadrão"
-                  : "Sua Inscrição"}
+                {isTeamMode ? "Inscrição de Esquadrão" : "Sua Inscrição"}
               </h2>
 
               {!viewer.authenticated ? (
@@ -472,7 +569,7 @@ function TournamentDetailContent() {
                   </Link>{" "}
                   para se inscrever neste torneio.
                 </p>
-              ) : tournament.mode === "TEAM" ? (
+              ) : isTeamMode ? (
                 <SquadTournamentSignup
                   slug={tournament.slug}
                   minRoster={tournament.teamMatchSize ?? 1}
@@ -624,153 +721,273 @@ function TournamentDetailContent() {
             </section>
           )}
 
-        {/* MEU SHOW 6 QUANDO TORNEIO JÁ ESTÁ EM ANDAMENTO */}
-        {tournament.status !== "REGISTRATION_OPEN" &&
-          viewer.myShowSix &&
-          catalog && (
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-bold">
-                    Seu Time Show 6 Registrado
-                  </h2>
-                  {viewer.myShowSix.roundNumber ? (
-                    <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
-                      Rodada {viewer.myShowSix.roundNumber}
-                    </span>
-                  ) : null}
-                </div>
-                {viewer.myShowSix.lockedAt && (
-                  <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 text-xs text-amber-300">
-                    🔒 Travado
-                  </span>
-                )}
-              </div>
-
-              <ShowSixTeamCard
-                slots={viewer.myShowSix.pokemon}
-                speciesMap={speciesMap}
-                movesMap={catalog.moves}
-                compact
-              />
-
-              {viewer.myShowSix.canChangeThisRound && savedTeams.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-zinc-800">
-                  <select
-                    value={selectedTeamId}
-                    onChange={(e) => setSelectedTeamId(e.target.value)}
-                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs"
-                  >
-                    {savedTeams.map((team) => (
-                      <option key={team.id} value={team.id}>
-                        {team.name} (
-                        {BATTLE_FORMAT_LABELS[team.battleFormat] ??
-                          team.battleFormat}
-                        )
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={busy || !selectedTeamId}
-                    onClick={handleSwapRoundTeam}
-                    className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-                  >
-                    {busy ? "Atualizando..." : "Usar este time na rodada"}
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
-
-        {/* CHAVES, CONFRONTOS E CLASSIFICAÇÃO (VISÃO DE JOGADOR: isAdmin={false}) */}
-        {showBracket && (
-          <TournamentBracketPanel
-            slug={tournament.slug}
-            bestOf={tournament.bestOf}
-            tournamentStatus={tournament.status}
-            tournamentMode={tournament.mode}
-            isAdmin={false}
-            catalog={catalog}
-            onTournamentUpdated={loadAll}
-          />
-        )}
-
-        {/* LISTA DE PARTICIPANTES */}
-        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
-          <h2 className="text-base font-bold">
-            Participantes ({participants.length}
-            {tournament.maxParticipants
-              ? `/${tournament.maxParticipants}`
-              : ""}
-            )
-          </h2>
-
-          {participants.length === 0 ? (
-            <p className="text-sm text-zinc-500">
-              Nenhum participante inscrito ainda.
-            </p>
-          ) : (
-            <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
-              {participants.map((p, idx) => (
-                <div
-                  key={p.id}
-                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="w-6 text-xs font-mono text-zinc-500">
-                      #{idx + 1}
-                    </span>
-                    {p.teamTag ? (
-                      <Link
-                        href={`/squads/${encodeURIComponent(p.teamTag)}`}
-                        className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
-                          p.disqualified
-                            ? "text-zinc-500 line-through"
-                            : "text-zinc-100"
-                        }`}
-                      >
-                        <span>{p.displayNick}</span>
-                        <CountryBadge countryCode={p.countryCode} />
-                      </Link>
-                    ) : (
-                      <Link
-                        href={`/players/${encodeURIComponent(p.displayNick)}`}
-                        className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
-                          p.disqualified
-                            ? "text-zinc-500 line-through"
-                            : "text-zinc-100"
-                        }`}
-                      >
-                        <span>{p.displayNick}</span>
-                        <CountryBadge countryCode={p.countryCode} />
-                      </Link>
-                    )}
-                    <AwardBadge award={p.bestAward ?? null} />
-                    {!p.hasAccount && !p.teamId && (
-                      <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
-                        Sem conta
-                      </span>
-                    )}
-                    {p.disqualified && (
-                      <span className="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
-                        DQ
+        {/* ABA 1: CHAVES, CONFRONTOS E CLASSIFICAÇÃO */}
+        {pageTab === "bracket" && showBracket && (
+          <div className="space-y-5">
+            {/* MEU SHOW 6 NO SOLO QUANDO EM ANDAMENTO */}
+            {!isTeamMode &&
+              tournament.status !== "REGISTRATION_OPEN" &&
+              viewer.myShowSix &&
+              catalog && (
+                <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm font-bold">
+                        Seu Time Show 6 Registrado
+                      </h2>
+                      {viewer.myShowSix.roundNumber ? (
+                        <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
+                          Rodada {viewer.myShowSix.roundNumber}
+                        </span>
+                      ) : null}
+                    </div>
+                    {viewer.myShowSix.lockedAt && (
+                      <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 text-[11px] text-amber-300">
+                        🔒 Travado
                       </span>
                     )}
                   </div>
 
-                  {p.hasShowSix && (
-                    <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] text-emerald-300">
-                      {p.showSixLocked
-                        ? "🔒 Show 6 travado"
-                        : "✔ Show 6 enviado"}
-                    </span>
-                  )}
-                </div>
-              ))}
+                  <ShowSixTeamCard
+                    slots={viewer.myShowSix.pokemon}
+                    speciesMap={speciesMap}
+                    movesMap={catalog.moves}
+                    compact
+                  />
+
+                  {viewer.myShowSix.canChangeThisRound &&
+                    savedTeams.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-zinc-800">
+                        <select
+                          value={selectedTeamId}
+                          onChange={(e) => setSelectedTeamId(e.target.value)}
+                          className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs"
+                        >
+                          {savedTeams.map((team) => (
+                            <option key={team.id} value={team.id}>
+                              {team.name} (
+                              {BATTLE_FORMAT_LABELS[team.battleFormat] ??
+                                team.battleFormat}
+                              )
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={busy || !selectedTeamId}
+                          onClick={handleSwapRoundTeam}
+                          className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                        >
+                          {busy ? "Atualizando..." : "Usar este time na rodada"}
+                        </button>
+                      </div>
+                    )}
+                </section>
+              )}
+
+            <TournamentBracketPanel
+              slug={tournament.slug}
+              bestOf={tournament.bestOf}
+              tournamentStatus={tournament.status}
+              tournamentMode={tournament.mode}
+              isAdmin={false}
+              catalog={catalog}
+              onTournamentUpdated={loadAll}
+            />
+          </div>
+        )}
+
+        {/* ABA 2: ESQUADRÕES (OU PARTICIPANTES SOLO) */}
+        {pageTab === "participants" && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
+            <h2 className="text-sm font-bold">
+              {isTeamMode ? "Esquadrões Inscritos" : "Participantes"} (
+              {participants.length}
+              {tournament.maxParticipants
+                ? `/${tournament.maxParticipants}`
+                : ""}
+              )
+            </h2>
+
+            {participants.length === 0 ? (
+              <p className="text-xs text-zinc-500">
+                Nenhum {isTeamMode ? "esquadrão" : "participante"} inscrito ainda.
+              </p>
+            ) : (
+              <div className="divide-y divide-zinc-800/80 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                {participants.map((p, idx) => (
+                  <div
+                    key={p.id}
+                    className="px-4 py-3 text-sm space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="w-6 text-xs font-mono text-zinc-500">
+                          #{idx + 1}
+                        </span>
+                        {p.teamTag ? (
+                          <Link
+                            href={`/squads/${encodeURIComponent(p.teamTag)}`}
+                            className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
+                              p.disqualified
+                                ? "text-zinc-500 line-through"
+                                : "text-zinc-100"
+                            }`}
+                          >
+                            <span>{p.displayNick}</span>
+                            <CountryBadge countryCode={p.countryCode} />
+                          </Link>
+                        ) : (
+                          <Link
+                            href={`/players/${encodeURIComponent(p.displayNick)}`}
+                            className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
+                              p.disqualified
+                                ? "text-zinc-500 line-through"
+                                : "text-zinc-100"
+                            }`}
+                          >
+                            <span>{p.displayNick}</span>
+                            <CountryBadge countryCode={p.countryCode} />
+                          </Link>
+                        )}
+                        <AwardBadge award={p.bestAward ?? null} />
+                        {!p.hasAccount && !p.teamId && (
+                          <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">
+                            Sem conta
+                          </span>
+                        )}
+                        {p.disqualified && (
+                          <span className="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-300">
+                            DQ
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {isTeamMode && (
+                          <span className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-400">
+                            {p.rosterCount ?? 0} jogador(es)
+                          </span>
+                        )}
+                        {p.hasShowSix && (
+                          <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] text-emerald-300">
+                            {p.showSixLocked
+                              ? "🔒 Show 6 travado"
+                              : "✔ Show 6 enviado"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {isTeamMode && p.roster && p.roster.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pl-8">
+                        {p.roster.map((m) => (
+                          <Link
+                            key={m.playerId}
+                            href={`/players/${encodeURIComponent(m.displayNick)}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/70 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-200"
+                          >
+                            <span>{m.displayNick}</span>
+                            <CountryBadge countryCode={m.countryCode} />
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ABA 3: JOGADORES INDIVIDUAIS DO TORNEIO DE ESQUADRÕES */}
+        {pageTab === "players" && isTeamMode && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-sky-200">
+                Jogadores Individuais no Torneio ({rosterPlayers.length})
+              </h2>
+              {showBracket && (
+                <button
+                  type="button"
+                  onClick={() => setPageTab("bracket")}
+                  className="text-xs font-semibold text-emerald-400 hover:underline"
+                >
+                  Ver Ranking Individual em Chaves &amp; Classificação →
+                </button>
+              )}
             </div>
-          )}
-        </section>
+
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={playerSearch}
+                onChange={(e) => setPlayerSearch(e.target.value)}
+                placeholder="Buscar jogador ou esquadrão..."
+                className="flex-1 min-w-44 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
+              />
+              {participants.length > 1 && (
+                <select
+                  value={squadFilter}
+                  onChange={(e) => setSquadFilter(e.target.value)}
+                  className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="ALL">Todos os Esquadrões</option>
+                  {participants.map(
+                    (p) =>
+                      p.teamId && (
+                        <option key={p.teamId} value={p.teamId}>
+                          {p.displayNick}
+                        </option>
+                      )
+                  )}
+                </select>
+              )}
+            </div>
+
+            {filteredRosterPlayers.length === 0 ? (
+              <p className="text-xs text-zinc-500 py-4 text-center">
+                Nenhum jogador encontrado.
+              </p>
+            ) : (
+              <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/50">
+                {filteredRosterPlayers.map((pl, idx) => (
+                  <div
+                    key={`${pl.participantId}-${pl.playerId}`}
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:text-sm"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="w-6 text-xs font-mono text-zinc-500">
+                        #{idx + 1}
+                      </span>
+                      <Link
+                        href={`/players/${encodeURIComponent(pl.displayNick)}`}
+                        className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
+                          pl.squadDisqualified
+                            ? "text-zinc-500 line-through"
+                            : "text-zinc-100"
+                        }`}
+                      >
+                        <span>{pl.displayNick}</span>
+                        <CountryBadge countryCode={pl.countryCode} />
+                      </Link>
+                      <AwardBadge award={pl.bestAward} />
+                    </div>
+
+                    {pl.teamTag && (
+                      <Link
+                        href={`/squads/${encodeURIComponent(pl.teamTag)}`}
+                        className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:border-sky-500/50"
+                      >
+                        {pl.teamTag} {pl.teamName}
+                      </Link>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </main>
   );

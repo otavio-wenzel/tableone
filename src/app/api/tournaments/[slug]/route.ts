@@ -131,31 +131,97 @@ export async function GET(
         ? Math.max(...activeStageMatches.map((m) => m.roundNumber))
         : 0;
 
-    const playerIds = participants
-      .map((p) => p.playerId)
-      .filter((id): id is string => Boolean(id));
-
-    const players =
-      playerIds.length > 0
-        ? await db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
-        : [];
-
     const teamIds = participants
       .map((p) => p.teamId)
       .filter((id): id is string => Boolean(id));
 
-    const teams =
+    const teamParticipantIds = participants
+      .filter((p) => Boolean(p.teamId))
+      .map((p) => p.id);
+
+    const [teams, rostersRaw] = await Promise.all([
       teamIds.length > 0
-        ? await db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
-        : [];
+        ? db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
+        : Promise.resolve([]),
+      teamParticipantIds.length > 0
+        ? db.orm.public.TournamentRoster
+            .where((r) => r.participantId.in(teamParticipantIds))
+            .all()
+        : Promise.resolve([]),
+    ]);
+
     const teamMap: Record<string, (typeof teams)[number]> = {};
     for (const tm of teams) teamMap[tm.id] = tm;
 
-    const bestAwards = await getBestAwardByPlayerIds(playerIds);
+    const playerIds = [
+      ...new Set(
+        [
+          ...participants.map((p) => p.playerId),
+          ...rostersRaw.map((r) => r.playerId),
+        ].filter((id): id is string => Boolean(id))
+      ),
+    ];
+
+    const [players, bestAwards] = await Promise.all([
+      playerIds.length > 0
+        ? db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
+        : Promise.resolve([]),
+      getBestAwardByPlayerIds(playerIds),
+    ]);
+
     const playerMap = new Map(players.map((p) => [p.id, p]));
 
+    const rosterByParticipantId: Record<
+      string,
+      Array<{
+        playerId: string;
+        displayNick: string;
+        countryCode: string | null;
+        hasAccount: boolean;
+        bestAward: (typeof bestAwards)[string] | null;
+      }>
+    > = {};
+
+    for (const r of rostersRaw) {
+      const pl = playerMap.get(r.playerId);
+      if (!rosterByParticipantId[r.participantId]) {
+        rosterByParticipantId[r.participantId] = [];
+      }
+      rosterByParticipantId[r.participantId].push({
+        playerId: r.playerId,
+        displayNick: pl?.displayNick ?? "Treinador",
+        countryCode: pl?.countryCode ?? null,
+        hasAccount: Boolean(pl?.userId),
+        bestAward: bestAwards[r.playerId] ?? null,
+      });
+    }
+
+    const participantByIdMap = new Map(participants.map((p) => [p.id, p]));
+    const rosterPlayers = rostersRaw
+      .map((r) => {
+        const pl = playerMap.get(r.playerId);
+        const part = participantByIdMap.get(r.participantId);
+        const tm = part?.teamId ? teamMap[part.teamId] : null;
+        return {
+          playerId: r.playerId,
+          displayNick: pl?.displayNick ?? "Treinador",
+          countryCode: pl?.countryCode ?? null,
+          hasAccount: Boolean(pl?.userId),
+          bestAward: bestAwards[r.playerId] ?? null,
+          participantId: r.participantId,
+          teamId: part?.teamId ?? null,
+          teamTag: tm?.tag ?? null,
+          teamName: tm?.name ?? null,
+          squadDisqualified: Boolean(part?.disqualified),
+        };
+      })
+      .sort((a, b) => a.displayNick.localeCompare(b.displayNick, "pt-BR"));
+
     // Mapeia Show 6 mais recente por jogador
-    const latestShowSixByPlayer = new Map<string, (typeof showSixEntries)[number]>();
+    const latestShowSixByPlayer = new Map<
+      string,
+      (typeof showSixEntries)[number]
+    >();
     for (const entry of showSixEntries) {
       const prev = latestShowSixByPlayer.get(entry.playerId);
       if (
@@ -177,6 +243,9 @@ export async function GET(
       .map((p) => {
         const player = p.playerId ? playerMap.get(p.playerId) : null;
         const entry = p.playerId ? latestShowSixByPlayer.get(p.playerId) : null;
+        const squadRoster = [...(rosterByParticipantId[p.id] ?? [])].sort(
+          (a, b) => a.displayNick.localeCompare(b.displayNick, "pt-BR")
+        );
         return {
           id: p.id,
           playerId: p.playerId,
@@ -196,6 +265,8 @@ export async function GET(
           disqualified: p.disqualified,
           hasShowSix: Boolean(entry),
           showSixLocked: Boolean(entry?.lockedAt),
+          rosterCount: squadRoster.length,
+          roster: squadRoster,
         };
       });
 
@@ -366,6 +437,7 @@ export async function GET(
           }),
         })),
       participants: participantList,
+      rosterPlayers,
       viewer: {
         authenticated: Boolean(session),
         playerId: session?.player.id ?? null,
@@ -498,7 +570,9 @@ export async function PATCH(
         const minPerGroup = nextFormat === "DOUBLE_ELIM_GROUPS" ? 4 : 3;
         const perGroup = Math.max(
           minPerGroup,
-          d.stageUpdate.playersPerGroup ?? targetStage.playersPerGroup ?? minPerGroup
+          d.stageUpdate.playersPerGroup ??
+            targetStage.playersPerGroup ??
+            minPerGroup
         );
         stagePatch.playersPerGroup = perGroup;
         if (d.stageUpdate.advanceScope !== undefined) {

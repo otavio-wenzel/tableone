@@ -3,6 +3,7 @@ import { computeRecommendedSwissRounds } from "@/lib/tournament-constants";
 
 export const POINTS_WIN = 3;
 export const POINTS_TECHNICAL_WIN = 2; // BYE ou W.O. por desqualificação
+export const POINTS_DRAW = 1; // Empate em confrontos de esquadrões (Grupos / Pontos Corridos / Suíço)
 
 export interface StandingRow {
   rank: number;
@@ -340,6 +341,9 @@ export function computeStageStandings(params: {
   const h2hWins = new Map<string, number>();
 
   for (const m of stageMatches) {
+    // Partida anulada (0 reportes em fase de grupos/pontos corridos/suíço): 0 pontos
+    if (m.resolution === "VOIDED") continue;
+
     const isBye = m.status === "BYE" || m.resolution === "BYE";
     if (isBye && m.participantAId) {
       const st = statsMap.get(m.participantAId);
@@ -357,9 +361,10 @@ export function computeStageStandings(params: {
     const stB = statsMap.get(m.participantBId);
     if (!stA || !stB) continue;
 
-    const isDqWin = m.resolution === "DISQUALIFICATION";
+    const isTechWin =
+      m.resolution === "DISQUALIFICATION" || m.resolution === "TIMEOUT_WO";
 
-    if (!isDqWin) {
+    if (!isTechWin) {
       stA.opponents.push(stB.participantId);
       stB.opponents.push(stA.participantId);
       stA.gameWins += m.scoreA;
@@ -369,7 +374,7 @@ export function computeStageStandings(params: {
     }
 
     if (m.winnerId === m.participantAId) {
-      if (isDqWin) {
+      if (isTechWin) {
         stA.technicalWins += 1;
         stA.points += POINTS_TECHNICAL_WIN;
       } else {
@@ -381,7 +386,7 @@ export function computeStageStandings(params: {
       }
       stB.losses += 1;
     } else if (m.winnerId === m.participantBId) {
-      if (isDqWin) {
+      if (isTechWin) {
         stB.technicalWins += 1;
         stB.points += POINTS_TECHNICAL_WIN;
       } else {
@@ -392,6 +397,12 @@ export function computeStageStandings(params: {
         h2hWins.set(key, (h2hWins.get(key) ?? 0) + 1);
       }
       stA.losses += 1;
+    } else if (!isTechWin && m.winnerId === null) {
+      // Empate válido (confronto de esquadrões em Grupos / Pontos Corridos / Suíço)
+      stA.draws += 1;
+      stB.draws += 1;
+      stA.points += POINTS_DRAW;
+      stB.points += POINTS_DRAW;
     }
   }
 
@@ -426,7 +437,7 @@ export function computeStageStandings(params: {
       wins: st.wins,
       technicalWins: st.technicalWins,
       losses: st.losses,
-      draws: 0,
+      draws: st.draws,
       points: st.points,
       matchPoints: st.points,
       gameWins: st.gameWins,

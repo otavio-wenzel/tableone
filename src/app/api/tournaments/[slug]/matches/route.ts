@@ -10,6 +10,12 @@ import {
   generateNextRoundOrStage,
 } from "@/lib/bracket-engine";
 import { finalizeTournamentAndAwards } from "@/lib/tournament-progression";
+import { resolveExpiredMatchesForTournament } from "@/lib/match-timeouts";
+import { getBestAwardByPlayerIds } from "@/lib/awards";
+import {
+  computeSquadIndividualRanking,
+  type IndividualPlayerStatRow,
+} from "@/lib/squad-stats";
 
 const actionSchema = z.object({
   action: z.enum(["generate_next", "finalize_tournament"]),
@@ -33,6 +39,13 @@ export async function GET(
     const adminRole = session
       ? await getTournamentAdminRole(tournament.id, session.user.id)
       : null;
+
+    if (tournament.status === "IN_PROGRESS") {
+      await resolveExpiredMatchesForTournament(
+        tournament.id,
+        session?.user.id ?? null
+      );
+    }
 
     const [stagesRaw, participantsRaw, matchesRaw, showSixEntries] =
       await Promise.all([
@@ -272,6 +285,9 @@ export async function GET(
                 friendCode: playerB?.friendCode ?? null,
               }
             : null,
+          stageOrder: st.order,
+          hasShowSixA: Boolean(pA?.playerId && pickEntryForPlayer(pA.playerId)),
+          hasShowSixB: Boolean(pB?.playerId && pickEntryForPlayer(pB.playerId)),
         };
       });
 
@@ -312,11 +328,69 @@ export async function GET(
       countryCode: countryCodeByParticipantId[s.participantId] ?? null,
     }));
 
+    let individualRanking: IndividualPlayerStatRow[] = [];
+
+    if (tournament.mode === "TEAM") {
+      const teamParticipantIds = participantsRaw
+        .filter((p) => Boolean(p.teamId))
+        .map((p) => p.id);
+      const matchIds = matchesRaw.map((m) => m.id);
+
+      const [rostersRaw, subMatchesRaw] = await Promise.all([
+        teamParticipantIds.length > 0
+          ? db.orm.public.TournamentRoster
+              .where((r) => r.participantId.in(teamParticipantIds))
+              .all()
+          : Promise.resolve([]),
+        matchIds.length > 0
+          ? db.orm.public.SubMatch
+              .where((sm) => sm.matchId.in(matchIds))
+              .all()
+          : Promise.resolve([]),
+      ]);
+
+      const indPlayerIds = [
+        ...new Set(
+          [
+            ...rostersRaw.map((r) => r.playerId),
+            ...subMatchesRaw.map((sm) => sm.playerAId),
+            ...subMatchesRaw.map((sm) => sm.playerBId),
+          ].filter((id): id is string => Boolean(id))
+        ),
+      ];
+
+      const [indPlayers, indAwards] = await Promise.all([
+        indPlayerIds.length > 0
+          ? db.orm.public.Player.where((p) => p.id.in(indPlayerIds)).all()
+          : Promise.resolve([]),
+        getBestAwardByPlayerIds(indPlayerIds),
+      ]);
+
+      const indPlayerById: Record<string, (typeof indPlayers)[number]> = {};
+      for (const pl of indPlayers) indPlayerById[pl.id] = pl;
+
+      individualRanking = computeSquadIndividualRanking({
+        participants: participantsRaw,
+        rosters: rostersRaw,
+        subMatches: subMatchesRaw,
+        playerById: indPlayerById,
+        teamById: teamMap,
+        bestAwardByPlayerId: indAwards,
+      });
+    }
+
     return NextResponse.json({
       myParticipantId: myParticipant?.id ?? null,
       stages: stageViews,
       showSixByParticipantId,
       overallStandings,
+      individualRanking,
+      tournamentMeta: {
+        battleFormat: tournament.battleFormat,
+        requireShowSix: tournament.requireShowSix,
+        showSixLockPolicy: tournament.showSixLockPolicy,
+        showSixVisibility: tournament.showSixVisibility,
+      },
     });
   } catch (err) {
     console.error("Erro em GET /api/tournaments/[slug]/matches:", err);
@@ -367,6 +441,8 @@ export async function POST(
           { status: 409 }
         );
       }
+
+      await resolveExpiredMatchesForTournament(tournament.id, session.user.id);
 
       const result = await generateNextRoundOrStage(tournament.id, {
         actorUserId: session.user.id,

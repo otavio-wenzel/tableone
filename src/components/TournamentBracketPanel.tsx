@@ -10,6 +10,12 @@ import {
   type ProjectedFunnelSlot,
 } from "./EliminationFunnelBracket";
 import { getStageFormatLabel } from "@/lib/tournament-constants";
+import {
+  MatchDetailModal,
+  type MatchDetailModalData,
+} from "./MatchDetailModal";
+import { SquadIndividualRankingPanel } from "./SquadIndividualRankingPanel";
+import type { IndividualPlayerStatRow } from "@/lib/squad-stats";
 
 interface MatchParty {
   id: string;
@@ -35,6 +41,9 @@ interface MatchItem {
   adminOverride: boolean;
   participantA: MatchParty | null;
   participantB: MatchParty | null;
+  stageOrder?: number;
+  hasShowSixA?: boolean;
+  hasShowSixB?: boolean;
 }
 
 interface StandingItem {
@@ -45,6 +54,7 @@ interface StandingItem {
   groupNumber: number | null;
   wins: number;
   technicalWins?: number;
+  draws?: number;
   losses: number;
   matchPoints: number;
   points?: number;
@@ -114,6 +124,22 @@ function getDefaultSubTab(stage: StageView): StageSubTab {
   return "rounds";
 }
 
+function getMatchBadge(m: MatchItem): { label: string; cls: string } {
+  if (m.resolution === "VOIDED") {
+    return { label: "Anulada", cls: "bg-zinc-800 text-zinc-400" };
+  }
+  if (m.resolution === "TIMEOUT_WO") {
+    return { label: "W.O. Prazo", cls: "bg-amber-500/20 text-amber-200" };
+  }
+  if (m.resolution === "DISQUALIFICATION") {
+    return { label: "W.O. (DQ)", cls: "bg-red-500/15 text-red-300" };
+  }
+  if (m.status === "COMPLETED" && m.winnerId === null) {
+    return { label: "Empate", cls: "bg-sky-500/20 text-sky-200" };
+  }
+  return MATCH_STATUS_BADGE[m.status] ?? MATCH_STATUS_BADGE.SCHEDULED;
+}
+
 export function TournamentBracketPanel({
   slug,
   bestOf,
@@ -127,13 +153,32 @@ export function TournamentBracketPanel({
   const [overallStandings, setOverallStandings] = useState<
     OverallStandingItem[]
   >([]);
+  const [individualRanking, setIndividualRanking] = useState<
+    IndividualPlayerStatRow[]
+  >([]);
+  // índice da fase (0, 1, 2), "overall" ou "individual"
+  const [activeTopView, setActiveTopView] = useState<
+    number | "overall" | "individual"
+  >(0);
   const [myParticipantId, setMyParticipantId] = useState<string | null>(null);
   const [showSixMap, setShowSixMap] = useState<Record<string, TeamCardSlot[]>>(
     {}
   );
+  const [tournamentMeta, setTournamentMeta] = useState<{
+    battleFormat: string;
+    requireShowSix: boolean;
+    showSixLockPolicy: string;
+    showSixVisibility: string;
+  }>({
+    battleFormat: "GREAT",
+    requireShowSix: false,
+    showSixLockPolicy: "FIXED_TOURNAMENT",
+    showSixVisibility: "OPPONENT_ONLY",
+  });
+  const [activeSoloMatchId, setActiveSoloMatchId] = useState<string | null>(
+    null
+  );
 
-  // "overall" ou índice da fase (0, 1, 2)
-  const [activeTopView, setActiveTopView] = useState<number | "overall">(0);
   const [activeSubTab, setActiveSubTab] = useState<StageSubTab>("rounds");
   const [selectedRound, setSelectedRound] = useState<number | "ALL">("ALL");
   const [selectedGroup, setSelectedGroup] = useState<number | "ALL">("ALL");
@@ -167,12 +212,13 @@ export function TournamentBracketPanel({
       setOverallStandings(json.overallStandings ?? []);
       setMyParticipantId(json.myParticipantId ?? null);
       setShowSixMap(json.showSixByParticipantId ?? {});
+      setIndividualRanking(json.individualRanking ?? []);
+      if (json.tournamentMeta) setTournamentMeta(json.tournamentMeta);
 
       if (!initialized && loadedStages.length > 0) {
         if (tournamentStatus === "COMPLETED") {
           setActiveTopView("overall");
         } else {
-          // Abre direto na última fase que já possui partidas geradas
           let latestIdx = 0;
           for (let i = loadedStages.length - 1; i >= 0; i--) {
             if (loadedStages[i].matches.length > 0) {
@@ -206,9 +252,9 @@ export function TournamentBracketPanel({
 
   const roundNumbers = useMemo(() => {
     if (!currentStage) return [];
-    return [
-      ...new Set(currentStage.matches.map((m) => m.roundNumber)),
-    ].sort((a, b) => a - b);
+    return [...new Set(currentStage.matches.map((m) => m.roundNumber))].sort(
+      (a, b) => a - b
+    );
   }, [currentStage]);
 
   const groupNumbers = useMemo(() => {
@@ -223,6 +269,91 @@ export function TournamentBracketPanel({
       (a, b) => a - b
     );
   }, [currentStage]);
+
+  const activeSoloMatchModalData: MatchDetailModalData | null = useMemo(() => {
+    if (!activeSoloMatchId || tournamentMode === "TEAM") return null;
+    let foundMatch: MatchItem | null = null;
+    let foundStage: StageView | null = null;
+    for (const st of stages) {
+      const m = st.matches.find((x) => x.id === activeSoloMatchId);
+      if (m) {
+        foundMatch = m;
+        foundStage = st;
+        break;
+      }
+    }
+    if (!foundMatch || !foundMatch.participantA || !foundMatch.participantB) {
+      return null;
+    }
+
+    const isA = myParticipantId === foundMatch.participantA.id;
+    const isB = myParticipantId === foundMatch.participantB.id;
+    const isOpen =
+      tournamentStatus === "IN_PROGRESS" &&
+      foundMatch.status !== "COMPLETED" &&
+      foundMatch.status !== "BYE";
+
+    const canSelectShowSix = Boolean(
+      tournamentMeta.requireShowSix &&
+        tournamentStatus === "IN_PROGRESS" &&
+        tournamentMeta.showSixLockPolicy === "PER_ROUND" &&
+        (isA || isB) &&
+        foundMatch.status === "SCHEDULED" &&
+        foundMatch.reportedScoreAByA === null &&
+        foundMatch.reportedScoreAByB === null
+    );
+
+    return {
+      kind: "SOLO",
+      matchId: foundMatch.id,
+      title: `Rodada ${foundMatch.roundNumber}${
+        foundMatch.groupNumber ? ` · Grupo ${foundMatch.groupNumber}` : ""
+      }`,
+      subtitle: foundStage?.name,
+      battleFormat: tournamentMeta.battleFormat,
+      deadlineAt: foundMatch.deadlineAt,
+      status: foundMatch.status,
+      resolution: foundMatch.resolution,
+      scoreA: foundMatch.scoreA,
+      scoreB: foundMatch.scoreB,
+      winnerSide:
+        foundMatch.winnerId === foundMatch.participantA.id
+          ? "A"
+          : foundMatch.winnerId === foundMatch.participantB.id
+          ? "B"
+          : null,
+      reportedScoreAByA: foundMatch.reportedScoreAByA,
+      reportedScoreBByA: foundMatch.reportedScoreBByA,
+      reportedScoreAByB: foundMatch.reportedScoreAByB,
+      reportedScoreBByB: foundMatch.reportedScoreBByB,
+      sideA: {
+        displayNick: foundMatch.participantA.displayNick,
+        friendCode: foundMatch.participantA.friendCode,
+        isMe: isA,
+        hasShowSix: Boolean(foundMatch.hasShowSixA),
+        showSixSlots: showSixMap[foundMatch.participantA.id] ?? null,
+      },
+      sideB: {
+        displayNick: foundMatch.participantB.displayNick,
+        friendCode: foundMatch.participantB.friendCode,
+        isMe: isB,
+        hasShowSix: Boolean(foundMatch.hasShowSixB),
+        showSixSlots: showSixMap[foundMatch.participantB.id] ?? null,
+      },
+      canReportPlayer: Boolean(isOpen && (isA || isB)),
+      canAdminSet: Boolean(isAdmin && tournamentStatus === "IN_PROGRESS"),
+      canSelectShowSix,
+    };
+  }, [
+    activeSoloMatchId,
+    tournamentMode,
+    stages,
+    myParticipantId,
+    tournamentStatus,
+    tournamentMeta,
+    showSixMap,
+    isAdmin,
+  ]);
 
   // Ajusta rodada selecionada ao trocar de fase (prioriza rodada com partidas abertas)
   useEffect(() => {
@@ -244,7 +375,7 @@ export function TournamentBracketPanel({
     setSelectedFunnelMatchId(null);
   }, [currentStage?.id, roundNumbers.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function handleSelectTopView(view: number | "overall") {
+  function handleSelectTopView(view: number | "overall" | "individual") {
     setActiveTopView(view);
     if (typeof view === "number" && stages[view]) {
       setActiveSubTab(getDefaultSubTab(stages[view]));
@@ -325,36 +456,70 @@ export function TournamentBracketPanel({
 
   if (stages.length === 0) return null;
 
+  const isTeamMode = tournamentMode === "TEAM";
   const defaultWin = Math.floor(bestOf / 2) + 1;
-  const competitorLabel = tournamentMode === "TEAM" ? "Esquadrão" : "Treinador";
+  const competitorLabel = isTeamMode ? "Esquadrão" : "Treinador";
   const showOverallTab =
     stages.length > 1 || tournamentStatus === "COMPLETED";
 
+  const scoreLegend = isTeamMode
+    ? "V = Vitória (3 pts) · T = Técnica BYE/W.O. (2 pts) · E = Empate (1 pt) · D = Derrota (0 pts)."
+    : "V = Vitória jogada (3 pts) · T = Técnica BYE/W.O. (2 pts) · D = Derrota (0 pts).";
+
+  const formatScoreCell = (m: MatchItem, side: "A" | "B"): string | number => {
+    if (side === "B" && m.status === "BYE") return "—";
+    if (m.resolution === "VOIDED") return "—";
+    if (m.resolution === "DISQUALIFICATION") {
+      const partyId = side === "A" ? m.participantA?.id : m.participantB?.id;
+      return m.winnerId && m.winnerId === partyId ? "W.O." : "DQ";
+    }
+    if (m.resolution === "TIMEOUT_WO") {
+      const partyId = side === "A" ? m.participantA?.id : m.participantB?.id;
+      return m.winnerId && m.winnerId === partyId ? "W.O." : "—";
+    }
+    return side === "A" ? m.scoreA : m.scoreB;
+  };
+
   const renderMatchCard = (m: MatchItem) => {
-    const isDq = m.resolution === "DISQUALIFICATION";
-    const badge = isDq
-      ? { label: "W.O. (DQ)", cls: "bg-red-500/15 text-red-300" }
-      : (MATCH_STATUS_BADGE[m.status] ?? MATCH_STATUS_BADGE.SCHEDULED);
+    const isTechOrVoid =
+      m.resolution === "DISQUALIFICATION" ||
+      m.resolution === "TIMEOUT_WO" ||
+      m.resolution === "VOIDED";
+    const badge = getMatchBadge(m);
 
     const isMyMatch =
+      !isTeamMode &&
       myParticipantId !== null &&
       (m.participantA?.id === myParticipantId ||
         m.participantB?.id === myParticipantId);
+
+    const canOpenSoloModal =
+      !isTeamMode && Boolean(m.participantA && m.participantB);
+
     const canReportPlayer =
       isMyMatch &&
       m.status !== "COMPLETED" &&
       m.status !== "BYE" &&
       tournamentStatus === "IN_PROGRESS";
+
     const canAdminSet =
       isAdmin &&
       m.status !== "BYE" &&
-      m.participantA &&
-      m.participantB &&
+      Boolean(m.participantA && m.participantB) &&
       tournamentStatus === "IN_PROGRESS";
 
+    const needsMyShowSix = Boolean(
+      isMyMatch &&
+        tournamentMeta.requireShowSix &&
+        tournamentMeta.showSixLockPolicy === "PER_ROUND" &&
+        m.status === "SCHEDULED" &&
+        ((m.participantA?.id === myParticipantId && !m.hasShowSixA) ||
+          (m.participantB?.id === myParticipantId && !m.hasShowSixB))
+    );
+
     const draft = scoreDrafts[m.id] ?? {
-      a: String(m.status === "COMPLETED" && !isDq ? m.scoreA : defaultWin),
-      b: String(m.status === "COMPLETED" && !isDq ? m.scoreB : 0),
+      a: String(m.status === "COMPLETED" && !isTechOrVoid ? m.scoreA : defaultWin),
+      b: String(m.status === "COMPLETED" && !isTechOrVoid ? m.scoreB : 0),
     };
 
     return (
@@ -362,12 +527,12 @@ export function TournamentBracketPanel({
         key={m.id}
         className={`rounded-xl border p-3 space-y-2.5 ${
           isMyMatch
-            ? "border-emerald-500/50 bg-emerald-500/5"
+            ? "border-emerald-400/70 bg-emerald-500/10 ring-1 ring-emerald-500/25"
             : "border-zinc-800 bg-zinc-950/70"
         }`}
       >
-        <div className="flex items-center justify-between gap-2 text-[10px]">
-          <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+          <div className="flex flex-wrap items-center gap-1.5">
             {m.groupNumber && (
               <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-semibold text-zinc-300">
                 Grupo {m.groupNumber}
@@ -378,6 +543,16 @@ export function TournamentBracketPanel({
                 {m.bracketSide === "GRAND_FINAL"
                   ? "GRAND FINAL"
                   : m.bracketSide}
+              </span>
+            )}
+            {isMyMatch && (
+              <span className="rounded-full border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
+                ★ Seu match
+              </span>
+            )}
+            {needsMyShowSix && (
+              <span className="rounded-full border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
+                Enviar Show 6
               </span>
             )}
           </div>
@@ -398,27 +573,25 @@ export function TournamentBracketPanel({
               >
                 {m.participantA?.displayNick ?? "A definir"}
               </span>
-              {m.participantA && showSixMap[m.participantA.id] && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setInspectingParticipant({
-                      id: m.participantA!.id,
-                      nick: m.participantA!.displayNick,
-                    })
-                  }
-                  className="text-[10px] text-emerald-400 hover:underline shrink-0"
-                >
-                  [Time]
-                </button>
-              )}
+              {!isTeamMode &&
+                m.participantA &&
+                showSixMap[m.participantA.id] && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInspectingParticipant({
+                        id: m.participantA!.id,
+                        nick: m.participantA!.displayNick,
+                      })
+                    }
+                    className="text-[10px] text-emerald-400 hover:underline shrink-0"
+                  >
+                    [Time]
+                  </button>
+                )}
             </div>
             <span className="font-mono font-bold text-sm">
-              {isDq
-                ? m.winnerId === m.participantA?.id
-                  ? "W.O."
-                  : "DQ"
-                : m.scoreA}
+              {formatScoreCell(m, "A")}
             </span>
           </div>
 
@@ -434,29 +607,25 @@ export function TournamentBracketPanel({
                 {m.participantB?.displayNick ??
                   (m.status === "BYE" ? "BYE (Folga)" : "A definir")}
               </span>
-              {m.participantB && showSixMap[m.participantB.id] && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setInspectingParticipant({
-                      id: m.participantB!.id,
-                      nick: m.participantB!.displayNick,
-                    })
-                  }
-                  className="text-[10px] text-emerald-400 hover:underline shrink-0"
-                >
-                  [Time]
-                </button>
-              )}
+              {!isTeamMode &&
+                m.participantB &&
+                showSixMap[m.participantB.id] && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInspectingParticipant({
+                        id: m.participantB!.id,
+                        nick: m.participantB!.displayNick,
+                      })
+                    }
+                    className="text-[10px] text-emerald-400 hover:underline shrink-0"
+                  >
+                    [Time]
+                  </button>
+                )}
             </div>
             <span className="font-mono font-bold text-sm">
-              {m.status === "BYE"
-                ? "—"
-                : isDq
-                ? m.winnerId === m.participantB?.id
-                  ? "W.O."
-                  : "DQ"
-                : m.scoreB}
+              {formatScoreCell(m, "B")}
             </span>
           </div>
         </div>
@@ -482,12 +651,35 @@ export function TournamentBracketPanel({
           </div>
         )}
 
+        {/* AÇÃO DE ABRIR JANELA FLUTUANTE DO MATCH (SOLO) */}
+        {canOpenSoloModal && (
+          <div className="flex items-center justify-between gap-2 border-t border-zinc-800/80 pt-2">
+            <span className="text-[10px] text-zinc-500">
+              {tournamentMeta.requireShowSix
+                ? "Ver times Show 6, código e reporte"
+                : "Ver detalhes e reportar placar"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveSoloMatchId(m.id)}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                isMyMatch
+                  ? "bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
+                  : "border border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-emerald-500/60 hover:text-emerald-200"
+              }`}
+            >
+              {isMyMatch ? "Abrir Match →" : "Detalhes →"}
+            </button>
+          </div>
+        )}
+
+        {/* ATALHO RÁPIDO DE REPORTE INLINE (ADMIN OU JOGADOR SOLO) */}
         {(canReportPlayer || canAdminSet) && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/80 pt-2">
             <input
               type="number"
               min={0}
-              max={bestOf}
+              max={isTeamMode ? 99 : bestOf}
               value={draft.a}
               onChange={(e) =>
                 setScoreDrafts((prev) => ({
@@ -502,7 +694,7 @@ export function TournamentBracketPanel({
             <input
               type="number"
               min={0}
-              max={bestOf}
+              max={isTeamMode ? 99 : bestOf}
               value={draft.b}
               onChange={(e) =>
                 setScoreDrafts((prev) => ({
@@ -538,8 +730,9 @@ export function TournamentBracketPanel({
           </div>
         )}
 
-        {tournamentMode === "TEAM" && m.participantA && m.participantB && (
+        {isTeamMode && m.participantA && m.participantB && (
           <SquadSubMatchPanel
+            catalog={catalog}
             slug={slug}
             matchId={m.id}
             tournamentStatus={tournamentStatus}
@@ -563,8 +756,15 @@ export function TournamentBracketPanel({
             <th className="py-2 pr-2">{competitorLabel}</th>
             {options?.showGroupCol && <th className="py-2 pr-2">Grp</th>}
             <th className="py-2 pr-2">Pts</th>
-            <th className="py-2 pr-2" title="Vitórias · Técnicas (BYE/W.O.) · Derrotas">
-              V–T–D
+            <th
+              className="py-2 pr-2"
+              title={
+                isTeamMode
+                  ? "Vitórias · Técnicas (BYE/W.O.) · Empates · Derrotas"
+                  : "Vitórias · Técnicas (BYE/W.O.) · Derrotas"
+              }
+            >
+              {isTeamMode ? "V–T–E–D" : "V–T–D"}
             </th>
             {!options?.compact && (
               <>
@@ -626,7 +826,9 @@ export function TournamentBracketPanel({
                 )}
                 <td className="py-2 pr-2 font-bold text-emerald-300">{pts}</td>
                 <td className="py-2 pr-2 font-mono whitespace-nowrap">
-                  {s.wins}–{s.technicalWins ?? 0}–{s.losses}
+                  {isTeamMode
+                    ? `${s.wins}–${s.technicalWins ?? 0}–${s.draws ?? 0}–${s.losses}`
+                    : `${s.wins}–${s.technicalWins ?? 0}–${s.losses}`}
                 </td>
                 {!options?.compact && (
                   <>
@@ -673,7 +875,7 @@ export function TournamentBracketPanel({
 
   return (
     <section className="space-y-4">
-      {/* BARRA SUPERIOR COMPACTA: FASES + CLASSIFICAÇÃO GERAL + AÇÕES DO ADMIN */}
+      {/* BARRA SUPERIOR COMPACTA: FASES + CLASSIFICAÇÃO GERAL + RANKING INDIVIDUAL + AÇÕES DO ADMIN */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-800/90 pb-3">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {stages.map((st, idx) => {
@@ -704,7 +906,23 @@ export function TournamentBracketPanel({
                   : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              🏆 Classificação Geral
+              {isTeamMode
+                ? "🏆 Esquadrões (Geral)"
+                : "🏆 Classificação Geral"}
+            </button>
+          )}
+
+          {isTeamMode && (
+            <button
+              type="button"
+              onClick={() => handleSelectTopView("individual")}
+              className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                activeTopView === "individual"
+                  ? "border-sky-400/70 bg-sky-500/15 text-sky-200"
+                  : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              ⭐ Ranking Individual
             </button>
           )}
         </div>
@@ -767,13 +985,18 @@ export function TournamentBracketPanel({
         </div>
       )}
 
-      {/* VISÃO: CLASSIFICAÇÃO GERAL DO TORNEIO */}
-      {activeTopView === "overall" ? (
+      {/* VISÃO: RANKING INDIVIDUAL (ESQUADRÕES) */}
+      {activeTopView === "individual" ? (
+        <SquadIndividualRankingPanel rows={individualRanking} />
+      ) : activeTopView === "overall" ? (
+        /* VISÃO: CLASSIFICAÇÃO GERAL DO TORNEIO */
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-amber-200">
-                Classificação Geral do Torneio
+                {isTeamMode
+                  ? "Classificação Geral — Esquadrões"
+                  : "Classificação Geral do Torneio"}
               </h2>
               <p className="text-[11px] text-zinc-400">
                 Prioriza quem avançou para fases posteriores; desqualificados ficam ao final.
@@ -789,7 +1012,9 @@ export function TournamentBracketPanel({
                   <th className="py-2 pr-2">{competitorLabel}</th>
                   <th className="py-2 pr-2">Fase Alcançada</th>
                   <th className="py-2 pr-2">Pts</th>
-                  <th className="py-2 pr-2">V–T–D</th>
+                  <th className="py-2 pr-2">
+                    {isTeamMode ? "V–T–E–D" : "V–T–D"}
+                  </th>
                   <th className="py-2 text-right">Saldo</th>
                 </tr>
               </thead>
@@ -839,7 +1064,9 @@ export function TournamentBracketPanel({
                         {row.points ?? row.matchPoints}
                       </td>
                       <td className="py-2 pr-2 font-mono">
-                        {row.wins}–{row.technicalWins ?? 0}–{row.losses}
+                        {isTeamMode
+                          ? `${row.wins}–${row.technicalWins ?? 0}–${row.draws ?? 0}–${row.losses}`
+                          : `${row.wins}–${row.technicalWins ?? 0}–${row.losses}`}
                       </td>
                       <td className="py-2 text-right font-mono text-zinc-300">
                         {row.gameDiff > 0 ? `+${row.gameDiff}` : row.gameDiff}
@@ -851,9 +1078,7 @@ export function TournamentBracketPanel({
             </table>
           </div>
 
-          <p className="text-[10px] text-zinc-500">
-            Legenda: V = Vitória jogada (3 pts) · T = Vitória técnica por BYE ou W.O. (2 pts) · D = Derrota (0 pts).
-          </p>
+          <p className="text-[10px] text-zinc-500">Legenda: {scoreLegend}</p>
         </div>
       ) : (
         /* VISÃO: FASE SELECIONADA COM SUB-ABAS COMPACTAS */
@@ -1036,9 +1261,7 @@ export function TournamentBracketPanel({
                   })}
                 </div>
 
-                <p className="text-[10px] text-zinc-500">
-                  V = Vitória (3 pts) · T = Técnica BYE/W.O. (2 pts) · D = Derrota (0 pts).
-                </p>
+                <p className="text-[10px] text-zinc-500">{scoreLegend}</p>
               </div>
             )}
 
@@ -1147,15 +1370,30 @@ export function TournamentBracketPanel({
                           ? currentStage.advanceCount
                           : null,
                     })}
-                    <p className="text-[10px] text-zinc-500">
-                      V = Vitória jogada (3 pts) · T = Técnica BYE/W.O. (2 pts) · D = Derrota (0 pts).
-                    </p>
+                    <p className="text-[10px] text-zinc-500">{scoreLegend}</p>
                   </>
                 )}
               </div>
             )}
           </div>
         )
+      )}
+
+      {activeSoloMatchModalData && (
+        <MatchDetailModal
+          slug={slug}
+          bestOf={bestOf}
+          requireShowSix={tournamentMeta.requireShowSix}
+          showSixLockPolicy={tournamentMeta.showSixLockPolicy}
+          showSixVisibility={tournamentMeta.showSixVisibility}
+          catalog={catalog}
+          data={activeSoloMatchModalData}
+          onClose={() => setActiveSoloMatchId(null)}
+          onUpdated={async () => {
+            await loadMatches();
+            onTournamentUpdated?.();
+          }}
+        />
       )}
     </section>
   );
