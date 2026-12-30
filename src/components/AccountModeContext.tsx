@@ -11,6 +11,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { BestAwardBadge } from "@/lib/awards-constants";
 import {
   DEFAULT_USER_PREFERENCES,
+  parseUserPreferences,
   type UserPreferences,
 } from "@/lib/user-preferences";
 
@@ -40,6 +41,13 @@ interface AccountModeContextValue {
   requestModeSwitch: (targetMode: AccountMode, redirectTo?: string) => void;
   refreshSession: () => Promise<void>;
   logout: () => Promise<void>;
+  updatePreferences: (patch: {
+    skipOrgModeConfirm?: boolean;
+    chatBubbleVisible?: boolean;
+    chatsEnabled?: boolean;
+    muteTournamentId?: string;
+    unmuteTournamentId?: string;
+  }) => Promise<void>;
 }
 
 const MODE_STORAGE_KEY = "tableone_account_mode";
@@ -103,9 +111,7 @@ export function AccountModeProvider({
           displayNick: data.player.displayNick,
           bestAward: data.player.bestAward ?? null,
         },
-        preferences: {
-          skipOrgModeConfirm: Boolean(rawPrefs?.skipOrgModeConfirm),
-        },
+        preferences: parseUserPreferences(rawPrefs),
       });
     } catch {
       setSession({
@@ -224,6 +230,37 @@ export function AccountModeProvider({
     executeSwitch(targetMode, redirectTo);
   }
 
+  const updatePreferences = useCallback(
+    async (patch: {
+      skipOrgModeConfirm?: boolean;
+      chatBubbleVisible?: boolean;
+      chatsEnabled?: boolean;
+      muteTournamentId?: string;
+      unmuteTournamentId?: string;
+    }) => {
+      if (!session.authenticated) return;
+      try {
+        const res = await fetch("/api/auth/preferences", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.preferences) {
+            setSession((prev) => ({
+              ...prev,
+              preferences: parseUserPreferences(json.preferences),
+            }));
+          }
+        }
+      } catch {
+        // silencia erro de rede transitório
+      }
+    },
+    [session.authenticated]
+  );
+
   const logout = useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     setMode("USER");
@@ -246,7 +283,7 @@ export function AccountModeProvider({
 
   return (
     <AccountModeContext.Provider
-      value={{ mode, session, requestModeSwitch, refreshSession, logout }}
+      value={{ mode, session, requestModeSwitch, refreshSession, logout, updatePreferences }}
     >
       {children}
 

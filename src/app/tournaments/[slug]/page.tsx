@@ -18,7 +18,7 @@ import {
 } from "@/components/ShowSixBuilder";
 import { ShowSixTeamCard } from "@/components/ShowSixTeamCard";
 import { TournamentBracketPanel } from "@/components/TournamentBracketPanel";
-import { TournamentChatPanel } from "@/components/TournamentChatPanel";
+import { dispatchOpenGlobalChat } from "@/components/GlobalChatWidget";
 import { SquadTournamentSignup } from "@/components/SquadTournamentSignup";
 import { AwardBadge } from "@/components/AwardBadge";
 import { ActionToast, type ToastMessage } from "@/components/ActionToast";
@@ -369,6 +369,19 @@ function TournamentDetailContent() {
                 />
               )}
 
+              {tournament.chatEnabled &&
+                viewer.authenticated &&
+                tournament.status !== "COMPLETED" &&
+                tournament.status !== "CANCELLED" && (
+                  <button
+                    type="button"
+                    onClick={() => dispatchOpenGlobalChat(tournament.slug)}
+                    className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                  >
+                    💬 Chat
+                  </button>
+                )}
+
               {tournament.requireShowSix &&
                 (tournament.status === "IN_PROGRESS" ||
                   tournament.status === "COMPLETED") && (
@@ -681,11 +694,6 @@ function TournamentDetailContent() {
             catalog={catalog}
             onTournamentUpdated={loadAll}
           />
-        )}
-
-        {/* CHAT AO VIVO DO TORNEIO */}
-        {tournament.chatEnabled && (
-          <TournamentChatPanel slug={tournament.slug} />
         )}
 
         {/* LISTA DE PARTICIPANTES */}

@@ -6,6 +6,11 @@ import { parseUserPreferences } from "@/lib/user-preferences";
 
 const patchPreferencesSchema = z.object({
   skipOrgModeConfirm: z.boolean().optional(),
+  chatBubbleVisible: z.boolean().optional(),
+  chatsEnabled: z.boolean().optional(),
+  mutedTournamentIds: z.array(z.string().uuid()).max(200).optional(),
+  muteTournamentId: z.string().uuid().optional(),
+  unmuteTournamentId: z.string().uuid().optional(),
 });
 
 export async function PATCH(request: Request) {
@@ -25,9 +30,28 @@ export async function PATCH(request: Request) {
     }
 
     const current = parseUserPreferences(session.user.preferences);
+    const d = parsed.data;
+
+    let mutedSet = new Set(
+      d.mutedTournamentIds !== undefined
+        ? d.mutedTournamentIds
+        : current.mutedTournamentIds
+    );
+    if (d.muteTournamentId) mutedSet.add(d.muteTournamentId);
+    if (d.unmuteTournamentId) mutedSet.delete(d.unmuteTournamentId);
+
     const next = {
-      ...current,
-      ...parsed.data,
+      skipOrgModeConfirm:
+        d.skipOrgModeConfirm !== undefined
+          ? d.skipOrgModeConfirm
+          : current.skipOrgModeConfirm,
+      chatBubbleVisible:
+        d.chatBubbleVisible !== undefined
+          ? d.chatBubbleVisible
+          : current.chatBubbleVisible,
+      chatsEnabled:
+        d.chatsEnabled !== undefined ? d.chatsEnabled : current.chatsEnabled,
+      mutedTournamentIds: [...mutedSet],
     };
 
     await db.orm.public.User

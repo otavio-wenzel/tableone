@@ -5,6 +5,10 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { AwardBadge } from "./AwardBadge";
 import { AccountModeProvider, useAccountMode } from "./AccountModeContext";
+import {
+  dispatchOpenGlobalChat,
+  GlobalChatWidget,
+} from "./GlobalChatWidget";
 
 const USER_NAV_ITEMS = [
   { href: "/tournaments", label: "Torneios", icon: "trophy" },
@@ -91,7 +95,8 @@ function NavIcon({
 function AppNavigationBars() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { mode, session, requestModeSwitch, logout } = useAccountMode();
+  const { mode, session, requestModeSwitch, updatePreferences, logout } =
+  useAccountMode();
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -316,6 +321,69 @@ function AppNavigationBars() {
 
                     <div className="my-1 border-t border-zinc-800/90" />
 
+                    <div className="px-2 py-1 space-y-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          dispatchOpenGlobalChat();
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
+                      >
+                        <span>💬 Abrir Chats</span>
+                        <span className="text-zinc-500">→</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() =>
+                          updatePreferences({
+                            chatBubbleVisible: !session.preferences.chatBubbleVisible,
+                          })
+                        }
+                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900"
+                      >
+                        <span>Balão flutuante</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            session.preferences.chatBubbleVisible &&
+                            session.preferences.chatsEnabled
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-zinc-800 text-zinc-400"
+                          }`}
+                        >
+                          {session.preferences.chatBubbleVisible &&
+                          session.preferences.chatsEnabled
+                            ? "Ativo"
+                            : "Oculto"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() =>
+                          updatePreferences({
+                            chatsEnabled: !session.preferences.chatsEnabled,
+                          })
+                        }
+                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900"
+                      >
+                        <span>Chats em geral</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            session.preferences.chatsEnabled
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-red-500/20 text-red-300"
+                          }`}
+                        >
+                          {session.preferences.chatsEnabled ? "Ligado" : "Desligado"}
+                        </span>
+                      </button>
+                    </div>
+
                     <button
                       type="button"
                       role="menuitem"
@@ -411,6 +479,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </p>
           </footer>
         </div>
+        <GlobalChatWidget />
       </AccountModeProvider>
     </Suspense>
   );
