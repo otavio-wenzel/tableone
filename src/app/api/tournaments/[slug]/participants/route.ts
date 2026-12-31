@@ -117,6 +117,7 @@ export async function POST(
 
     // =====================================================
     // FLUXO 1: INSCRIÇÃO ABERTA PELO PRÓPRIO JOGADOR
+    // (Inscrição liberada sem obrigar Show 6 no ato!)
     // =====================================================
     if (
       parsed.data.action === "self_signup" ||
@@ -170,7 +171,11 @@ export async function POST(
       let validatedSlots = null;
       let savedTeamId: string | null = null;
 
-      if (tournament.requireShowSix) {
+      // Só vincula Show 6 na inscrição se o torneio for FIXO e o jogador optou por enviar agora
+      if (
+        tournament.requireShowSix &&
+        tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
+      ) {
         if (parsed.data.action === "self_signup_new_team") {
           const validation = await validateShowSixTeam(parsed.data.team, {
             enforceSpeciesClause: true,
@@ -188,7 +193,6 @@ export async function POST(
             );
           }
 
-          // Salva automaticamente na biblioteca do jogador
           const createdSaved = await db.orm.public.SavedShowSix.create({
             playerId: session.player.id,
             name: parsed.data.teamName,
@@ -213,17 +217,7 @@ export async function POST(
 
           validatedSlots = validation.data;
           savedTeamId = createdSaved.id;
-        } else {
-          if (!parsed.data.savedShowSixId) {
-            return NextResponse.json(
-              {
-                error:
-                  "Selecione um Time Show 6 salvo para concluir sua inscrição.",
-              },
-              { status: 400 }
-            );
-          }
-
+        } else if (parsed.data.savedShowSixId) {
           const savedTeam = await db.orm.public.SavedShowSix
             .where({
               id: parsed.data.savedShowSixId,
@@ -308,7 +302,6 @@ export async function POST(
         );
       }
 
-      // Conecta automaticamente o jogador à liga comunitária vinculada (se houver)
       await ensureLeagueMembersForPlayers(
         tournament.leagueId,
         [session.player.id],
@@ -320,7 +313,16 @@ export async function POST(
         touchTournamentActivity(tournament.id, tournament.leagueId),
       ]);
 
-      return NextResponse.json({ ok: true }, { status: 201 });
+      return NextResponse.json(
+        {
+          ok: true,
+          needsShowSixRegistration:
+            tournament.requireShowSix &&
+            tournament.showSixLockPolicy === "FIXED_TOURNAMENT" &&
+            !validatedSlots,
+        },
+        { status: 201 }
+      );
     }
 
     // =====================================================
@@ -354,7 +356,6 @@ export async function POST(
       }
 
       const alreadyIn = existingParticipants.some((p) => p.teamId === teamId);
-
       if (alreadyIn) {
         return NextResponse.json(
           { error: "Este esquadrão já está inscrito no torneio." },
@@ -402,7 +403,6 @@ export async function POST(
         }
       }
 
-      // Se o torneio NÃO permitir jogador em múltiplos esquadrões, bloqueia duplicidade entre elencos
       if (!tournament.allowMultiSquadPlayer) {
         const existingTeamParticipants = existingParticipants.filter((p) =>
           Boolean(p.teamId)
@@ -447,7 +447,6 @@ export async function POST(
         }))
       );
 
-      // Conecta automaticamente todos os jogadores do elenco à liga vinculada (se houver)
       await ensureLeagueMembersForPlayers(
         tournament.leagueId,
         uniqueRoster,
@@ -523,7 +522,6 @@ export async function POST(
       }
 
       if (!player) {
-        // Cria Player sem conta (pronto para vínculo automático / claim no futuro)
         player = await db.orm.public.Player.create({
           displayNick,
           normalizedNick,

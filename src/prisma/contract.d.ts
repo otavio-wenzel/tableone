@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'f31fffac93f494d8058cf9be7a8272109c6953f64ee38ed9a9dd39b9a369bbbc'>;
+  StorageHashBase<'06edebc46dd31a84b4cc3960b640818696c49e3072e8d8670611eaa6ebbab916'>;
 export type ExecutionHash =
   ExecutionHashBase<'6bd0e4407b7c4273daec23fb76286ee79ebc9d43a6e1f1a43c67a16b8cbf11f7'>;
 export type ProfileHash =
@@ -302,8 +302,10 @@ type FieldTypeOverrides = {
           readonly input: 'WINNERS' | 'LOSERS' | 'GRAND_FINAL' | 'GROUP' | 'SWISS';
         };
         readonly resolution: {
-          readonly output: 'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO';
-          readonly input: 'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO';
+          readonly output:
+            'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO' | 'WALKOVER';
+          readonly input:
+            'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO' | 'WALKOVER';
         };
         readonly status: {
           readonly output:
@@ -394,8 +396,10 @@ type FieldTypeOverrides = {
             | 'LIMITED_CUP';
         };
         readonly resolution: {
-          readonly output: 'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO';
-          readonly input: 'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO';
+          readonly output:
+            'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO' | 'WALKOVER';
+          readonly input:
+            'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO' | 'WALKOVER';
         };
         readonly status: {
           readonly output:
@@ -555,8 +559,10 @@ type ColumnTypeOverrides = {
         readonly input: 'WINNERS' | 'LOSERS' | 'GRAND_FINAL' | 'GROUP' | 'SWISS';
       };
       readonly resolution: {
-        readonly output: 'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO';
-        readonly input: 'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO';
+        readonly output:
+          'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO' | 'WALKOVER';
+        readonly input:
+          'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO' | 'WALKOVER';
       };
       readonly status: {
         readonly output:
@@ -637,8 +643,10 @@ type ColumnTypeOverrides = {
           | 'LIMITED_CUP';
       };
       readonly resolution: {
-        readonly output: 'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO';
-        readonly input: 'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO';
+        readonly output:
+          'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO' | 'WALKOVER';
+        readonly input:
+          'NORMAL' | 'BYE' | 'DISQUALIFICATION' | 'VOIDED' | 'TIMEOUT_WO' | 'WALKOVER';
       };
       readonly status: {
         readonly output:
@@ -867,12 +875,15 @@ export namespace Models {
     reportedScoreBByA: FieldOutputTypes['public']['Match']['reportedScoreBByA'];
     reportedScoreBByB: FieldOutputTypes['public']['Match']['reportedScoreBByB'];
     resolution: FieldOutputTypes['public']['Match']['resolution'];
+    revealReadyA: FieldOutputTypes['public']['Match']['revealReadyA'];
+    revealReadyB: FieldOutputTypes['public']['Match']['revealReadyB'];
     roundNumber: FieldOutputTypes['public']['Match']['roundNumber'];
     scoreA: FieldOutputTypes['public']['Match']['scoreA'];
     scoreB: FieldOutputTypes['public']['Match']['scoreB'];
     stageId: FieldOutputTypes['public']['Match']['stageId'];
     startsAt: FieldOutputTypes['public']['Match']['startsAt'];
     status: FieldOutputTypes['public']['Match']['status'];
+    teamsRevealedAt: FieldOutputTypes['public']['Match']['teamsRevealedAt'];
     tournamentId: FieldOutputTypes['public']['Match']['tournamentId'];
     updatedAt: FieldOutputTypes['public']['Match']['updatedAt'];
     version: FieldOutputTypes['public']['Match']['version'];
@@ -1086,9 +1097,12 @@ export namespace Models {
     reportedScoreBByA: FieldOutputTypes['public']['SubMatch']['reportedScoreBByA'];
     reportedScoreBByB: FieldOutputTypes['public']['SubMatch']['reportedScoreBByB'];
     resolution: FieldOutputTypes['public']['SubMatch']['resolution'];
+    revealReadyA: FieldOutputTypes['public']['SubMatch']['revealReadyA'];
+    revealReadyB: FieldOutputTypes['public']['SubMatch']['revealReadyB'];
     scoreA: FieldOutputTypes['public']['SubMatch']['scoreA'];
     scoreB: FieldOutputTypes['public']['SubMatch']['scoreB'];
     status: FieldOutputTypes['public']['SubMatch']['status'];
+    teamsRevealedAt: FieldOutputTypes['public']['SubMatch']['teamsRevealedAt'];
     updatedAt: FieldOutputTypes['public']['SubMatch']['updatedAt'];
     version: FieldOutputTypes['public']['SubMatch']['version'];
     winnerPlayerId: FieldOutputTypes['public']['SubMatch']['winnerPlayerId'];
@@ -2014,6 +2028,26 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly revealReadyA: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly revealReadyB: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
                 readonly roundNumber: {
                   readonly dataType: 'pg/int4';
                   readonly codecId: 'pg/int4@1';
@@ -2061,6 +2095,13 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/text@1', 'SCHEDULED'>;
                   };
+                  readonly many: false;
+                };
+                readonly teamsRevealedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
                 readonly tournamentId: {
@@ -3393,6 +3434,26 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly revealReadyA: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
+                readonly revealReadyB: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/bool@1', false>;
+                  };
+                  readonly many: false;
+                };
                 readonly scoreA: {
                   readonly dataType: 'pg/int4';
                   readonly codecId: 'pg/int4@1';
@@ -3421,6 +3482,13 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/text@1', 'SCHEDULED'>;
                   };
+                  readonly many: false;
+                };
+                readonly teamsRevealedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
                 readonly updatedAt: {
@@ -4667,6 +4735,7 @@ type ContractBase = Omit<
                 'DISQUALIFICATION',
                 'VOIDED',
                 'TIMEOUT_WO',
+                'WALKOVER',
               ];
             };
             readonly MatchStatus: {
@@ -5394,6 +5463,14 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly revealReadyA: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly revealReadyB: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly roundNumber: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
@@ -5421,6 +5498,14 @@ type ContractBase = Omit<
               readonly status: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly teamsRevealedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
               };
               readonly tournamentId: {
                 readonly nullable: false;
@@ -5532,12 +5617,15 @@ type ContractBase = Omit<
                 readonly reportedScoreBByA: { readonly column: 'reportedScoreBByA' };
                 readonly reportedScoreBByB: { readonly column: 'reportedScoreBByB' };
                 readonly resolution: { readonly column: 'resolution' };
+                readonly revealReadyA: { readonly column: 'revealReadyA' };
+                readonly revealReadyB: { readonly column: 'revealReadyB' };
                 readonly roundNumber: { readonly column: 'roundNumber' };
                 readonly scoreA: { readonly column: 'scoreA' };
                 readonly scoreB: { readonly column: 'scoreB' };
                 readonly stageId: { readonly column: 'stageId' };
                 readonly startsAt: { readonly column: 'startsAt' };
                 readonly status: { readonly column: 'status' };
+                readonly teamsRevealedAt: { readonly column: 'teamsRevealedAt' };
                 readonly tournamentId: { readonly column: 'tournamentId' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly version: { readonly column: 'version' };
@@ -6759,6 +6847,14 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly revealReadyA: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly revealReadyB: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly scoreA: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
@@ -6770,6 +6866,14 @@ type ContractBase = Omit<
               readonly status: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly teamsRevealedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
               };
               readonly updatedAt: {
                 readonly nullable: false;
@@ -6854,9 +6958,12 @@ type ContractBase = Omit<
                 readonly reportedScoreBByA: { readonly column: 'reportedScoreBByA' };
                 readonly reportedScoreBByB: { readonly column: 'reportedScoreBByB' };
                 readonly resolution: { readonly column: 'resolution' };
+                readonly revealReadyA: { readonly column: 'revealReadyA' };
+                readonly revealReadyB: { readonly column: 'revealReadyB' };
                 readonly scoreA: { readonly column: 'scoreA' };
                 readonly scoreB: { readonly column: 'scoreB' };
                 readonly status: { readonly column: 'status' };
+                readonly teamsRevealedAt: { readonly column: 'teamsRevealedAt' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly version: { readonly column: 'version' };
                 readonly winnerPlayerId: { readonly column: 'winnerPlayerId' };
@@ -7922,6 +8029,7 @@ type ContractBase = Omit<
               { readonly name: 'DISQUALIFICATION'; readonly value: 'DISQUALIFICATION' },
               { readonly name: 'VOIDED'; readonly value: 'VOIDED' },
               { readonly name: 'TIMEOUT_WO'; readonly value: 'TIMEOUT_WO' },
+              { readonly name: 'WALKOVER'; readonly value: 'WALKOVER' },
             ];
           };
           readonly MatchStatus: {
@@ -8065,6 +8173,7 @@ type ContractBase = Omit<
             { readonly name: 'DISQUALIFICATION'; readonly value: 'DISQUALIFICATION' },
             { readonly name: 'VOIDED'; readonly value: 'VOIDED' },
             { readonly name: 'TIMEOUT_WO'; readonly value: 'TIMEOUT_WO' },
+            { readonly name: 'WALKOVER'; readonly value: 'WALKOVER' },
           ];
           readonly MatchStatus: readonly [
             { readonly name: 'SCHEDULED'; readonly value: 'SCHEDULED' },

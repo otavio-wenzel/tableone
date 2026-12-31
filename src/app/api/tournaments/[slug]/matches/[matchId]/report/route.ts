@@ -3,13 +3,16 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
-import { validateBestOfScore } from "@/lib/bracket-engine";
+import {
+  isAdminWalkoverScore,
+  validateBestOfScore,
+} from "@/lib/bracket-engine";
 import { isEliminationStageFormat } from "@/lib/squads";
 import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
 
 const reportSchema = z.object({
-  scoreA: z.number().int().min(0).max(99),
-  scoreB: z.number().int().min(0).max(99),
+  scoreA: z.number().int().min(-1).max(99),
+  scoreB: z.number().int().min(-1).max(99),
   asAdmin: z.boolean().default(false),
 });
 
@@ -55,6 +58,18 @@ export async function POST(
     const { scoreA, scoreB, asAdmin } = parsed.data;
     const isTeamMode = tournament.mode === "TEAM";
 
+    const adminRole = await getTournamentAdminRole(
+      tournament.id,
+      session.user.id
+    );
+
+    if (asAdmin && !adminRole) {
+      return NextResponse.json(
+        { error: "Sem permissão de administrador." },
+        { status: 403 }
+      );
+    }
+
     if (isTeamMode && !asAdmin) {
       return NextResponse.json(
         {
@@ -65,10 +80,24 @@ export async function POST(
       );
     }
 
+    const isWalkover = asAdmin && isAdminWalkoverScore(scoreA, scoreB);
     let winnerId: string | null = null;
+    let resolution: "NORMAL" | "WALKOVER" = "NORMAL";
 
-    if (isTeamMode) {
-      // Em confrontos de Esquadrões, o placar do Match pai é a soma de batalhas de todas as mesas
+    if (isWalkover) {
+      resolution = "WALKOVER";
+      winnerId = scoreA === 0 ? match.participantAId : match.participantBId;
+    } else if (isTeamMode) {
+      if (scoreA < 0 || scoreB < 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Para registrar W.O. administrativo, informe exatamente 0 × -1 ou -1 × 0.",
+          },
+          { status: 400 }
+        );
+      }
+
       if (scoreA === scoreB) {
         const stage = await db.orm.public.TournamentStage
           .where({ id: match.stageId })
@@ -87,27 +116,17 @@ export async function POST(
         winnerId = scoreA > scoreB ? match.participantAId : match.participantBId;
       }
     } else {
-      const scoreError = validateBestOfScore(scoreA, scoreB, tournament.bestOf);
+      const scoreError = validateBestOfScore(scoreA, scoreB, tournament.bestOf, {
+        isAdmin: asAdmin,
+      });
       if (scoreError) {
         return NextResponse.json({ error: scoreError }, { status: 400 });
       }
       winnerId = scoreA > scoreB ? match.participantAId : match.participantBId;
     }
 
-    const adminRole = await getTournamentAdminRole(
-      tournament.id,
-      session.user.id
-    );
-
-    // 1. OVERRIDE DIRETO PELO ADMIN (resolve disputas, W.O. ou partidas manuais)
+    // 1. OVERRIDE DIRETO PELO ADMIN
     if (asAdmin) {
-      if (!adminRole) {
-        return NextResponse.json(
-          { error: "Sem permissão de administrador." },
-          { status: 403 }
-        );
-      }
-
       await db.orm.public.Match
         .where({ id: match.id })
         .updateFirst({
@@ -115,7 +134,7 @@ export async function POST(
           scoreB,
           winnerId,
           status: "COMPLETED",
-          resolution: "NORMAL",
+          resolution,
           adminOverride: true,
           version: match.version + 1,
         });
@@ -124,8 +143,8 @@ export async function POST(
         actorUserId: session.user.id,
         entityType: "MATCH",
         entityId: match.id,
-        action: "ADMIN_SET_SCORE",
-        payload: { mode: tournament.mode, scoreA, scoreB, winnerId },
+        action: isWalkover ? "ADMIN_SET_WALKOVER" : "ADMIN_SET_SCORE",
+        payload: { mode: tournament.mode, scoreA, scoreB, winnerId, resolution },
       });
 
       const autoRes = await tryAutoAdvanceTournament(
@@ -133,13 +152,16 @@ export async function POST(
         session.user.id
       );
 
+      const baseMsg = isWalkover
+        ? "Vitória por W.O. registrada pelo administrador."
+        : "Placar confirmado pelo administrador.";
+
       return NextResponse.json({
         ok: true,
         status: "COMPLETED",
+        resolution,
         autoAdvance: autoRes,
-        message: autoRes.message
-          ? `Placar confirmado pelo administrador. ${autoRes.message}`
-          : "Placar confirmado pelo administrador.",
+        message: autoRes.message ? `${baseMsg} ${autoRes.message}` : baseMsg,
       });
     }
 
@@ -191,6 +213,7 @@ export async function POST(
             scoreB: nextRepBA,
             winnerId,
             status: "COMPLETED",
+            resolution: "NORMAL",
             version: match.version + 1,
           });
 
@@ -209,7 +232,6 @@ export async function POST(
         });
       }
 
-      // Placares divergentes → Disputa para o admin
       await db.orm.public.Match
         .where({ id: match.id })
         .updateFirst({
@@ -228,7 +250,6 @@ export async function POST(
       });
     }
 
-    // Apenas um lado reportou até agora
     await db.orm.public.Match
       .where({ id: match.id })
       .updateFirst({

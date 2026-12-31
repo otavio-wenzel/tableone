@@ -21,6 +21,7 @@ interface ShowSixTeamCardProps {
   onSelectSlot?: (slot: number) => void;
   ineligibleSlots?: Set<number>;
   compact?: boolean;
+  layout?: "default" | "match";
 }
 
 function getMoveChipClass(move: CatalogMove | null): string {
@@ -39,7 +40,150 @@ export function ShowSixTeamCard({
   onSelectSlot,
   ineligibleSlots,
   compact = false,
+  layout = "default",
 }: ShowSixTeamCardProps) {
+  // =========================================================
+  // LAYOUT OTIMIZADO PARA JANELA DE MATCH (DESKTOP 3x2 / MOBILE 2x3)
+  // =========================================================
+  if (layout === "match") {
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {slots.map((slot) => {
+          const sp = slot.speciesId ? speciesMap.get(slot.speciesId) : null;
+          const fast = slot.fastMoveId ? movesMap[slot.fastMoveId] : null;
+          const ch1 = slot.chargedMove1Id ? movesMap[slot.chargedMove1Id] : null;
+          const ch2 = slot.chargedMove2Id ? movesMap[slot.chargedMove2Id] : null;
+
+          const megaMoveId = sp?.isMega
+            ? slot.chargedMove3Id ?? sp.megaChargedMoveId ?? null
+            : null;
+          const megaMove = megaMoveId ? movesMap[megaMoveId] : null;
+
+          const primaryTypeStyle = sp?.types[0]
+            ? POKEMON_TYPE_STYLES[sp.types[0].toLowerCase()]
+            : null;
+
+          const cardBorderClass = sp
+            ? `${primaryTypeStyle?.cardBorder ?? "border-zinc-800"} bg-zinc-900/75`
+            : "border-zinc-800 bg-zinc-900/40";
+
+          return (
+            <div
+              key={slot.slot}
+              className={`relative rounded-xl border p-2 min-w-0 flex flex-col gap-1.5 ${cardBorderClass}`}
+            >
+              {sp ? (
+                <>
+                  {/* TOPO HORIZONTAL: SPRITE + NOME + TIPAGEM */}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="relative h-10 w-10 shrink-0 flex items-center justify-center">
+                      {slot.isShadow && (
+                        <div className="absolute inset-0.5 rounded-full bg-purple-600/35 blur-sm" />
+                      )}
+                      {sp.spriteUrl && (
+                        <img
+                          src={sp.spriteUrl}
+                          alt={sp.name}
+                          loading="lazy"
+                          className="relative h-10 w-10 object-contain drop-shadow"
+                        />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <p
+                          title={sp.name}
+                          className="truncate text-[11px] font-bold text-zinc-100 leading-tight"
+                        >
+                          {sp.name}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-0.5">
+                        {slot.isShadow && (
+                          <span className="rounded bg-purple-600/30 border border-purple-400/50 px-1 py-0 text-[8px] font-bold text-purple-200 leading-tight">
+                            Shadow
+                          </span>
+                        )}
+                        {sp.isMega && (
+                          <span className="rounded bg-pink-600/30 border border-pink-400/50 px-1 py-0 text-[8px] font-bold text-pink-200 leading-tight">
+                            Mega
+                          </span>
+                        )}
+                        {sp.types.map((t) => {
+                          const style = POKEMON_TYPE_STYLES[t.toLowerCase()];
+                          return (
+                            <span
+                              key={t}
+                              className={`rounded-full border px-1.5 py-0 text-[8px] font-semibold leading-tight ${
+                                style?.pillClass ??
+                                "border-zinc-700 bg-zinc-800 text-zinc-300"
+                              }`}
+                            >
+                              {style?.label ?? t}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* GOLPES EM LARGURA TOTAL (100% LEGÍVEIS) */}
+                  <div className="space-y-1 text-[10px] leading-tight">
+                    <div
+                      title={fast?.name}
+                      className={`truncate rounded border px-1.5 py-0.5 font-medium ${getMoveChipClass(
+                        fast
+                      )}`}
+                    >
+                      ⚡ {fast?.name ?? "—"}
+                    </div>
+                    <div
+                      title={ch1?.name}
+                      className={`truncate rounded border px-1.5 py-0.5 font-medium ${getMoveChipClass(
+                        ch1
+                      )}`}
+                    >
+                      • {ch1?.name ?? "—"}
+                    </div>
+                    {ch2 && (
+                      <div
+                        title={ch2.name}
+                        className={`truncate rounded border px-1.5 py-0.5 font-medium ${getMoveChipClass(
+                          ch2
+                        )}`}
+                      >
+                        • {ch2.name}
+                      </div>
+                    )}
+                    {sp.isMega && megaMove && (
+                      <div
+                        title={`3º golpe fixo da Mega: ${megaMove.name}`}
+                        className={`truncate rounded border px-1.5 py-0.5 font-semibold ${getMoveChipClass(
+                          megaMove
+                        )}`}
+                      >
+                        🔒 {megaMove.name}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="flex h-20 items-center justify-center text-[11px] text-zinc-500">
+                  Vazio
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // =========================================================
+  // LAYOUT PADRÃO (CONSTRUTOR E BIBLIOTECA DE TIMES)
+  // =========================================================
   return (
     <div className="grid grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-3">
       {slots.map((slot) => {
@@ -134,7 +278,6 @@ export function ShowSixTeamCard({
                   {sp.name}
                 </p>
 
-                {/* TAGS DE TIPAGEM COMPACTAS */}
                 <div className="mt-1 flex flex-wrap items-center justify-center gap-0.5 sm:gap-1">
                   {sp.types.map((t) => {
                     const style = POKEMON_TYPE_STYLES[t.toLowerCase()];
@@ -152,7 +295,6 @@ export function ShowSixTeamCard({
                   })}
                 </div>
 
-                {/* GOLPES COLORIDOS PELA TIPAGEM */}
                 <div className="mt-1.5 sm:mt-2 w-full space-y-0.5 sm:space-y-1 text-[8.5px] sm:text-[10px]">
                   <div
                     className={`truncate rounded border px-1 sm:px-1.5 py-0.5 font-medium ${getMoveChipClass(

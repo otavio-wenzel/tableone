@@ -42,6 +42,8 @@ interface ChatMessageItem {
 interface ChatRoomData {
   enabled: boolean;
   expired: boolean;
+  tournamentStatus?: string;
+  isPreStartAdminOnly?: boolean;
   canPost: boolean;
   isAdmin: boolean;
   myPlayerId: string | null;
@@ -93,7 +95,7 @@ function clampBubblePosition(x: number, y: number) {
   const size = 56;
   const margin = 14;
   const topLimit = 68;
-  const bottomReserved = isMobile ? 84 : 20; // acima da Bottom Tab Bar no mobile
+  const bottomReserved = isMobile ? 84 : 20;
   const maxX = Math.max(margin, window.innerWidth - size - margin);
   const maxY = Math.max(topLimit, window.innerHeight - size - bottomReserved);
   return {
@@ -117,7 +119,6 @@ export function GlobalChatWidget() {
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Posição arrastável do balão
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -129,7 +130,6 @@ export function GlobalChatWidget() {
   } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  // Inicializa posição do balão (canto inferior direito, acima da barra mobile)
   useEffect(() => {
     setLastReadMap(loadLastReadMap());
     const initPosition = () => {
@@ -151,9 +151,7 @@ export function GlobalChatWidget() {
 
     initPosition();
     const handleResize = () => {
-      setPos((prev) =>
-        prev ? clampBubblePosition(prev.x, prev.y) : null
-      );
+      setPos((prev) => (prev ? clampBubblePosition(prev.x, prev.y) : null));
     };
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
@@ -164,7 +162,6 @@ export function GlobalChatWidget() {
     [prefs.mutedTournamentIds]
   );
 
-  // Polling leve dos torneios com chat ativo
   const loadActiveChats = useCallback(async () => {
     if (!session.authenticated || !prefs.chatsEnabled) {
       setActiveChats([]);
@@ -193,7 +190,6 @@ export function GlobalChatWidget() {
     return () => clearInterval(timer);
   }, [loadActiveChats, session.authenticated, prefs.chatsEnabled]);
 
-  // Evento global para abrir o chat (vindo do menu ou da página do torneio)
   useEffect(() => {
     function handleOpenEvent(e: Event) {
       const detail = (e as CustomEvent<{ slug?: string | null }>).detail;
@@ -223,7 +219,6 @@ export function GlobalChatWidget() {
     [activeChats, selectedSlug]
   );
 
-  // Carrega mensagens da sala selecionada quando a janela está aberta
   const loadRoom = useCallback(async () => {
     if (!drawerOpen || !selectedSlug) return;
     try {
@@ -258,7 +253,6 @@ export function GlobalChatWidget() {
     }
   }, [room?.messages.length, drawerOpen]);
 
-  // Verifica mensagens não lidas nos torneios ativos não silenciados
   const unreadByTournamentId = useMemo(() => {
     const map: Record<string, boolean> = {};
     const myId = session.player?.id ?? null;
@@ -288,7 +282,6 @@ export function GlobalChatWidget() {
     [unreadByTournamentId]
   );
 
-  // Autocomplete @nick
   const mentionSuggestions = useMemo(() => {
     if (!room) return [];
     const match = text.match(/@([a-zA-Z0-9]*)$/);
@@ -339,7 +332,6 @@ export function GlobalChatWidget() {
     }
   }
 
-  // Arraste do balão (mouse + touch)
   function handlePointerDown(e: React.PointerEvent<HTMLButtonElement>) {
     if (!pos) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -373,7 +365,6 @@ export function GlobalChatWidget() {
     dragRef.current = null;
 
     if (wasDrag && pos) {
-      // Encaixa suavemente no canto esquerdo ou direito mais próximo
       const snapX =
         pos.x + 28 < window.innerWidth / 2
           ? 14
@@ -392,7 +383,6 @@ export function GlobalChatWidget() {
 
   if (!session.authenticated || !prefs.chatsEnabled) return null;
 
-  // Se o usuário não tem nenhum chat ativo no momento e a janela está fechada, não polui a tela
   if (!drawerOpen && (!prefs.chatBubbleVisible || activeChats.length === 0)) {
     return null;
   }
@@ -410,7 +400,6 @@ export function GlobalChatWidget() {
           className="fixed z-50 select-none touch-none"
         >
           <div className="relative">
-            {/* Botão X discreto para fechar o balão */}
             <button
               type="button"
               aria-label="Ocultar balão de chat"
@@ -424,7 +413,6 @@ export function GlobalChatWidget() {
               ✕
             </button>
 
-            {/* Bolinha vermelha de novas mensagens */}
             {hasAnyUnread && (
               <span
                 aria-label="Novas mensagens"
@@ -603,7 +591,9 @@ export function GlobalChatWidget() {
                         </p>
                       ) : room.messages.length === 0 ? (
                         <p className="py-8 text-center text-xs text-zinc-500">
-                          Nenhuma mensagem ainda. Use @nick para chamar seu adversário!
+                          {room.isPreStartAdminOnly
+                            ? "Nenhum aviso ainda. Administradores podem usar @nick para notificar inscritos antes do início."
+                            : "Nenhuma mensagem ainda. Use @nick para chamar seu adversário!"}
                         </p>
                       ) : (
                         room.messages.map((m) => {
@@ -673,8 +663,14 @@ export function GlobalChatWidget() {
                       <div ref={bottomRef} />
                     </div>
 
-                    {room?.canPost && (
+                    {room?.canPost ? (
                       <div className="border-t border-zinc-800 bg-zinc-900/60 p-2.5 space-y-1.5">
+                        {room.isPreStartAdminOnly && room.isAdmin && (
+                          <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+                            📢 Pré-torneio: apenas administradores podem escrever até o torneio iniciar. Use @nick para cobrar cadastros de Show 6.
+                          </p>
+                        )}
+
                         {mentionSuggestions.length > 0 && (
                           <div className="flex flex-wrap gap-1">
                             {mentionSuggestions.map((opt) => (
@@ -734,7 +730,11 @@ export function GlobalChatWidget() {
                           <p className="text-[10px] text-red-400">{error}</p>
                         )}
                       </div>
-                    )}
+                    ) : room?.isPreStartAdminOnly ? (
+                      <div className="border-t border-zinc-800 bg-zinc-900/70 px-3 py-2.5 text-center text-[11px] text-amber-200/90">
+                        🔒 Apenas administradores podem enviar mensagens neste chat até que o torneio inicie.
+                      </div>
+                    ) : null}
                   </>
                 )}
               </div>

@@ -3,13 +3,16 @@ import { z } from "zod";
 import { db } from "@/prisma/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
-import { validateBestOfScore } from "@/lib/bracket-engine";
+import {
+  isAdminWalkoverScore,
+  validateBestOfScore,
+} from "@/lib/bracket-engine";
 import { recalculateTeamMatchFromSubMatches } from "@/lib/squads";
 import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
 
 const reportSubMatchSchema = z.object({
-  scoreA: z.number().int().min(0).max(7),
-  scoreB: z.number().int().min(0).max(7),
+  scoreA: z.number().int().min(-1).max(7),
+  scoreB: z.number().int().min(-1).max(7),
   asAdmin: z.boolean().default(false),
 });
 
@@ -37,24 +40,23 @@ export async function POST(
       );
     }
 
-    const subMatch = await db.orm.public.SubMatch
-      .where({ id: subMatchId, matchId })
+    const match = await db.orm.public.Match
+      .where({ id: matchId, tournamentId: tournament.id })
       .first();
-
-    if (!subMatch) {
+    if (!match) {
       return NextResponse.json(
-        { error: "Mesa (SubMatch) não encontrada." },
+        { error: "Confronto não encontrado." },
         { status: 404 }
       );
     }
 
-    if (!subMatch.playerAId || !subMatch.playerBId) {
+    const subMatch = await db.orm.public.SubMatch
+      .where({ id: subMatchId, matchId: match.id })
+      .first();
+    if (!subMatch || !subMatch.playerAId || !subMatch.playerBId) {
       return NextResponse.json(
-        {
-          error:
-            "Ambos os esquadrões precisam escalar seus jogadores nesta mesa antes de reportar placar.",
-        },
-        { status: 409 }
+        { error: "Mesa do confronto não encontrada ou ainda sem escalação." },
+        { status: 404 }
       );
     }
 
@@ -65,23 +67,36 @@ export async function POST(
     }
 
     const { scoreA, scoreB, asAdmin } = parsed.data;
-    const scoreError = validateBestOfScore(scoreA, scoreB, tournament.bestOf);
-    if (scoreError) {
-      return NextResponse.json({ error: scoreError }, { status: 400 });
+    const adminRole = await getTournamentAdminRole(
+      tournament.id,
+      session.user.id
+    );
+
+    if (asAdmin && !adminRole) {
+      return NextResponse.json(
+        { error: "Sem permissão de administrador." },
+        { status: 403 }
+      );
     }
 
-    const winnerPlayerId =
-      scoreA > scoreB ? subMatch.playerAId : subMatch.playerBId;
+    const scoreErr = validateBestOfScore(scoreA, scoreB, tournament.bestOf, {
+      isAdmin: asAdmin,
+    });
+    if (scoreErr) {
+      return NextResponse.json({ error: scoreErr }, { status: 400 });
+    }
 
+    const isWalkover = asAdmin && isAdminWalkoverScore(scoreA, scoreB);
+    const winnerPlayerId = isWalkover
+      ? scoreA === 0
+        ? subMatch.playerAId
+        : subMatch.playerBId
+      : scoreA > scoreB
+      ? subMatch.playerAId
+      : subMatch.playerBId;
+
+    // 1. OVERRIDE ADMIN
     if (asAdmin) {
-      const role = await getTournamentAdminRole(tournament.id, session.user.id);
-      if (!role) {
-        return NextResponse.json(
-          { error: "Sem permissão de administrador." },
-          { status: 403 }
-        );
-      }
-
       await db.orm.public.SubMatch
         .where({ id: subMatch.id })
         .updateFirst({
@@ -89,58 +104,55 @@ export async function POST(
           scoreB,
           winnerPlayerId,
           status: "COMPLETED",
+          resolution: isWalkover ? "WALKOVER" : "NORMAL",
           adminOverride: true,
           version: subMatch.version + 1,
         });
 
-      await recalculateTeamMatchFromSubMatches(matchId);
-
-      await db.orm.public.AuditLog.create({
-        actorUserId: session.user.id,
-        entityType: "SUB_MATCH",
-        entityId: subMatch.id,
-        action: "ADMIN_SET_SUBMATCH_SCORE",
-        payload: { matchId, boardNumber: subMatch.boardNumber, scoreA, scoreB },
-      });
-
-      const parentMatch = await db.orm.public.Match
-        .where({ id: matchId })
-        .first();
+      const recalc = await recalculateTeamMatchFromSubMatches(match.id);
       const autoRes =
-        parentMatch?.status === "COMPLETED"
+        recalc?.status === "COMPLETED"
           ? await tryAutoAdvanceTournament(tournament.id, session.user.id)
-          : null;
+          : { advanced: false };
+
+      const baseMsg = isWalkover
+        ? "Vitória por W.O. na mesa registrada pelo administrador."
+        : "Placar da mesa confirmado pelo administrador.";
 
       return NextResponse.json({
         ok: true,
         status: "COMPLETED",
+        matchRecalc: recalc,
         autoAdvance: autoRes,
-        message: autoRes?.message
-          ? `Mesa ${subMatch.boardNumber} confirmada pelo admin! ${autoRes.message}`
-          : `Mesa ${subMatch.boardNumber} confirmada pelo admin!`,
+        message: autoRes.message
+          ? `${baseMsg} ${autoRes.message}`
+          : recalc?.tiebreakerBoardCreated
+          ? `${baseMsg} Confronto empatado — Mesa de Desempate aberta automaticamente!`
+          : baseMsg,
       });
     }
 
-    if (subMatch.status === "COMPLETED") {
+    // 2. REPORTE PELOS JOGADORES DA MESA (DUPLA VALIDAÇÃO)
+    if (subMatch.status === "COMPLETED" || subMatch.status === "BYE") {
       return NextResponse.json(
-        { error: "Esta mesa já foi encerrada." },
+        { error: "Esta mesa já foi finalizada." },
         { status: 409 }
       );
     }
 
-    const isPlayerA = session.player.id === subMatch.playerAId;
-    const isPlayerB = session.player.id === subMatch.playerBId;
-    if (!isPlayerA && !isPlayerB) {
+    const isSideA = subMatch.playerAId === session.player.id;
+    const isSideB = subMatch.playerBId === session.player.id;
+    if (!isSideA && !isSideB) {
       return NextResponse.json(
-        { error: "Apenas os jogadores escalados nesta mesa podem reportar." },
+        { error: "Você não é um dos jogadores escalados nesta mesa." },
         { status: 403 }
       );
     }
 
-    const nextRepAA = isPlayerA ? scoreA : subMatch.reportedScoreAByA;
-    const nextRepBA = isPlayerA ? scoreB : subMatch.reportedScoreBByA;
-    const nextRepAB = isPlayerA ? subMatch.reportedScoreAByB : scoreA;
-    const nextRepBB = isPlayerA ? subMatch.reportedScoreBByB : scoreB;
+    const nextRepAA = isSideA ? scoreA : subMatch.reportedScoreAByA;
+    const nextRepBA = isSideA ? scoreB : subMatch.reportedScoreBByA;
+    const nextRepAB = isSideA ? subMatch.reportedScoreAByB : scoreA;
+    const nextRepBB = isSideA ? subMatch.reportedScoreBByB : scoreB;
 
     const bothReported =
       nextRepAA !== null &&
@@ -161,26 +173,26 @@ export async function POST(
             scoreB: nextRepBA,
             winnerPlayerId,
             status: "COMPLETED",
+            resolution: "NORMAL",
             version: subMatch.version + 1,
           });
 
-        await recalculateTeamMatchFromSubMatches(matchId);
-
-        const parentMatch = await db.orm.public.Match
-          .where({ id: matchId })
-          .first();
+        const recalc = await recalculateTeamMatchFromSubMatches(match.id);
         const autoRes =
-          parentMatch?.status === "COMPLETED"
+          recalc?.status === "COMPLETED"
             ? await tryAutoAdvanceTournament(tournament.id, session.user.id)
-            : null;
+            : { advanced: false };
 
         return NextResponse.json({
           ok: true,
           status: "COMPLETED",
+          matchRecalc: recalc,
           autoAdvance: autoRes,
-          message: autoRes?.message
-            ? `Placar da Mesa ${subMatch.boardNumber} validado por ambos os jogadores! ${autoRes.message}`
-            : `Placar da Mesa ${subMatch.boardNumber} validado por ambos os jogadores!`,
+          message: autoRes.message
+            ? `Mesa validada por ambos! ${autoRes.message}`
+            : recalc?.tiebreakerBoardCreated
+            ? "Mesa validada por ambos! Confronto empatado — Mesa de Desempate aberta automaticamente!"
+            : "Placar da mesa validado por ambos os jogadores!",
         });
       }
 
@@ -195,12 +207,12 @@ export async function POST(
           version: subMatch.version + 1,
         });
 
-      await recalculateTeamMatchFromSubMatches(matchId);
+      await recalculateTeamMatchFromSubMatches(match.id);
 
       return NextResponse.json({
         ok: true,
         status: "DISPUTED",
-        message: "Placares divergentes nesta mesa! Encaminhada para o admin.",
+        message: "Placares divergentes! Mesa marcada em disputa para o admin.",
       });
     }
 
@@ -218,7 +230,7 @@ export async function POST(
     return NextResponse.json({
       ok: true,
       status: "AWAITING_CONFIRMATION",
-      message: "Placar enviado! Aguardando confirmação do adversário da mesa.",
+      message: "Placar enviado! Aguardando confirmação do adversário.",
     });
   } catch (err) {
     console.error("Erro em POST report submatch:", err);

@@ -24,6 +24,7 @@ import {
 } from "@/lib/tournament-constants";
 import type { CatalogMove, CatalogSpecies } from "@/components/ShowSixBuilder";
 import { TournamentBracketPanel } from "@/components/TournamentBracketPanel";
+import { dispatchOpenGlobalChat } from "@/components/GlobalChatWidget";
 import { AwardBadge } from "@/components/AwardBadge";
 import { CountryBadge } from "@/components/CountryBadge";
 import { ActionToast, type ToastMessage } from "@/components/ActionToast";
@@ -119,6 +120,7 @@ interface TournamentDetailData {
       countryCode: string | null;
     }>;
   }>;
+  missingShowSixCount?: number;
   viewer: {
     authenticated: boolean;
     adminRole: "MASTER" | "ADMIN" | null;
@@ -184,12 +186,15 @@ function OrgTournamentManageContent() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  // Participantes
+  // Participantes e filtros
   const [manualNicks, setManualNicks] = useState("");
   const [dqTarget, setDqTarget] = useState<{
     id: string;
     displayNick: string;
   } | null>(null);
+  const [showSixFilter, setShowSixFilter] = useState<
+    "ALL" | "READY" | "MISSING"
+  >("ALL");
 
   const [orgParticipantView, setOrgParticipantView] = useState<
     "squads" | "players"
@@ -240,7 +245,6 @@ function OrgTournamentManageContent() {
     durationMinutes: number;
   } | null>(null);
 
-  // Equipe de admins
   const [newAdminNick, setNewAdminNick] = useState("");
 
   const clearToast = useCallback(() => setToast(null), []);
@@ -313,6 +317,13 @@ function OrgTournamentManageContent() {
     [data?.activeStage?.format]
   );
 
+  const filteredSoloOrTeamParticipants = useMemo(() => {
+    const list = data?.participants ?? [];
+    if (showSixFilter === "READY") return list.filter((p) => p.hasShowSix);
+    if (showSixFilter === "MISSING") return list.filter((p) => !p.hasShowSix);
+    return list;
+  }, [data?.participants, showSixFilter]);
+
   const filteredRosterPlayers = useMemo(() => {
     const list = data?.rosterPlayers ?? [];
     const q = orgPlayerSearch.trim().toLowerCase();
@@ -359,6 +370,18 @@ function OrgTournamentManageContent() {
     ) {
       return;
     }
+
+    const missing = data?.missingShowSixCount ?? 0;
+    if (
+      nextStatus === "IN_PROGRESS" &&
+      missing > 0 &&
+      !window.confirm(
+        `Atenção: ${missing} inscrito(s) ainda NÃO cadastraram o Time Show 6 e serão removidos automaticamente antes de gerar as chaves. Deseja iniciar mesmo assim?`
+      )
+    ) {
+      return;
+    }
+
     setBusy(true);
     try {
       const res = await fetch(`/api/tournaments/${slug}`, {
@@ -373,7 +396,9 @@ function OrgTournamentManageContent() {
       }
       setToast({
         type: "success",
-        text: `Status alterado para ${TOURNAMENT_STATUS_LABELS[nextStatus] ?? nextStatus}!`,
+        text:
+          json.message ??
+          `Status alterado para ${TOURNAMENT_STATUS_LABELS[nextStatus] ?? nextStatus}!`,
       });
       await loadAll();
     } finally {
@@ -656,6 +681,19 @@ function OrgTournamentManageContent() {
   const isEnded =
     tournament.status === "COMPLETED" || tournament.status === "CANCELLED";
 
+  const tracksFixedShowSix =
+    !isTeamMode &&
+    tournament.requireShowSix &&
+    tournament.showSixLockPolicy === "FIXED_TOURNAMENT";
+  const readyShowSixCount = tracksFixedShowSix
+    ? participants.filter((p) => p.hasShowSix).length
+    : 0;
+  const missingShowSixCount =
+    data.missingShowSixCount ??
+    (tracksFixedShowSix
+      ? participants.filter((p) => !p.hasShowSix).length
+      : 0);
+
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100">
       <ActionToast toast={toast} onClose={clearToast} />
@@ -761,11 +799,23 @@ function OrgTournamentManageContent() {
               </div>
             </div>
 
-            <OrgContextButton
-              direction="to-user"
-              targetHref={`/tournaments/${tournament.slug}`}
-              label="Ver como Usuário"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              {tournament.chatEnabled && !isEnded && (
+                <button
+                  type="button"
+                  onClick={() => dispatchOpenGlobalChat(tournament.slug)}
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                >
+                  💬 Chat
+                </button>
+              )}
+
+              <OrgContextButton
+                direction="to-user"
+                targetHref={`/tournaments/${tournament.slug}`}
+                label="Ver como Usuário"
+              />
+            </div>
           </div>
 
           {/* 3 ABAS LIMPAS */}
@@ -776,6 +826,8 @@ function OrgTournamentManageContent() {
                 id: "participants" as const,
                 label: isTeamMode
                   ? `Esquadrões & Jogadores (${participants.length})`
+                  : tracksFixedShowSix && isPreStart && missingShowSixCount > 0
+                  ? `Participantes (${participants.length} · ${missingShowSixCount} sem time)`
                   : `Participantes (${participants.length})`,
               },
               { id: "settings" as const, label: "Configurações" },
@@ -804,7 +856,7 @@ function OrgTournamentManageContent() {
           <div className="space-y-5">
             {!isEnded && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-zinc-900/60 p-4">
-                <div className="text-xs text-zinc-300">
+                <div className="text-xs text-zinc-300 space-y-1">
                   <p className="font-semibold text-amber-200">
                     Controle de Ciclo do Torneio
                   </p>
@@ -830,7 +882,12 @@ function OrgTournamentManageContent() {
                   {isPreStart && (
                     <button
                       type="button"
-                      disabled={busy || participants.length < 2}
+                      disabled={
+                        busy ||
+                        (tracksFixedShowSix
+                          ? readyShowSixCount < 2
+                          : participants.length < 2)
+                      }
                       onClick={() => handleStatusChange("IN_PROGRESS")}
                       className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
                     >
@@ -847,6 +904,62 @@ function OrgTournamentManageContent() {
                     Cancelar Torneio
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* RESUMO DE CADASTRO DE SHOW 6 FIXO PRÉ-INÍCIO */}
+            {isPreStart && tracksFixedShowSix && participants.length > 0 && (
+              <div
+                className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                  missingShowSixCount > 0
+                    ? "border-amber-500/40 bg-amber-500/10"
+                    : "border-emerald-500/35 bg-emerald-500/10"
+                }`}
+              >
+                <div className="space-y-0.5 text-xs">
+                  <p
+                    className={`font-bold ${
+                      missingShowSixCount > 0
+                        ? "text-amber-200"
+                        : "text-emerald-200"
+                    }`}
+                  >
+                    Status dos Times Show 6: {readyShowSixCount} de{" "}
+                    {participants.length} cadastrado(s)
+                    {missingShowSixCount > 0
+                      ? ` · ${missingShowSixCount} pendente(s)`
+                      : " — Todos prontos!"}
+                  </p>
+                  {missingShowSixCount > 0 && (
+                    <p className="text-zinc-300">
+                      Jogadores sem Show 6 serão rejeitados automaticamente ao iniciar o torneio. Use o chat para marcar quem ainda está pendente.
+                    </p>
+                  )}
+                </div>
+
+                {missingShowSixCount > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSixFilter("MISSING");
+                        setTab("participants");
+                      }}
+                      className="rounded-xl border border-amber-400/50 bg-zinc-950/70 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/15"
+                    >
+                      Ver pendentes ({missingShowSixCount})
+                    </button>
+                    {tournament.chatEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => dispatchOpenGlobalChat(tournament.slug)}
+                        className="rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-amber-300"
+                      >
+                        💬 Avisar no Chat
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -875,7 +988,7 @@ function OrgTournamentManageContent() {
               />
             ) : (
               <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-8 text-center text-xs text-zinc-500">
-                As chaves e grupos aparecerão aqui assim que você iniciar o torneio (mínimo de 2 inscritos).
+                As chaves e grupos aparecerão aqui assim que você iniciar o torneio (mínimo de 2 inscritos{tracksFixedShowSix ? " com Show 6 cadastrado" : ""}).
               </div>
             )}
           </div>
@@ -951,6 +1064,41 @@ function OrgTournamentManageContent() {
                       : ""}
                     )
                   </h2>
+
+                  {tracksFixedShowSix && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        {
+                          id: "ALL" as const,
+                          label: `Todos (${participants.length})`,
+                        },
+                        {
+                          id: "READY" as const,
+                          label: `Com Show 6 (${readyShowSixCount})`,
+                        },
+                        {
+                          id: "MISSING" as const,
+                          label: `Sem Show 6 (${missingShowSixCount})`,
+                        },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setShowSixFilter(f.id)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            showSixFilter === f.id
+                              ? f.id === "MISSING"
+                                ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                                : "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                              : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {isInProgress && (
                     <span className="text-[11px] text-zinc-500">
                       Após iniciar, participantes não são excluídos — use Desqualificar para preservar o histórico.
@@ -958,13 +1106,13 @@ function OrgTournamentManageContent() {
                   )}
                 </div>
 
-                {participants.length === 0 ? (
+                {filteredSoloOrTeamParticipants.length === 0 ? (
                   <p className="text-xs text-zinc-500 py-4 text-center">
-                    Nenhum {isTeamMode ? "esquadrão" : "participante"} inscrito ainda.
+                    Nenhum {isTeamMode ? "esquadrão" : "participante"} encontrado para este filtro.
                   </p>
                 ) : (
                   <div className="divide-y divide-zinc-800/70 rounded-xl border border-zinc-800 bg-zinc-950/60">
-                    {participants.map((p, idx) => (
+                    {filteredSoloOrTeamParticipants.map((p, idx) => (
                       <div
                         key={p.id}
                         className="px-3.5 py-2.5 space-y-2 text-xs sm:text-sm"
@@ -1004,9 +1152,19 @@ function OrgTournamentManageContent() {
                               </span>
                             )}
 
-                            {p.hasShowSix && (
-                              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
-                                {p.showSixLocked ? "🔒 Show 6" : "✔ Show 6"}
+                            {tracksFixedShowSix && (
+                              <span
+                                className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                                  p.hasShowSix
+                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                    : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                }`}
+                              >
+                                {p.hasShowSix
+                                  ? p.showSixLocked
+                                    ? "🔒 Show 6"
+                                    : "✔ Show 6"
+                                  : "⚠ Sem Show 6"}
                               </span>
                             )}
 
@@ -1183,22 +1341,19 @@ function OrgTournamentManageContent() {
         {/* ABA 3: CONFIGURAÇÕES UNIFICADAS (REGRAS + FASES FUTURAS + LIGA + ADMINS) */}
         {tab === "settings" && (
           <div className="space-y-6">
-            {/* A. CONFIGURAÇÕES GERAIS E AUTOMAÇÃO */}
             <form
               onSubmit={handleSaveSettings}
               className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-amber-200">
-                    Regras, Prazos e Automação
-                  </h2>
-                  <p className="text-[11px] text-zinc-400">
-                    {isPreStart
-                      ? "Antes de iniciar, você pode ajustar praticamente todas as regras abaixo."
-                      : "Torneio já iniciado: campos com 🔒 ficam travados para preservar a justiça competitiva."}
-                  </p>
-                </div>
+              <div>
+                <h2 className="text-sm font-bold text-amber-200">
+                  Regras, Prazos e Automação
+                </h2>
+                <p className="text-[11px] text-zinc-400">
+                  {isPreStart
+                    ? "Antes de iniciar, você pode ajustar praticamente todas as regras abaixo."
+                    : "Torneio já iniciado: campos com 🔒 ficam travados para preservar a justiça competitiva."}
+                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1293,7 +1448,6 @@ function OrgTournamentManageContent() {
                 </div>
               </div>
 
-              {/* PRAZOS */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-zinc-800/80">
                 <div>
                   <label className="block text-xs text-zinc-400">
@@ -1345,7 +1499,6 @@ function OrgTournamentManageContent() {
                 </div>
               </div>
 
-              {/* SHOW 6, MULTI-ESQUADRÃO, AUTOMAÇÃO E CHAT */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-800/80">
                 <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs">
                   <input
@@ -1415,7 +1568,7 @@ function OrgTournamentManageContent() {
                     )}
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    O chat permanece ativo durante todo o torneio e é removido automaticamente 7 dias após o encerramento.
+                    Antes do início, apenas administradores podem enviar avisos no chat. Após iniciar, fica liberado para todos os participantes e é removido 7 dias após o encerramento.
                   </p>
                 </div>
               </div>
@@ -1480,7 +1633,7 @@ function OrgTournamentManageContent() {
               )}
             </form>
 
-            {/* B. ESTRUTURA DE FASES (EDITÁVEL SOMENTE PARA FASES FUTURAS COM 0 PARTIDAS) */}
+            {/* ESTRUTURA DE FASES */}
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
               <div>
                 <h2 className="text-sm font-bold text-amber-200">
@@ -1702,7 +1855,7 @@ function OrgTournamentManageContent() {
               </div>
             </section>
 
-            {/* C. VÍNCULO COM LIGA (MASTER) */}
+            {/* VÍNCULO COM LIGA */}
             {isMaster && (
               <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
                 <h2 className="text-sm font-bold text-amber-200">
@@ -1733,7 +1886,7 @@ function OrgTournamentManageContent() {
               </section>
             )}
 
-            {/* D. EQUIPE DE ADMINISTRADORES */}
+            {/* EQUIPE DE ADMINISTRADORES */}
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>

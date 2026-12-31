@@ -9,7 +9,10 @@ import {
 } from "@/lib/activity";
 
 const updateShowSixSchema = z.object({
-  savedShowSixId: z.string().uuid(),
+  savedShowSixId: z.string().uuid().optional(),
+  team: z.unknown().optional(),
+  saveToLibrary: z.boolean().default(false),
+  teamName: z.string().trim().max(60).optional(),
   matchId: z.string().uuid().optional(),
   subMatchId: z.string().uuid().optional(),
 });
@@ -44,12 +47,20 @@ export async function POST(
     const parsed = updateShowSixSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Selecione um time válido." },
+        { error: "Dados do time Show 6 inválidos." },
         { status: 400 }
       );
     }
 
-    const { savedShowSixId, matchId, subMatchId } = parsed.data;
+    const { savedShowSixId, team, saveToLibrary, teamName, matchId, subMatchId } =
+      parsed.data;
+
+    if (!savedShowSixId && !team) {
+      return NextResponse.json(
+        { error: "Selecione um time salvo ou monte os 6 Pokémon para enviar." },
+        { status: 400 }
+      );
+    }
 
     let targetStageOrder = 0;
     let targetRoundNumber = 0;
@@ -60,6 +71,11 @@ export async function POST(
     let targetAllowedTags: readonly string[] = tournament.allowedTags;
     let targetBannedTags: readonly string[] = tournament.bannedTags;
     let lockEntryImmediately = false;
+    let revealWasDeactivated = false;
+
+    // Referências para desmarcar revealReady se o jogador editar antes do adversário revelar
+    let soloMatchToUnready: { id: string; isSideA: boolean } | null = null;
+    let subMatchToUnready: { id: string; isSideA: boolean } | null = null;
 
     // =====================================================
     // FLUXO A: MESA INDIVIDUAL DE TORNEIO DE ESQUADRÕES
@@ -67,14 +83,20 @@ export async function POST(
     if (tournament.mode === "TEAM" || subMatchId) {
       if (!subMatchId) {
         return NextResponse.json(
-          { error: "Abra a sua mesa do confronto para registrar seu time Show 6." },
+          {
+            error:
+              "Abra a sua mesa do confronto para registrar seu time Show 6.",
+          },
           { status: 400 }
         );
       }
 
       if (tournament.status !== "IN_PROGRESS") {
         return NextResponse.json(
-          { error: "O registro de Show 6 por mesa só está disponível com o torneio em andamento." },
+          {
+            error:
+              "O registro de Show 6 por mesa só está disponível com o torneio em andamento.",
+          },
           { status: 409 }
         );
       }
@@ -89,13 +111,26 @@ export async function POST(
         );
       }
 
-      if (
-        subMatch.playerAId !== session.player.id &&
-        subMatch.playerBId !== session.player.id
-      ) {
+      const isSideA = subMatch.playerAId === session.player.id;
+      const isSideB = subMatch.playerBId === session.player.id;
+
+      if (!isSideA && !isSideB) {
         return NextResponse.json(
-          { error: "Apenas os jogadores escalados nesta mesa podem enviar o time." },
+          {
+            error:
+              "Apenas os jogadores escalados nesta mesa podem enviar o time.",
+          },
           { status: 403 }
+        );
+      }
+
+      if (subMatch.teamsRevealedAt !== null) {
+        return NextResponse.json(
+          {
+            error:
+              "Os times desta mesa já foram revelados por ambos os jogadores. Não é mais possível alterar o time.",
+          },
+          { status: 409 }
         );
       }
 
@@ -145,8 +180,11 @@ export async function POST(
       if (tournament.showSixLockPolicy === "PER_ROUND") {
         targetStageOrder = stage?.order ?? 1;
         targetRoundNumber = match.roundNumber;
+        const myReady = isSideA ? subMatch.revealReadyA : subMatch.revealReadyB;
+        if (myReady) {
+          subMatchToUnready = { id: subMatch.id, isSideA };
+        }
       } else {
-        // FIXED_TOURNAMENT em Squad: jogador pode registrar na sua 1ª mesa daquela modalidade e depois trava
         targetStageOrder = 0;
         targetRoundNumber = 0;
         lockEntryImmediately = true;
@@ -186,7 +224,20 @@ export async function POST(
         );
       }
 
-      if (tournament.status === "IN_PROGRESS") {
+      if (
+        tournament.status === "DRAFT" ||
+        tournament.status === "REGISTRATION_OPEN"
+      ) {
+        if (tournament.showSixLockPolicy !== "FIXED_TOURNAMENT") {
+          return NextResponse.json(
+            {
+              error:
+                "Neste torneio o time é cadastrado diretamente dentro de cada rodada após o início.",
+            },
+            { status: 409 }
+          );
+        }
+      } else if (tournament.status === "IN_PROGRESS") {
         if (tournament.showSixLockPolicy !== "PER_ROUND") {
           return NextResponse.json(
             {
@@ -256,49 +307,75 @@ export async function POST(
           targetRoundNumber = currentRound;
         }
 
-        if (
-          targetMatch &&
-          (targetMatch.status === "COMPLETED" ||
+        if (targetMatch) {
+          if (targetMatch.teamsRevealedAt !== null) {
+            return NextResponse.json(
+              {
+                error:
+                  "Os times deste confronto já foram revelados porque ambos os jogadores confirmaram. Não é mais possível alterar o time nesta rodada.",
+              },
+              { status: 409 }
+            );
+          }
+
+          if (
+            targetMatch.status === "COMPLETED" ||
             targetMatch.status === "BYE" ||
             targetMatch.reportedScoreAByA !== null ||
-            targetMatch.reportedScoreAByB !== null)
-        ) {
-          return NextResponse.json(
-            {
-              error:
-                "Seu confronto desta rodada já recebeu reporte ou foi encerrado; o time está travado nesta rodada.",
-            },
-            { status: 409 }
-          );
+            targetMatch.reportedScoreAByB !== null
+          ) {
+            return NextResponse.json(
+              {
+                error:
+                  "Seu confronto desta rodada já recebeu reporte ou foi encerrado; o time está travado nesta rodada.",
+              },
+              { status: 409 }
+            );
+          }
+
+          const isSideA = targetMatch.participantAId === participant.id;
+          const myReady = isSideA
+            ? targetMatch.revealReadyA
+            : targetMatch.revealReadyB;
+          if (myReady) {
+            soloMatchToUnready = { id: targetMatch.id, isSideA };
+          }
         }
-      } else if (
-        tournament.status !== "DRAFT" &&
-        tournament.status !== "REGISTRATION_OPEN"
-      ) {
+      } else {
         return NextResponse.json(
-          { error: "Não é possível alterar o time após o encerramento do torneio." },
+          {
+            error:
+              "Não é possível alterar o time após o encerramento do torneio.",
+          },
           { status: 409 }
         );
       }
     }
 
-    const savedTeam = await db.orm.public.SavedShowSix
-      .where({ id: savedShowSixId, playerId: session.player.id })
-      .first();
+    // =====================================================
+    // RESOLVE OS 6 POKÉMON (DE TIME SALVO OU MONTADO/EDITADO NA HORA)
+    // =====================================================
+    let rawTeamPayload: unknown = null;
+    let resolvedSavedTeamId: string | null = null;
+    let resolvedLabel = "Show 6";
 
-    if (!savedTeam) {
-      return NextResponse.json(
-        { error: "Time salvo não encontrado na sua biblioteca." },
-        { status: 404 }
-      );
-    }
+    if (savedShowSixId) {
+      const savedTeam = await db.orm.public.SavedShowSix
+        .where({ id: savedShowSixId, playerId: session.player.id })
+        .first();
 
-    const savedPokemon = await db.orm.public.SavedShowSixPokemon
-      .where({ savedShowSixId: savedTeam.id })
-      .all();
+      if (!savedTeam) {
+        return NextResponse.json(
+          { error: "Time salvo não encontrado na sua biblioteca." },
+          { status: 404 }
+        );
+      }
 
-    const validation = await validateShowSixTeam(
-      savedPokemon
+      const savedPokemon = await db.orm.public.SavedShowSixPokemon
+        .where({ savedShowSixId: savedTeam.id })
+        .all();
+
+      rawTeamPayload = savedPokemon
         .sort((a, b) => a.slot - b.slot)
         .map((p) => ({
           slot: p.slot,
@@ -307,28 +384,117 @@ export async function POST(
           fastMoveId: p.fastMoveId,
           chargedMove1Id: p.chargedMove1Id,
           chargedMove2Id: p.chargedMove2Id,
-        })),
-      {
-        enforceSpeciesClause: true,
-        allowMegas: targetAllowMegas,
-        maxMegasPerTeam: targetMaxMegas,
-        battleFormat: targetBattleFormat,
-        allowedTags: targetAllowedTags,
-        bannedTags: targetBannedTags,
+        }));
+      resolvedSavedTeamId = savedTeam.id;
+      resolvedLabel = `"${savedTeam.name}"`;
+    } else {
+      rawTeamPayload = team;
+      if (saveToLibrary && (!teamName || teamName.trim().length < 2)) {
+        return NextResponse.json(
+          {
+            error:
+              "Informe um nome com pelo menos 2 caracteres para salvar o time na sua biblioteca.",
+          },
+          { status: 400 }
+        );
       }
-    );
+    }
+
+    const validation = await validateShowSixTeam(rawTeamPayload, {
+      enforceSpeciesClause: true,
+      allowMegas: targetAllowMegas,
+      maxMegasPerTeam: targetMaxMegas,
+      battleFormat: targetBattleFormat,
+      allowedTags: targetAllowedTags,
+      bannedTags: targetBannedTags,
+    });
 
     if (!validation.ok) {
       return NextResponse.json(
         {
-          error: `Seu time "${savedTeam.name}" não atende às regras desta mesa/torneio: ${validation.errors[0]}`,
+          error: `Este time não atende às regras da rodada/torneio: ${validation.errors[0]}`,
           errors: validation.errors,
         },
         { status: 422 }
       );
     }
 
-    // Remove entrada anterior conflitante para o mesmo jogador neste slot/rodada
+    // Re-checa de última hora contra condição de corrida (adversário clicou em Revelar enquanto o jogador editava)
+    if (soloMatchToUnready) {
+      const fresh = await db.orm.public.Match
+        .where({ id: soloMatchToUnready.id })
+        .first();
+      if (fresh?.teamsRevealedAt) {
+        return NextResponse.json(
+          {
+            error:
+              "Seu adversário confirmou a revelação enquanto você editava e os times já foram revelados. Alteração cancelada.",
+          },
+          { status: 409 }
+        );
+      }
+      await db.orm.public.Match
+        .where({ id: soloMatchToUnready.id })
+        .updateFirst(
+          soloMatchToUnready.isSideA
+            ? { revealReadyA: false }
+            : { revealReadyB: false }
+        );
+      revealWasDeactivated = true;
+    }
+
+    if (subMatchToUnready) {
+      const fresh = await db.orm.public.SubMatch
+        .where({ id: subMatchToUnready.id })
+        .first();
+      if (fresh?.teamsRevealedAt) {
+        return NextResponse.json(
+          {
+            error:
+              "Seu adversário confirmou a revelação enquanto você editava e os times já foram revelados. Alteração cancelada.",
+          },
+          { status: 409 }
+        );
+      }
+      await db.orm.public.SubMatch
+        .where({ id: subMatchToUnready.id })
+        .updateFirst(
+          subMatchToUnready.isSideA
+            ? { revealReadyA: false }
+            : { revealReadyB: false }
+        );
+      revealWasDeactivated = true;
+    }
+
+    // Se pediu para salvar na biblioteca pessoal também
+    if (!savedShowSixId && saveToLibrary && teamName && teamName.trim().length >= 2) {
+      const createdSaved = await db.orm.public.SavedShowSix.create({
+        playerId: session.player.id,
+        name: teamName.trim(),
+        battleFormat: targetBattleFormat,
+        allowedTags: [...targetAllowedTags],
+        bannedTags: [...targetBannedTags],
+      });
+
+      await db.orm.public.SavedShowSixPokemon.createAll(
+        validation.data.map((s) => ({
+          savedShowSixId: createdSaved.id,
+          slot: s.slot,
+          speciesId: s.speciesId,
+          isShadow: s.isShadow,
+          fastMoveId: s.fastMoveId,
+          chargedMove1Id: s.chargedMove1Id,
+          chargedMove2Id: s.chargedMove2Id,
+          chargedMove3Id: s.chargedMove3Id,
+          movesetKey: s.movesetKey,
+        }))
+      );
+
+      resolvedSavedTeamId = createdSaved.id;
+      resolvedLabel = `"${createdSaved.name}"`;
+    }
+
+    // Substitui entrada anterior no mesmo slot/rodada
     const existingEntries = await db.orm.public.ShowSixEntry
       .where({
         tournamentId: tournament.id,
@@ -358,7 +524,7 @@ export async function POST(
       boardNumber: targetBoardNumber,
       stageOrder: targetStageOrder,
       roundNumber: targetRoundNumber,
-      savedShowSixId: savedTeam.id,
+      savedShowSixId: resolvedSavedTeamId,
       lockedAt: lockEntryImmediately ? new Date() : null,
     });
 
@@ -381,14 +547,19 @@ export async function POST(
       touchTournamentActivity(tournament.id, tournament.leagueId),
     ]);
 
+    const baseMessage =
+      targetBoardNumber > 0
+        ? `Time ${resolvedLabel} registrado para a Mesa ${targetBoardNumber}!`
+        : targetRoundNumber > 0
+        ? `Time ${resolvedLabel} registrado para a Rodada ${targetRoundNumber}!`
+        : `Time ${resolvedLabel} salvo com sucesso!`;
+
     return NextResponse.json({
       ok: true,
-      message:
-        targetBoardNumber > 0
-          ? `Time "${savedTeam.name}" registrado para a Mesa ${targetBoardNumber}!`
-          : targetRoundNumber > 0
-          ? `Time "${savedTeam.name}" registrado para a Rodada ${targetRoundNumber}!`
-          : `Time "${savedTeam.name}" atualizado com sucesso!`,
+      revealWasDeactivated,
+      message: revealWasDeactivated
+        ? `${baseMessage} Sua confirmação de revelação foi desativada — clique em "Revelar Times" novamente quando estiver pronto.`
+        : baseMessage,
     });
   } catch (err) {
     console.error("Erro em POST /api/tournaments/[slug]/show-six:", err);

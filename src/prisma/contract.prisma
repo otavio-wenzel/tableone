@@ -27,7 +27,7 @@ model Player {
   id             Uuid               @id @onCreate(uuid(7))
   displayNick    String
   normalizedNick String             @unique
-  friendCode     String?            // 12 dígitos do Pokémon GO (opcional, para compartilhar no chat)
+  friendCode     String?
   countryCode    String?
   region         String?
   userId         Uuid?              @unique
@@ -72,7 +72,7 @@ model PokemonSpecies {
   isRegional        Boolean            @default(false)
   shadowEligible    Boolean            @default(false)
   isMega            Boolean            @default(false)
-  megaChargedMoveId String?            // 3º golpe fixo da Mega (gerenciado 100% pelo sistema)
+  megaChargedMoveId String?
   fastMoveIds       String[]
   chargedMoveIds    String[]
   spriteUrl         String?
@@ -180,14 +180,14 @@ enum TournamentMode {
 }
 
 enum RegistrationMode {
-  MANUAL_ONLY // Admin cadastra todos os participantes manualmente
-  OPEN_SIGNUP // Jogadores com conta podem se inscrever (admin também pode gerenciar)
+  MANUAL_ONLY
+  OPEN_SIGNUP
 }
 
 enum SeedingMode {
-  RANDOM      // Sorteio automático na distribuição de grupos/chaves
-  MANUAL      // Seed definido manualmente pelo admin
-  LEAGUE_RANK // Distribuição baseada no ranking atual da liga
+  RANDOM
+  MANUAL
+  LEAGUE_RANK
 }
 
 enum ShowSixVisibility {
@@ -196,8 +196,8 @@ enum ShowSixVisibility {
 }
 
 enum ShowSixLockPolicy {
-  FIXED_TOURNAMENT // Mesmo Show 6 durante todo o torneio
-  PER_ROUND        // Permite trocar o Show 6 entre rodadas
+  FIXED_TOURNAMENT
+  PER_ROUND
 }
 
 enum TeamLineupMode {
@@ -297,8 +297,8 @@ model LeagueMember {
 model LeagueStanding {
   id                Uuid               @id @onCreate(uuid(7))
   leagueId          Uuid
-  playerId          Uuid?              // Ranking individual na liga
-  teamId            Uuid?              // Ranking de equipe na liga
+  playerId          Uuid?
+  teamId            Uuid?
   points            Int                @default(0)
   wins              Int                @default(0)
   losses            Int                @default(0)
@@ -326,13 +326,12 @@ model Tournament {
   mode                TournamentMode    @default(SOLO)
   registrationMode    RegistrationMode  @default(OPEN_SIGNUP)
   seedingMode         SeedingMode       @default(RANDOM)
-  maxParticipants     Int?              // NULL = sem limite de vagas
+  maxParticipants     Int?
   bestOf              Int               @default(3)
   startMode           StartMode         @default(MANUAL)
   lastActivityAt      DateTime          @default(now()) @onCreate(now())
   registrationOpensAt DateTime?
 
-  // Modalidade e Megas (usado quando isHybridFormat = false)
   battleFormat     BattleFormat @default(GREAT)
   isHybridFormat   Boolean      @default(false)
   allowMegas       Boolean      @default(false)
@@ -341,32 +340,27 @@ model Tournament {
   bannedTags       String[]     @default([])
   customFormatName String?
 
-  // Regras de Show 6
   requireShowSix    Boolean           @default(true)
   showSixVisibility ShowSixVisibility @default(OPPONENT_ONLY)
   showSixLockPolicy ShowSixLockPolicy @default(FIXED_TOURNAMENT)
 
-  // Ordem de desempate configurada pelo admin
   tiebreakerRules String[]
 
-  // Configurações exclusivas de modo TEAM
   teamMatchSize         Int?
   teamMaxRosterSize     Int?
   teamLineupMode        TeamLineupMode?
   allowMultiSquadPlayer Boolean         @default(false)
 
-  // Torneio atômico, datas e controle de tempo das rodadas
   isAtomic                Boolean   @default(false)
   registrationClosesAt    DateTime?
   startsAt                DateTime?
-  endsAt                  DateTime? // Editável pelo admin para estender o torneio
-  completedAt             DateTime? // Data real de conclusão (âncora dos 7 dias do chat)
-  roundDurationMinutes    Int       @default(1440) // 25 min no atômico até 10080 (1 semana)
+  endsAt                  DateTime?
+  completedAt             DateTime?
+  roundDurationMinutes    Int       @default(1440)
   autoAdvanceRound        Boolean   @default(false)
   autoAdvancePhase        Boolean   @default(false)
   autoAdvanceDelayMinutes Int       @default(2)
 
-  // Chat do torneio (expira 7 dias após completedAt)
   chatEnabled   Boolean   @default(false)
   chatExpiresAt DateTime?
 
@@ -409,11 +403,11 @@ model TournamentStage {
   order                  Int
   name                   String
   format                 StageFormat
-  maxRounds              Int?           // Limite de rodadas (Suíço)
+  maxRounds              Int?
   autoRounds             Boolean        @default(false)
-  groupCount             Int?           // Calculado automaticamente na distribuição
-  playersPerGroup        Int?           // Limite de jogadores por grupo
-  advanceCount           Int?           // Quantos se classificam para a próxima fase
+  groupCount             Int?
+  playersPerGroup        Int?
+  advanceCount           Int?
   advanceScope           AdvanceScope   @default(OVERALL)
   timeControlScope       StageTimeScope @default(PER_ROUND)
   durationMinutes        Int            @default(1440)
@@ -428,7 +422,7 @@ model TournamentStage {
 model TournamentBoardConfig {
   id              Uuid         @id @onCreate(uuid(7))
   tournamentId    Uuid
-  boardNumber     Int          // Ex: 1 = MASTER, 2..3 = ULTRA, 4..6 = GREAT
+  boardNumber     Int
   battleFormat    BattleFormat
   allowMegas      Boolean      @default(false)
   maxMegasPerTeam Int          @default(0)
@@ -451,8 +445,8 @@ model Participant {
   playerId          Uuid?
   teamId            Uuid?
   seed              Int?
-  initialLeagueRank Int?      // Snapshot do ranking da liga no início do torneio (tiebreaker)
-  finalPlacement    Int?      // Colocação final (1, 2, 3, 4...)
+  initialLeagueRank Int?
+  finalPlacement    Int?
   checkedIn         Boolean   @default(false)
   dropped           Boolean   @default(false)
   disqualified      Boolean   @default(false)
@@ -486,7 +480,7 @@ model TournamentRoster {
 model SavedShowSix {
   id           Uuid               @id @onCreate(uuid(7))
   playerId     Uuid
-  name         String             // Ex: "GL Padrão", "Copa Mega"
+  name         String
   battleFormat BattleFormat       @default(GREAT)
   allowedTags  String[]           @default([])
   bannedTags   String[]           @default([])
@@ -509,7 +503,7 @@ model SavedShowSixPokemon {
   fastMoveId     String
   chargedMove1Id String
   chargedMove2Id String?
-  chargedMove3Id String? // Preenchido exclusivamente pelo backend se species.isMega = true
+  chargedMove3Id String?
   movesetKey     String
 
   savedTeam    SavedShowSix   @relation(fields: [savedShowSixId], references: [id], onDelete: Cascade)
@@ -526,10 +520,10 @@ model ShowSixEntry {
   id             Uuid               @id @onCreate(uuid(7))
   tournamentId   Uuid
   playerId       Uuid
-  boardNumber    Int                @default(0) // 0 = uniforme; 1..N = mesa específica no modo híbrido
+  boardNumber    Int                @default(0)
   battleFormat   BattleFormat       @default(GREAT)
-  stageOrder     Int                @default(0) // 0 = fixo para o torneio inteiro
-  roundNumber    Int                @default(0) // 0 = fixo; >= 1 quando PER_ROUND ativo
+  stageOrder     Int                @default(0)
+  roundNumber    Int                @default(0)
   lockedAt       DateTime?
   updatedAt      temporal.UpdatedAt
   savedShowSixId Uuid?
@@ -552,8 +546,8 @@ model ShowSixPokemon {
   fastMoveId     String
   chargedMove1Id String
   chargedMove2Id String?
-  chargedMove3Id String? // Preenchido exclusivamente pelo backend se species.isMega = true
-  movesetKey     String  // Ex: "POWDER_SNOW|DAZZLING_GLEAM+WEATHER_BALL_ICE"
+  chargedMove3Id String?
+  movesetKey     String
 
   entry        ShowSixEntry   @relation(fields: [showSixEntryId], references: [id], onDelete: Cascade)
   species      PokemonSpecies @relation(fields: [speciesId], references: [id])
@@ -594,6 +588,7 @@ enum MatchResolution {
   DISQUALIFICATION
   VOIDED
   TIMEOUT_WO
+  WALKOVER
 }
 
 model Match {
@@ -612,7 +607,11 @@ model Match {
   status     MatchStatus     @default(SCHEDULED)
   resolution MatchResolution @default(NORMAL)
   startsAt   DateTime?
-  deadlineAt DateTime?       // Calculado com roundDurationMinutes (ajustável pelo admin)
+  deadlineAt DateTime?
+
+  revealReadyA    Boolean   @default(false)
+  revealReadyB    Boolean   @default(false)
+  teamsRevealedAt DateTime?
 
   reportedScoreAByA Int?
   reportedScoreBByA Int?
@@ -645,6 +644,10 @@ model SubMatch {
   status         MatchStatus     @default(SCHEDULED)
   resolution     MatchResolution @default(NORMAL)
 
+  revealReadyA    Boolean   @default(false)
+  revealReadyB    Boolean   @default(false)
+  teamsRevealedAt DateTime?
+
   reportedScoreAByA Int?
   reportedScoreBByA Int?
   reportedScoreAByB Int?
@@ -668,7 +671,7 @@ model TournamentChatMessage {
   tournamentId       Uuid
   playerId           Uuid
   content            String
-  mentionedPlayerIds String[] // IDs dos jogadores marcados via @nick
+  mentionedPlayerIds String[]
   createdAt          DateTime @default(now()) @onCreate(now())
 
   tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
@@ -683,8 +686,8 @@ model Award {
   teamId       Uuid?
   tournamentId Uuid?
   leagueId     Uuid?
-  placement    Int      // 1 = Campeão, 2 = Vice, 3 = 3º lugar, 4 = 4º lugar
-  priority     Int      // Peso para exibir sempre apenas 1 ícone (o melhor do jogador)
+  placement    Int
+  priority     Int
   awardedAt    DateTime @default(now()) @onCreate(now())
 
   player     Player?     @relation(fields: [playerId], references: [id])

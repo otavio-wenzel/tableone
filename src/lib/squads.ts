@@ -22,12 +22,10 @@ export async function getSquadMembership(
   };
 }
 
-/** Pode administrar o esquadrão no Modo Organização (convidar, remover membros, etc.) */
 export function isSquadAdmin(m: SquadMembership | null): boolean {
   return Boolean(m && (m.role === "MASTER" || m.role === "ADMIN"));
 }
 
-/** Pode inscrever o esquadrão em torneios e escalar mesas */
 export function canManageSquadCompetition(m: SquadMembership | null): boolean {
   return Boolean(
     m && (m.isCaptain || m.role === "MASTER" || m.role === "ADMIN")
@@ -44,14 +42,6 @@ export function isEliminationStageFormat(
   );
 }
 
-/**
- * Recalcula o placar do confronto de esquadrões (Match) somando CADA BATALHA vencida nas mesas.
- * - Ex.: Mesa 1 (2×1) + Mesa 2 (1×2) = placar total 3×3.
- * - Se terminar empatado:
- *   - Em Grupos / Pontos Corridos / Suíço: encerra como empate (winnerId = null, 1 pt).
- *   - Em Eliminatórias: abre automaticamente uma nova mesa de desempate se ambos os elencos
- *     ainda tiverem jogadores distintos disponíveis que não atuaram neste confronto.
- */
 export async function recalculateTeamMatchFromSubMatches(
   matchId: string,
   options?: { allowTiebreakerBoard?: boolean }
@@ -88,8 +78,15 @@ export async function recalculateTeamMatchFromSubMatches(
       completedCount++;
       if (sm.resolution !== "VOIDED") {
         allVoided = false;
-        totalBattlesA += sm.scoreA;
-        totalBattlesB += sm.scoreB;
+        if (sm.resolution === "WALKOVER") {
+          // W.O. administrativo (0 × -1): atribui a vitória mínima de batalha da série ao vencedor
+          const woBonus = Math.floor((tournament?.bestOf ?? 3) / 2) + 1;
+          if (sm.winnerPlayerId === sm.playerAId) totalBattlesA += woBonus;
+          else if (sm.winnerPlayerId === sm.playerBId) totalBattlesB += woBonus;
+        } else {
+          totalBattlesA += Math.max(0, sm.scoreA);
+          totalBattlesB += Math.max(0, sm.scoreB);
+        }
       }
     } else {
       allVoided = false;
@@ -109,7 +106,8 @@ export async function recalculateTeamMatchFromSubMatches(
     | "BYE"
     | "DISQUALIFICATION"
     | "VOIDED"
-    | "TIMEOUT_WO" = "NORMAL";
+    | "TIMEOUT_WO"
+    | "WALKOVER" = "NORMAL";
   let winnerId: string | null = null;
   let tiebreakerBoardCreated = false;
   let nextDeadlineAt = match.deadlineAt;
@@ -128,16 +126,13 @@ export async function recalculateTeamMatchFromSubMatches(
       winnerId = match.participantBId;
       nextStatus = "COMPLETED";
     } else {
-      // EMPATE NO TOTAL DE BATALHAS
       const isElim = isEliminationStageFormat(stage?.format);
 
       if (!isElim) {
-        // Grupos / Pontos Corridos / Suíço: permanece empatado (1 pt cada)
         winnerId = null;
         nextStatus = "COMPLETED";
         nextResolution = "NORMAL";
       } else if (allowTiebreakerBoard && tournament) {
-        // Fase eliminatória: nenhum jogador que já atuou por qualquer lado neste match pode repetir
         const usedInMatch = new Set<string>();
         for (const sm of subMatches) {
           if (sm.playerAId) usedInMatch.add(sm.playerAId);
@@ -147,7 +142,6 @@ export async function recalculateTeamMatchFromSubMatches(
         const unusedA = rosterA.filter((r) => !usedInMatch.has(r.playerId));
         const unusedB = rosterB.filter((r) => !usedInMatch.has(r.playerId));
 
-        // Garante que existe ao menos um par de jogadores distintos (evita conflito de multi-squad)
         const hasValidPair = unusedA.some((a) =>
           unusedB.some((b) => b.playerId !== a.playerId)
         );
@@ -172,7 +166,6 @@ export async function recalculateTeamMatchFromSubMatches(
           nextStatus = "IN_PROGRESS";
           winnerId = null;
 
-          // Garante janela mínima para jogar a mesa de desempate caso o prazo esteja quase vencendo
           const now = Date.now();
           const minExtraMs =
             Math.min(stage?.durationMinutes ?? 60, 60) * 60 * 1000;
@@ -185,12 +178,10 @@ export async function recalculateTeamMatchFromSubMatches(
             );
           }
         } else {
-          // Sem reservas distintos disponíveis em ambos os esquadrões → encaminha para admin
           nextStatus = "DISPUTED";
           winnerId = null;
         }
       } else {
-        // Sem abertura de mesa extra (ex.: durante expiração de prazo)
         nextStatus = "DISPUTED";
         winnerId = null;
       }

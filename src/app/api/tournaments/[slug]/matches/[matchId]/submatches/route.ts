@@ -152,7 +152,6 @@ export async function GET(
         : 0;
     const totalBoards = Math.max(baseBoardCount, maxExistingBoard);
 
-    // Bloqueia escalação regular para squads assim que qualquer mesa regular tiver reporte ou resultado
     const lineupLockedForSquads = subMatchesRaw.some(
       (sm) =>
         sm.boardNumber <= baseBoardCount &&
@@ -240,7 +239,6 @@ export async function GET(
       ),
     ];
 
-    // Trava multi-squad no mesmo confronto: quem escalar primeiro fixa o jogador para o seu lado
     const lockedByOtherSideForA = [
       ...new Set(
         subMatchesRaw
@@ -256,9 +254,17 @@ export async function GET(
       ),
     ];
 
-    // Resolve visibilidade do Show 6 por mesa/jogador
+    // =========================================================
+    // PRIVACIDADE ESTRITA DE SHOW 6 NAS MESAS:
+    // - OPPONENT_ONLY: NINGUÉM (nem Admin/Master) vê o time sem estar escalado nesta mesa.
+    // - PER_ROUND: time do adversário só fica visível após chave dupla (teamsRevealedAt !== null) ou fim da mesa.
+    // =========================================================
     const stageOrder = stage?.order ?? 1;
     const roundNumber = match.roundNumber;
+    const isPerRound = tournament.showSixLockPolicy === "PER_ROUND";
+    const isPublic = tournament.showSixVisibility === "PUBLIC";
+    const isStartedOrEnded =
+      tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
 
     const pickEntry = (playerId: string, boardNumber: number) => {
       const playerEntries = showSixEntries.filter(
@@ -266,14 +272,15 @@ export async function GET(
       );
       if (playerEntries.length === 0) return null;
 
-      if (tournament.showSixLockPolicy === "PER_ROUND") {
-        const exact = playerEntries.find(
-          (e) =>
-            e.stageOrder === stageOrder &&
-            e.roundNumber === roundNumber &&
-            (e.boardNumber === boardNumber || e.boardNumber === 0)
+      if (isPerRound) {
+        return (
+          playerEntries.find(
+            (e) =>
+              e.stageOrder === stageOrder &&
+              e.roundNumber === roundNumber &&
+              (e.boardNumber === boardNumber || e.boardNumber === 0)
+          ) ?? null
         );
-        if (exact) return exact;
       }
 
       const boardMatch = playerEntries.find(
@@ -291,9 +298,6 @@ export async function GET(
       entry: (typeof showSixEntries)[number];
     }> = [];
 
-    const isStartedOrEnded =
-      tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
-
     for (const sm of subMatchesRaw) {
       const entryA = sm.playerAId
         ? pickEntry(sm.playerAId, sm.boardNumber)
@@ -304,25 +308,29 @@ export async function GET(
 
       const viewerIsA = Boolean(session && sm.playerAId === session.player.id);
       const viewerIsB = Boolean(session && sm.playerBId === session.player.id);
+      const revealedOrDone =
+        sm.teamsRevealedAt !== null || sm.status === "COMPLETED";
 
       const canSeeA = Boolean(
         entryA &&
-          (adminRole ||
-            viewerIsA ||
-            (tournament.showSixVisibility === "PUBLIC" && isStartedOrEnded) ||
+          (viewerIsA ||
+            (isPublic &&
+              isStartedOrEnded &&
+              (!isPerRound || revealedOrDone)) ||
             (viewerIsB &&
               isStartedOrEnded &&
-              (tournament.showSixLockPolicy !== "PER_ROUND" || Boolean(entryB))))
+              (!isPerRound || revealedOrDone)))
       );
 
       const canSeeB = Boolean(
         entryB &&
-          (adminRole ||
-            viewerIsB ||
-            (tournament.showSixVisibility === "PUBLIC" && isStartedOrEnded) ||
+          (viewerIsB ||
+            (isPublic &&
+              isStartedOrEnded &&
+              (!isPerRound || revealedOrDone)) ||
             (viewerIsA &&
               isStartedOrEnded &&
-              (tournament.showSixLockPolicy !== "PER_ROUND" || Boolean(entryA))))
+              (!isPerRound || revealedOrDone)))
       );
 
       if (canSeeA && entryA) {
@@ -452,6 +460,9 @@ export async function GET(
           winnerPlayerId: sm.winnerPlayerId,
           status: sm.status,
           resolution: sm.resolution,
+          revealReadyA: sm.revealReadyA,
+          revealReadyB: sm.revealReadyB,
+          teamsRevealedAt: sm.teamsRevealedAt,
           reportedScoreAByA: sm.reportedScoreAByA,
           reportedScoreBByA: sm.reportedScoreBByA,
           reportedScoreAByB: sm.reportedScoreAByB,
@@ -596,8 +607,6 @@ export async function POST(
       (boardConfigByNum[boardNumber]?.battleFormat ??
         tournament.battleFormat) as BattleFormatCode;
 
-    // Helper que atualiza apenas 1 lado (A ou B) sem sobrescrever o adversário,
-    // sem repetir jogadores no mesmo lado e respeitando jogadores já fixados pelo lado adversário
     const upsertSideLineup = async (
       side: "A" | "B",
       assignments: Array<{ boardNumber: number; playerId: string }>,
@@ -606,9 +615,7 @@ export async function POST(
       const allowedSet = side === "A" ? rosterASet : rosterBSet;
       const targetBoardSet = new Set(assignments.map((a) => a.boardNumber));
 
-      // Jogadores já escalados em OUTRAS mesas pelo mesmo lado
       const lockedPlayersOnOtherBoards = new Set<string>();
-      // Jogadores já escalados em QUALQUER mesa pelo lado ADVERSÁRIO (quem escalar primeiro fixa)
       const lockedByOppositeSide = new Set<string>(extraBlockedByOpponent);
 
       for (const sm of existingSubMatches) {
@@ -713,7 +720,6 @@ export async function POST(
 
     const d = parsed.data;
 
-    // 1. ESCALAÇÃO INDEPENDENTE DE UM LADO (ESQUADRÃO A OU B)
     if (d.action === "set_side_lineup") {
       if (d.side === "A" && !canManageA) {
         return NextResponse.json(
@@ -751,7 +757,6 @@ export async function POST(
       });
     }
 
-    // 2. ESCALAÇÃO AUTOMÁTICA (MESAS REGULARES DO PRÓPRIO LADO, OU AMBOS SE ADMIN)
     if (d.action === "auto_lineup") {
       if (anyRegularReported && !adminRole) {
         return NextResponse.json(
@@ -857,7 +862,6 @@ export async function POST(
         });
       }
 
-      // Admin do torneio sorteando ambos os lados (garantindo que nenhum jogador caia nos 2 lados)
       const listA = [...rosterA].sort(() => Math.random() - 0.5);
       const countA = Math.min(baseBoardCount, listA.length);
       const chosenA = listA.slice(0, countA);
@@ -879,7 +883,6 @@ export async function POST(
         );
       }
 
-      // Limpa escalação anterior se houver conflito cruzado antes de aplicar novo sorteio do admin
       for (const sm of existingSubMatches) {
         if (sm.boardNumber <= baseBoardCount && sm.status === "SCHEDULED") {
           await db.orm.public.SubMatch
@@ -920,7 +923,6 @@ export async function POST(
       });
     }
 
-    // 3. LEGADO / ADMIN: DEFINIR AMBOS OS LADOS DE UMA VEZ
     if (!adminRole) {
       return NextResponse.json(
         {

@@ -172,7 +172,10 @@ export async function recalculateLeagueStandings(leagueId: string) {
     if (!rowA || !rowB) continue;
 
     const isTechWin =
-      m.resolution === "DISQUALIFICATION" || m.resolution === "TIMEOUT_WO";
+      m.resolution === "DISQUALIFICATION" ||
+      m.resolution === "TIMEOUT_WO" ||
+      m.resolution === "WALKOVER";
+      
     const winPts = isTechWin ? POINTS_TECHNICAL_WIN : POINTS_WIN;
 
     if (m.winnerId === pA.id) {

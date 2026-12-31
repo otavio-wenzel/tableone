@@ -47,7 +47,6 @@ const patchTournamentSchema = z.object({
       "CANCELLED",
     ])
     .optional(),
-  // Sempre editáveis antes do encerramento
   leagueId: z.string().uuid().nullable().optional(),
   endsAt: z.string().datetime().nullable().optional(),
   registrationOpensAt: z.string().datetime().nullable().optional(),
@@ -55,7 +54,6 @@ const patchTournamentSchema = z.object({
   chatEnabled: z.boolean().optional(),
   autoAdvanceRound: z.boolean().optional(),
   autoAdvancePhase: z.boolean().optional(),
-  // Travados após iniciar (IN_PROGRESS)
   name: z.string().trim().min(3).max(80).optional(),
   bestOf: z.number().int().min(1).max(7).optional(),
   registrationMode: z.enum(["MANUAL_ONLY", "OPEN_SIGNUP"]).optional(),
@@ -69,7 +67,6 @@ const patchTournamentSchema = z.object({
   startsAt: z.string().datetime().nullable().optional(),
   isAtomic: z.boolean().optional(),
   autoAdvanceDelayMinutes: z.number().int().min(1).max(30).optional(),
-  // Edição de fase futura (0 partidas geradas)
   stageUpdate: stagePatchSchema.optional(),
 });
 
@@ -120,7 +117,6 @@ export async function GET(
       );
     }
 
-    // Identifica fase ativa e rodada atual
     let activeStageObj = stages[0] ?? null;
     for (let i = stages.length - 1; i >= 0; i--) {
       if ((matchCountByStage.get(stages[i].id) ?? 0) > 0) {
@@ -202,7 +198,6 @@ export async function GET(
       });
     }
 
-    // Consolida jogadores individuais agrupando TODOS os esquadrões que ele integra neste torneio
     const participantByIdMap = new Map(participants.map((p) => [p.id, p]));
     const rosterPlayerAcc = new Map<
       string,
@@ -274,7 +269,6 @@ export async function GET(
       })
       .sort((a, b) => a.displayNick.localeCompare(b.displayNick, "pt-BR"));
 
-    // Mapeia Show 6 mais recente por jogador
     const latestShowSixByPlayer = new Map<
       string,
       (typeof showSixEntries)[number]
@@ -327,6 +321,15 @@ export async function GET(
         };
       });
 
+    const requiresPreStartFixedTeam =
+      tournament.mode === "SOLO" &&
+      tournament.requireShowSix &&
+      tournament.showSixLockPolicy === "FIXED_TOURNAMENT";
+
+    const missingShowSixCount = requiresPreStartFixedTeam
+      ? participantList.filter((p) => !p.hasShowSix && !p.disqualified).length
+      : 0;
+
     const myParticipant = session
       ? participants.find((p) => p.playerId === session.player.id) ?? null
       : null;
@@ -348,11 +351,10 @@ export async function GET(
             ) ?? null
           : null;
 
-      if (!chosenEntry) {
+      if (!chosenEntry && tournament.showSixLockPolicy === "FIXED_TOURNAMENT") {
         chosenEntry = latestShowSixByPlayer.get(session.player.id) ?? null;
       }
 
-      // Verifica se o jogador pode trocar o time na rodada atual (PER_ROUND)
       let canChangeThisRound = false;
       if (
         tournament.requireShowSix &&
@@ -360,8 +362,9 @@ export async function GET(
         !myParticipant.dropped
       ) {
         if (
-          tournament.status === "DRAFT" ||
-          tournament.status === "REGISTRATION_OPEN"
+          (tournament.status === "DRAFT" ||
+            tournament.status === "REGISTRATION_OPEN") &&
+          tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
         ) {
           canChangeThisRound = true;
         } else if (
@@ -376,14 +379,15 @@ export async function GET(
               (m.participantAId === myParticipant.id ||
                 m.participantBId === myParticipant.id)
           );
-          const matchAlreadyReported = Boolean(
+          const lockedByMatch = Boolean(
             myCurrentMatch &&
-              (myCurrentMatch.status === "COMPLETED" ||
+              (myCurrentMatch.teamsRevealedAt !== null ||
+                myCurrentMatch.status === "COMPLETED" ||
                 myCurrentMatch.status === "BYE" ||
                 myCurrentMatch.reportedScoreAByA !== null ||
                 myCurrentMatch.reportedScoreAByB !== null)
           );
-          canChangeThisRound = !matchAlreadyReported;
+          canChangeThisRound = !lockedByMatch;
         }
       }
 
@@ -495,6 +499,7 @@ export async function GET(
           }),
         })),
       participants: participantList,
+      missingShowSixCount,
       rosterPlayers,
       viewer: {
         authenticated: Boolean(session),
@@ -699,7 +704,6 @@ export async function PATCH(
       );
     }
 
-    // Se desativar allowMultiSquadPlayer antes de iniciar, verifica se já há jogadores em múltiplos squads
     if (
       d.allowMultiSquadPlayer === false &&
       tournament.mode === "TEAM" &&
@@ -742,15 +746,68 @@ export async function PATCH(
     const now = new Date();
     const isStartingNow =
       d.status === "IN_PROGRESS" && tournament.status !== "IN_PROGRESS";
+    let autoRejectedCount = 0;
 
     if (d.status) {
       updateData.status = d.status;
 
       if (isStartingNow) {
-        const countParticipants = await db.orm.public.Participant
-          .where({ tournamentId: tournament.id })
-          .all();
-        if (countParticipants.length < 2) {
+        const [allParticipants, allEntries] = await Promise.all([
+          db.orm.public.Participant.where({ tournamentId: tournament.id }).all(),
+          db.orm.public.ShowSixEntry
+            .where({ tournamentId: tournament.id })
+            .all(),
+        ]);
+
+        // Em torneio Solo com Show 6 Fixo: rejeita automaticamente quem não cadastrou time antes da largada
+        if (
+          tournament.mode === "SOLO" &&
+          tournament.requireShowSix &&
+          tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
+        ) {
+          const playersWithTeam = new Set(allEntries.map((e) => e.playerId));
+          const validParticipants = allParticipants.filter(
+            (p) => p.playerId && playersWithTeam.has(p.playerId)
+          );
+          const missingParticipants = allParticipants.filter(
+            (p) => !p.playerId || !playersWithTeam.has(p.playerId)
+          );
+
+          if (validParticipants.length < 2) {
+            return NextResponse.json(
+              {
+                error: `Apenas ${validParticipants.length} participante(s) cadastraram o time Show 6. São necessários pelo menos 2 jogadores com time cadastrado para iniciar.`,
+              },
+              { status: 400 }
+            );
+          }
+
+          if (missingParticipants.length > 0) {
+            for (const mp of missingParticipants) {
+              await db.orm.public.Participant
+                .where({ id: mp.id })
+                .deleteFirst();
+            }
+            autoRejectedCount = missingParticipants.length;
+
+            await db.orm.public.AuditLog.create({
+              actorUserId: session.user.id,
+              entityType: "TOURNAMENT",
+              entityId: tournament.id,
+              action: "AUTO_REJECT_MISSING_SHOW_SIX",
+              payload: {
+                rejectedCount: autoRejectedCount,
+                rejectedPlayerIds: missingParticipants
+                  .map((p) => p.playerId)
+                  .filter(Boolean),
+              },
+            });
+          }
+
+          await db.orm.public.ShowSixEntry
+            .where({ tournamentId: tournament.id })
+            .updateAll({ lockedAt: now });
+        } else if (allParticipants.length < 2) {
           return NextResponse.json(
             {
               error:
@@ -761,15 +818,6 @@ export async function PATCH(
         }
 
         if (!tournament.startsAt) updateData.startsAt = now;
-
-        if (
-          tournament.requireShowSix &&
-          tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
-        ) {
-          await db.orm.public.ShowSixEntry
-            .where({ tournamentId: tournament.id })
-            .updateAll({ lockedAt: now });
-        }
       }
 
       if (d.status === "COMPLETED") {
@@ -782,7 +830,6 @@ export async function PATCH(
       }
     }
 
-    // Campos pré-início
     if (d.name !== undefined) updateData.name = d.name;
     if (d.bestOf !== undefined) updateData.bestOf = d.bestOf;
     if (d.registrationMode !== undefined) {
@@ -820,7 +867,6 @@ export async function PATCH(
       updateData.autoAdvanceDelayMinutes = d.autoAdvanceDelayMinutes;
     }
 
-    // Campos sempre editáveis antes de encerrar
     if (d.endsAt !== undefined) {
       updateData.endsAt = d.endsAt ? new Date(d.endsAt) : null;
     }
@@ -914,9 +960,17 @@ export async function PATCH(
       payload: JSON.parse(JSON.stringify(d)),
     });
 
+    const msg =
+      isStartingNow && autoRejectedCount > 0
+        ? `Torneio iniciado! ${autoRejectedCount} inscrito(s) sem Show 6 foram removidos automaticamente.`
+        : isStartingNow
+        ? "Torneio iniciado e chaveamento da Fase 1 gerado!"
+        : "Configurações atualizadas!";
+
     return NextResponse.json({
       ok: true,
-      message: "Configurações atualizadas!",
+      autoRejectedCount,
+      message: msg,
     });
   } catch (err) {
     console.error("Erro em PATCH /api/tournaments/[slug]:", err);

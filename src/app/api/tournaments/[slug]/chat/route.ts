@@ -35,11 +35,6 @@ async function getChatContext(slug: string) {
   return { tournament, isExpired };
 }
 
-/**
- * Resolve todos os jogadores habilitados a participar do chat:
- * - Solo: Participant.playerId (ativo)
- * - Esquadrões: jogadores no TournamentRoster + Master/Admin/Capitão dos esquadrões inscritos
- */
 async function getEligibleChatPlayerIds(tournamentId: string) {
   const participants = await db.orm.public.Participant
     .where({ tournamentId })
@@ -125,11 +120,19 @@ export async function GET(
             .all(),
     ]);
 
+    const isPreStartAdminOnly =
+      tournament.status === "DRAFT" ||
+      tournament.status === "REGISTRATION_OPEN";
+
     const isParticipantOrSquadMember = Boolean(
       session && eligiblePlayerIds.has(session.player.id)
     );
+
+    // Antes do início do torneio, apenas admins podem enviar mensagens; participantes apenas leem
     const canPost = Boolean(
-      session && !isExpired && (isParticipantOrSquadMember || adminRole)
+      session &&
+        !isExpired &&
+        (adminRole || (!isPreStartAdminOnly && isParticipantOrSquadMember))
     );
 
     const adminUserIds = new Set(admins.map((a) => a.userId));
@@ -182,6 +185,8 @@ export async function GET(
       enabled: true,
       expired: isExpired,
       chatExpiresAt: tournament.chatExpiresAt,
+      tournamentStatus: tournament.status,
+      isPreStartAdminOnly,
       canPost,
       isAdmin: Boolean(adminRole),
       myPlayerId: session?.player.id ?? null,
@@ -238,6 +243,20 @@ export async function POST(
       getTournamentAdminRole(tournament.id, session.user.id),
       getEligibleChatPlayerIds(tournament.id),
     ]);
+
+    const isPreStartAdminOnly =
+      tournament.status === "DRAFT" ||
+      tournament.status === "REGISTRATION_OPEN";
+
+    if (isPreStartAdminOnly && !adminRole) {
+      return NextResponse.json(
+        {
+          error:
+            "Apenas administradores podem enviar mensagens neste chat até que o torneio inicie.",
+        },
+        { status: 403 }
+      );
+    }
 
     if (!adminRole && !eligiblePlayerIds.has(session.player.id)) {
       return NextResponse.json(

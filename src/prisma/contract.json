@@ -240,6 +240,10 @@
               {
                 "name": "TIMEOUT_WO",
                 "value": "TIMEOUT_WO"
+              },
+              {
+                "name": "WALKOVER",
+                "value": "WALKOVER"
               }
             ]
           },
@@ -1369,6 +1373,20 @@
                   "plane": "domain"
                 }
               },
+              "revealReadyA": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "revealReadyB": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "roundNumber": {
                 "nullable": false,
                 "type": {
@@ -1418,6 +1436,16 @@
                   "entityName": "MatchStatus",
                   "namespaceId": "public",
                   "plane": "domain"
+                }
+              },
+              "teamsRevealedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
                 }
               },
               "tournamentId": {
@@ -1587,6 +1615,12 @@
                 "resolution": {
                   "column": "resolution"
                 },
+                "revealReadyA": {
+                  "column": "revealReadyA"
+                },
+                "revealReadyB": {
+                  "column": "revealReadyB"
+                },
                 "roundNumber": {
                   "column": "roundNumber"
                 },
@@ -1604,6 +1638,9 @@
                 },
                 "status": {
                   "column": "status"
+                },
+                "teamsRevealedAt": {
+                  "column": "teamsRevealedAt"
                 },
                 "tournamentId": {
                   "column": "tournamentId"
@@ -3536,6 +3573,20 @@
                   "plane": "domain"
                 }
               },
+              "revealReadyA": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
+              "revealReadyB": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "scoreA": {
                 "nullable": false,
                 "type": {
@@ -3561,6 +3612,16 @@
                   "entityName": "MatchStatus",
                   "namespaceId": "public",
                   "plane": "domain"
+                }
+              },
+              "teamsRevealedAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
                 }
               },
               "updatedAt": {
@@ -3692,6 +3753,12 @@
                 "resolution": {
                   "column": "resolution"
                 },
+                "revealReadyA": {
+                  "column": "revealReadyA"
+                },
+                "revealReadyB": {
+                  "column": "revealReadyB"
+                },
                 "scoreA": {
                   "column": "scoreA"
                 },
@@ -3700,6 +3767,9 @@
                 },
                 "status": {
                   "column": "status"
+                },
+                "teamsRevealedAt": {
+                  "column": "teamsRevealedAt"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -6237,8 +6307,8 @@
                   "prefix": "Match_bracketSide_check"
                 },
                 {
-                  "expression": "\"resolution\" IN ('NORMAL', 'BYE', 'DISQUALIFICATION', 'VOIDED', 'TIMEOUT_WO')",
-                  "name": "Match_resolution_check_8927f10c",
+                  "expression": "\"resolution\" IN ('NORMAL', 'BYE', 'DISQUALIFICATION', 'VOIDED', 'TIMEOUT_WO', 'WALKOVER')",
+                  "name": "Match_resolution_check_2f846b8e",
                   "prefix": "Match_resolution_check"
                 },
                 {
@@ -6335,6 +6405,24 @@
                     "plane": "storage"
                   }
                 },
+                "revealReadyA": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "revealReadyB": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "roundNumber": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -6384,6 +6472,14 @@
                     "entityName": "MatchStatus",
                     "namespaceId": "public",
                     "plane": "storage"
+                  }
+                },
+                "teamsRevealedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
                   }
                 },
                 "tournamentId": {
@@ -8014,8 +8110,8 @@
                   "prefix": "SubMatch_battleFormat_check"
                 },
                 {
-                  "expression": "\"resolution\" IN ('NORMAL', 'BYE', 'DISQUALIFICATION', 'VOIDED', 'TIMEOUT_WO')",
-                  "name": "SubMatch_resolution_check_8927f10c",
+                  "expression": "\"resolution\" IN ('NORMAL', 'BYE', 'DISQUALIFICATION', 'VOIDED', 'TIMEOUT_WO', 'WALKOVER')",
+                  "name": "SubMatch_resolution_check_2f846b8e",
                   "prefix": "SubMatch_resolution_check"
                 },
                 {
@@ -8109,6 +8205,24 @@
                     "plane": "storage"
                   }
                 },
+                "revealReadyA": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
+                "revealReadyB": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "scoreA": {
                   "codecId": "pg/int4@1",
                   "dataType": "pg/int4",
@@ -8140,6 +8254,14 @@
                     "entityName": "MatchStatus",
                     "namespaceId": "public",
                     "plane": "storage"
+                  }
+                },
+                "teamsRevealedAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
                   }
                 },
                 "updatedAt": {
@@ -9851,7 +9973,8 @@
                 "BYE",
                 "DISQUALIFICATION",
                 "VOIDED",
-                "TIMEOUT_WO"
+                "TIMEOUT_WO",
+                "WALKOVER"
               ]
             },
             "MatchStatus": {
@@ -9963,7 +10086,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "f31fffac93f494d8058cf9be7a8272109c6953f64ee38ed9a9dd39b9a369bbbc"
+    "storageHash": "06edebc46dd31a84b4cc3960b640818696c49e3072e8d8670611eaa6ebbab916"
   },
   "execution": {
     "executionHash": "6bd0e4407b7c4273daec23fb76286ee79ebc9d43a6e1f1a43c67a16b8cbf11f7",

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BATTLE_FORMAT_LABELS } from "@/lib/tournament-constants";
+import type { BattleFormatCode } from "@/lib/battle-formats";
 import type { CatalogMove, CatalogSpecies } from "./ShowSixBuilder";
 import type { TeamCardSlot } from "./ShowSixTeamCard";
 import {
@@ -12,15 +13,18 @@ import {
 interface BoardInfo {
   boardNumber: number;
   isTiebreaker?: boolean;
-  battleFormat: string;
+  battleFormat: BattleFormatCode;
   allowMegas: boolean;
+  maxMegasPerTeam?: number;
+  allowedTags?: string[];
+  bannedTags?: string[];
   summary: string;
 }
 
 interface SubMatchRow {
   id: string;
   boardNumber: number;
-  battleFormat: string;
+  battleFormat: BattleFormatCode;
   playerAId: string | null;
   playerANick: string | null;
   playerAFriendCode: string | null;
@@ -32,6 +36,9 @@ interface SubMatchRow {
   winnerPlayerId: string | null;
   status: string;
   resolution?: string | null;
+  revealReadyA?: boolean;
+  revealReadyB?: boolean;
+  teamsRevealedAt?: string | null;
   reportedScoreAByA: number | null;
   reportedScoreBByA: number | null;
   reportedScoreAByB: number | null;
@@ -90,6 +97,9 @@ function getBoardBadge(status: string, resolution?: string | null) {
   if (resolution === "VOIDED") {
     return { label: "Anulada", cls: "bg-zinc-800 text-zinc-400" };
   }
+  if (resolution === "WALKOVER") {
+    return { label: "W.O.", cls: "bg-amber-500/20 text-amber-200" };
+  }
   if (resolution === "TIMEOUT_WO") {
     return { label: "W.O. Prazo", cls: "bg-amber-500/20 text-amber-200" };
   }
@@ -124,12 +134,9 @@ export function SquadSubMatchPanel({
     text: string;
   } | null>(null);
 
-  // Qual lado está em edição: "A", "B" ou null
   const [editingSide, setEditingSide] = useState<"A" | "B" | null>(null);
   const [editingTiebreakerOnly, setEditingTiebreakerOnly] = useState(false);
   const [sideDraft, setSideDraft] = useState<Record<number, string>>({});
-
-  // Modal flutuante de mesa selecionada
   const [activeSubMatchId, setActiveSubMatchId] = useState<string | null>(null);
 
   const loadSubMatches = useCallback(async () => {
@@ -255,7 +262,6 @@ export function SquadSubMatchPanel({
     }
   }
 
-  // Monta payload do modal para a mesa clicada
   const activeModalData: MatchDetailModalData | null = useMemo(() => {
     if (!data || !activeSubMatchId) return null;
     const sm = data.subMatches.find((s) => s.id === activeSubMatchId);
@@ -275,13 +281,22 @@ export function SquadSubMatchPanel({
       sm.status !== "COMPLETED" &&
       sm.status !== "BYE";
 
+    const myHasShowSix = isPlayerA
+      ? sm.hasShowSixA
+      : isPlayerB
+      ? sm.hasShowSixB
+      : false;
+
     const canSelectShowSix = Boolean(
       data.requireShowSix &&
         tournamentStatus === "IN_PROGRESS" &&
         (isPlayerA || isPlayerB) &&
         sm.status === "SCHEDULED" &&
         sm.reportedScoreAByA === null &&
-        sm.reportedScoreAByB === null
+        sm.reportedScoreAByB === null &&
+        (data.showSixLockPolicy === "PER_ROUND"
+          ? !sm.teamsRevealedAt
+          : !myHasShowSix)
     );
 
     const keyA = sm.playerAId ? `${sm.boardNumber}:${sm.playerAId}` : null;
@@ -294,7 +309,11 @@ export function SquadSubMatchPanel({
       boardNumber: sm.boardNumber,
       title: `Mesa ${sm.boardNumber} · ${summary}`,
       subtitle: `${data.teamAName} × ${data.teamBName} · Rodada ${data.roundNumber}`,
-      battleFormat: bInfo?.battleFormat ?? sm.battleFormat,
+      battleFormat: (bInfo?.battleFormat ?? sm.battleFormat) as BattleFormatCode,
+      allowMegas: bInfo?.allowMegas ?? false,
+      maxMegasPerTeam: bInfo?.maxMegasPerTeam ?? 0,
+      allowedTags: bInfo?.allowedTags ?? [],
+      bannedTags: bInfo?.bannedTags ?? [],
       deadlineAt: data.deadlineAt,
       status: sm.status,
       resolution: sm.resolution,
@@ -306,6 +325,7 @@ export function SquadSubMatchPanel({
           : sm.winnerPlayerId && sm.winnerPlayerId === sm.playerBId
           ? "B"
           : null,
+      teamsRevealedAt: sm.teamsRevealedAt ?? null,
       reportedScoreAByA: sm.reportedScoreAByA,
       reportedScoreBByA: sm.reportedScoreBByA,
       reportedScoreAByB: sm.reportedScoreAByB,
@@ -315,6 +335,7 @@ export function SquadSubMatchPanel({
         friendCode: sm.playerAFriendCode,
         isMe: isPlayerA,
         hasShowSix: sm.hasShowSixA,
+        revealReady: Boolean(sm.revealReadyA),
         showSixSlots: keyA ? (data.showSixByBoardPlayer[keyA] ?? null) : null,
       },
       sideB: {
@@ -322,6 +343,7 @@ export function SquadSubMatchPanel({
         friendCode: sm.playerBFriendCode,
         isMe: isPlayerB,
         hasShowSix: sm.hasShowSixB,
+        revealReady: Boolean(sm.revealReadyB),
         showSixSlots: keyB ? (data.showSixByBoardPlayer[keyB] ?? null) : null,
       },
       canReportPlayer: Boolean(bothAssigned && isOpen && (isPlayerA || isPlayerB)),
@@ -342,9 +364,15 @@ export function SquadSubMatchPanel({
 
   const isInProgress = tournamentStatus === "IN_PROGRESS";
   const allowRegularA =
-    isInProgress && (showAdminControls ? data.canEditSideA : data.isSquadManagerA && !data.lineupLockedForSquads);
+    isInProgress &&
+    (showAdminControls
+      ? data.canEditSideA
+      : data.isSquadManagerA && !data.lineupLockedForSquads);
   const allowRegularB =
-    isInProgress && (showAdminControls ? data.canEditSideB : data.isSquadManagerB && !data.lineupLockedForSquads);
+    isInProgress &&
+    (showAdminControls
+      ? data.canEditSideB
+      : data.isSquadManagerB && !data.lineupLockedForSquads);
   const allowTieA =
     isInProgress &&
     data.openTiebreakerBoardNumbers.length > 0 &&
@@ -380,7 +408,6 @@ export function SquadSubMatchPanel({
 
   return (
     <div className="mt-2.5 border-t border-zinc-800/90 pt-3 space-y-2.5">
-      {/* CABEÇALHO + BOTÕES DE ESCALAÇÃO POR LADO */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
@@ -469,7 +496,6 @@ export function SquadSubMatchPanel({
         </div>
       )}
 
-      {/* FORMULÁRIO DE ESCALAÇÃO INDEPENDENTE (APENAS O PRÓPRIO LADO) */}
       {editingSide && (
         <div className="rounded-xl border border-zinc-700 bg-zinc-950/90 p-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -601,7 +627,6 @@ export function SquadSubMatchPanel({
         </div>
       )}
 
-      {/* LISTA COMPACTA DAS MESAS (CLICÁVEIS PARA ABRIR O MATCH MODAL) */}
       <div className="space-y-1.5">
         {data.boards.map((b) => {
           const sm = subMatchByBoard.get(b.boardNumber);
@@ -615,16 +640,42 @@ export function SquadSubMatchPanel({
             ? getBoardBadge(sm.status, sm.resolution)
             : { label: "Aguardando escalação", cls: "bg-zinc-900 text-zinc-500" };
 
+          const myIsA = Boolean(sm && sm.playerAId === data.myPlayerId);
+          const myHasTeam = Boolean(
+            sm && (myIsA ? sm.hasShowSixA : sm.hasShowSixB)
+          );
+          const myRevealReady = Boolean(
+            sm && (myIsA ? sm.revealReadyA : sm.revealReadyB)
+          );
+
           const needsMyShowSix = Boolean(
             sm &&
               data.requireShowSix &&
               isMyBoard &&
               sm.status === "SCHEDULED" &&
-              ((sm.playerAId === data.myPlayerId && !sm.hasShowSixA) ||
-                (sm.playerBId === data.myPlayerId && !sm.hasShowSixB))
+              !myHasTeam
+          );
+
+          const needsMyReveal = Boolean(
+            sm &&
+              data.requireShowSix &&
+              data.showSixLockPolicy === "PER_ROUND" &&
+              isMyBoard &&
+              sm.status === "SCHEDULED" &&
+              myHasTeam &&
+              !myRevealReady &&
+              !sm.teamsRevealedAt
           );
 
           const isClickable = Boolean(sm);
+
+          const scoreLabel = !sm
+            ? "—"
+            : sm.resolution === "WALKOVER"
+            ? sm.winnerPlayerId === sm.playerAId
+              ? "W.O.–—"
+              : "—–W.O."
+            : `${sm.scoreA}–${sm.scoreB}`;
 
           return (
             <button
@@ -665,6 +716,12 @@ export function SquadSubMatchPanel({
                       Enviar Show 6
                     </span>
                   )}
+
+                  {needsMyReveal && (
+                    <span className="rounded-full bg-sky-500/20 border border-sky-400/40 px-1.5 py-0.5 text-[9px] font-semibold text-sky-200">
+                      Revelar Times
+                    </span>
+                  )}
                 </div>
 
                 <span
@@ -689,7 +746,7 @@ export function SquadSubMatchPanel({
                   </span>
 
                   <span className="font-mono font-bold text-zinc-200 shrink-0 px-1">
-                    {sm ? `${sm.scoreA}–${sm.scoreB}` : "—"}
+                    {scoreLabel}
                   </span>
 
                   <span
@@ -716,7 +773,6 @@ export function SquadSubMatchPanel({
         })}
       </div>
 
-      {/* MODAL FLUTUANTE DA MESA */}
       <MatchDetailModal
         slug={slug}
         bestOf={data.bestOf}
