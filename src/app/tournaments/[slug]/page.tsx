@@ -208,7 +208,6 @@ function TournamentDetailContent() {
   const [playerSearch, setPlayerSearch] = useState("");
   const [squadFilter, setSquadFilter] = useState("ALL");
 
-  // Gestão do time Show 6 pré-início (após inscrição)
   const [preStartEditor, setPreStartEditor] = useState<
     "closed" | "saved" | "builder_edit" | "builder_new"
   >("closed");
@@ -653,9 +652,11 @@ function TournamentDetailContent() {
           </div>
         )}
 
-        {/* PAINEL DE INSCRIÇÃO E CADASTRO/EDIÇÃO DO TIME ANTES DO INÍCIO */}
+        {/* PAINEL DE INSCRIÇÃO E EDIÇÃO ANTES DO INÍCIO */}
         {isPreStart &&
-          (tournament.status === "REGISTRATION_OPEN" || viewer.isRegistered) &&
+          (tournament.status === "REGISTRATION_OPEN" ||
+            viewer.isRegistered ||
+            (isTeamMode && participants.length > 0 && viewer.authenticated)) &&
           tournament.registrationMode === "OPEN_SIGNUP" && (
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5 space-y-4">
               <h2 className="text-base font-bold">
@@ -674,10 +675,11 @@ function TournamentDetailContent() {
                   slug={tournament.slug}
                   minRoster={tournament.teamMatchSize ?? 1}
                   maxRoster={tournament.teamMaxRosterSize ?? 10}
+                  canRegisterNew={tournament.status === "REGISTRATION_OPEN"}
+                  registeredParticipants={participants}
                   onRegistered={loadAll}
                 />
               ) : !viewer.isRegistered ? (
-                /* INSCRIÇÃO EM 1 CLIQUE — SEM EXIGIR SHOW 6 NO ATO */
                 <div className="space-y-3">
                   <p className="text-xs text-zinc-300">
                     {!tournament.requireShowSix
@@ -696,7 +698,6 @@ function TournamentDetailContent() {
                   </button>
                 </div>
               ) : (
-                /* JÁ INSCRITO ANTES DO INÍCIO */
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-0.5">
@@ -721,7 +722,6 @@ function TournamentDetailContent() {
                     </button>
                   </div>
 
-                  {/* GERENCIAMENTO DO TIME SHOW 6 FIXO PRÉ-INÍCIO */}
                   {needsFixedShowSixPreStart && (
                     <div className="space-y-3 border-t border-zinc-800 pt-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">

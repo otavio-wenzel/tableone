@@ -40,6 +40,12 @@ const teamSignupSchema = z.object({
   rosterPlayerIds: z.array(z.string().uuid()).min(1).max(30),
 });
 
+const teamUpdateRosterSchema = z.object({
+  action: z.literal("team_update_roster"),
+  teamId: z.string().uuid(),
+  rosterPlayerIds: z.array(z.string().uuid()).min(1).max(30),
+});
+
 const disqualifySchema = z.object({
   action: z.literal("disqualify"),
   participantId: z.string().uuid(),
@@ -49,6 +55,7 @@ const postSchema = z.discriminatedUnion("action", [
   selfSignupSchema,
   selfSignupNewTeamSchema,
   teamSignupSchema,
+  teamUpdateRosterSchema,
   manualAddSchema,
   disqualifySchema,
 ]);
@@ -116,8 +123,7 @@ export async function POST(
       .all();
 
     // =====================================================
-    // FLUXO 1: INSCRIÇÃO ABERTA PELO PRÓPRIO JOGADOR
-    // (Inscrição liberada sem obrigar Show 6 no ato!)
+    // FLUXO 1: INSCRIÇÃO ABERTA PELO PRÓPRIO JOGADOR (SOLO)
     // =====================================================
     if (
       parsed.data.action === "self_signup" ||
@@ -171,7 +177,6 @@ export async function POST(
       let validatedSlots = null;
       let savedTeamId: string | null = null;
 
-      // Só vincula Show 6 na inscrição se o torneio for FIXO e o jogador optou por enviar agora
       if (
         tournament.requireShowSix &&
         tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
@@ -387,7 +392,7 @@ export async function POST(
       }
 
       const acceptedMembers = await db.orm.public.TeamMember
-        .where({ teamId: parsed.data.teamId, status: "ACCEPTED" })
+        .where({ teamId, status: "ACCEPTED" })
         .all();
       const acceptedSet = new Set(acceptedMembers.map((m) => m.playerId));
 
@@ -436,7 +441,7 @@ export async function POST(
 
       const createdPart = await db.orm.public.Participant.create({
         tournamentId: tournament.id,
-        teamId: parsed.data.teamId,
+        teamId,
         playerId: null,
       });
 
@@ -455,11 +460,142 @@ export async function POST(
 
       await Promise.all([
         touchPlayerActivity(session.player.id),
-        touchSquadActivity(parsed.data.teamId),
+        touchSquadActivity(teamId),
         touchTournamentActivity(tournament.id, tournament.leagueId),
       ]);
 
       return NextResponse.json({ ok: true }, { status: 201 });
+    }
+
+    // =====================================================
+    // FLUXO 2B: EDITAR ELENCO DE ESQUADRÃO JÁ INSCRITO (PRÉ-INÍCIO)
+    // =====================================================
+    if (parsed.data.action === "team_update_roster") {
+      if (tournament.mode !== "TEAM") {
+        return NextResponse.json(
+          { error: "Este torneio é individual (Solo)." },
+          { status: 400 }
+        );
+      }
+      if (
+        tournament.status !== "DRAFT" &&
+        tournament.status !== "REGISTRATION_OPEN"
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Não é possível editar o elenco do esquadrão após o início do torneio.",
+          },
+          { status: 409 }
+        );
+      }
+
+      const teamId = parsed.data.teamId;
+      const membership = await getSquadMembership(teamId, session.player.id);
+      if (!canManageSquadCompetition(membership)) {
+        return NextResponse.json(
+          {
+            error:
+              "Apenas o Master, Admin ou Capitão do esquadrão pode editar o elenco inscrito.",
+          },
+          { status: 403 }
+        );
+      }
+
+      const participant = existingParticipants.find((p) => p.teamId === teamId);
+      if (!participant) {
+        return NextResponse.json(
+          { error: "Este esquadrão não está inscrito neste torneio." },
+          { status: 404 }
+        );
+      }
+
+      const minRoster = tournament.teamMatchSize ?? 1;
+      const maxRoster = tournament.teamMaxRosterSize ?? 30;
+      const uniqueRoster = [...new Set(parsed.data.rosterPlayerIds)];
+
+      if (uniqueRoster.length < minRoster || uniqueRoster.length > maxRoster) {
+        return NextResponse.json(
+          {
+            error: `Selecione entre ${minRoster} e ${maxRoster} jogadores do elenco para este torneio.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const acceptedMembers = await db.orm.public.TeamMember
+        .where({ teamId, status: "ACCEPTED" })
+        .all();
+      const acceptedSet = new Set(acceptedMembers.map((m) => m.playerId));
+
+      for (const pid of uniqueRoster) {
+        if (!acceptedSet.has(pid)) {
+          return NextResponse.json(
+            {
+              error:
+                "Todos os jogadores escalados precisam ser membros ativos do esquadrão.",
+            },
+            { status: 400 }
+          );
+        }
+      }
+
+      if (!tournament.allowMultiSquadPlayer) {
+        const otherTeamParticipants = existingParticipants.filter(
+          (p) => Boolean(p.teamId) && p.id !== participant.id
+        );
+        if (otherTeamParticipants.length > 0) {
+          const otherRosters = await db.orm.public.TournamentRoster
+            .where((r) =>
+              r.participantId.in(otherTeamParticipants.map((p) => p.id))
+            )
+            .all();
+
+          const usedByOthers = new Set(otherRosters.map((r) => r.playerId));
+          const conflicts = uniqueRoster.filter((pid) => usedByOthers.has(pid));
+
+          if (conflicts.length > 0) {
+            const conflictPlayers = await db.orm.public.Player
+              .where((p) => p.id.in(conflicts))
+              .all();
+            const names = conflictPlayers.map((pl) => pl.displayNick).join(", ");
+            return NextResponse.json(
+              {
+                error: `Conflito de elenco: ${names} já está(ão) inscrito(s) por outro esquadrão neste torneio.`,
+              },
+              { status: 409 }
+            );
+          }
+        }
+      }
+
+      await db.orm.public.TournamentRoster
+        .where({ participantId: participant.id })
+        .deleteAll();
+
+      await db.orm.public.TournamentRoster.createAll(
+        uniqueRoster.map((playerId) => ({
+          participantId: participant.id,
+          playerId,
+        }))
+      );
+
+      await ensureLeagueMembersForPlayers(
+        tournament.leagueId,
+        uniqueRoster,
+        true
+      );
+
+      await Promise.all([
+        touchPlayerActivity(session.player.id),
+        touchSquadActivity(teamId),
+        touchTournamentActivity(tournament.id, tournament.leagueId),
+      ]);
+
+      return NextResponse.json({
+        ok: true,
+        message: "Elenco do esquadrão atualizado com sucesso!",
+      });
     }
 
     // =====================================================
