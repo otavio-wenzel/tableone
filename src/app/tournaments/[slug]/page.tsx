@@ -32,11 +32,43 @@ import { METAGAME_ENABLED } from "@/lib/feature-flags";
 
 type PublicPageTab = "bracket" | "participants" | "players";
 
+interface RequiredShowSixSlotItem {
+  slotKey: string;
+  boardNumber: number;
+  coveredBoardNumbers: number[];
+  battleFormat: BattleFormatCode;
+  allowMegas: boolean;
+  maxMegasPerTeam: number;
+  allowedTags: string[];
+  bannedTags: string[];
+  label: string;
+}
+
+interface ShowSixSlotPokemon {
+  slot: number;
+  speciesId: string;
+  isShadow: boolean;
+  fastMoveId: string;
+  chargedMove1Id: string;
+  chargedMove2Id: string | null;
+  chargedMove3Id: string | null;
+}
+
+interface MySlotEntryData {
+  entryId: string;
+  savedShowSixId: string | null;
+  lockedAt: string | null;
+  pokemon: ShowSixSlotPokemon[];
+}
+
 interface RosterMemberItem {
   playerId: string;
   displayNick: string;
   countryCode: string | null;
   hasAccount: boolean;
+  hasShowSix?: boolean;
+  showSixCount?: number;
+  requiredShowSixCount?: number;
   bestAward: BestAwardBadge | null;
 }
 
@@ -95,6 +127,7 @@ interface TournamentDetailResponse {
     battleFormat: string;
     summary?: string;
   }>;
+  requiredShowSixSlots?: RequiredShowSixSlotItem[];
   participants: Array<{
     id: string;
     playerId: string | null;
@@ -108,6 +141,8 @@ interface TournamentDetailResponse {
     bestAward?: BestAwardBadge | null;
     disqualified?: boolean;
     rosterCount?: number;
+    readyRosterCount?: number;
+    missingRosterCount?: number;
     roster?: RosterMemberItem[];
   }>;
   rosterPlayers?: RosterPlayerFlat[];
@@ -115,21 +150,16 @@ interface TournamentDetailResponse {
     authenticated: boolean;
     adminRole: "MASTER" | "ADMIN" | null;
     isRegistered: boolean;
+    isInSquadRoster?: boolean;
+    mySquadTags?: RosterPlayerSquadTag[];
     myShowSix: {
       entryId: string;
       lockedAt: string | null;
-      pokemon: Array<{
-        slot: number;
-        speciesId: string;
-        isShadow: boolean;
-        fastMoveId: string;
-        chargedMove1Id: string;
-        chargedMove2Id: string | null;
-        chargedMove3Id: string | null;
-      }>;
+      pokemon: ShowSixSlotPokemon[];
       canChangeThisRound?: boolean;
       roundNumber?: number;
     } | null;
+    myShowSixBySlotKey?: Record<string, MySlotEntryData>;
   };
 }
 
@@ -137,15 +167,7 @@ interface SavedTeamOption {
   id: string;
   name: string;
   battleFormat: string;
-  pokemon: Array<{
-    slot: number;
-    speciesId: string;
-    isShadow: boolean;
-    fastMoveId: string;
-    chargedMove1Id: string;
-    chargedMove2Id: string | null;
-    chargedMove3Id: string | null;
-  }>;
+  pokemon: ShowSixSlotPokemon[];
 }
 
 function getPlayerTeams(pl: RosterPlayerFlat): RosterPlayerSquadTag[] {
@@ -163,16 +185,7 @@ function getPlayerTeams(pl: RosterPlayerFlat): RosterPlayerSquadTag[] {
   return [];
 }
 
-function toSlotDrafts(
-  pokemon: Array<{
-    slot: number;
-    speciesId: string;
-    isShadow: boolean;
-    fastMoveId: string;
-    chargedMove1Id: string;
-    chargedMove2Id: string | null;
-  }>
-): SlotDraft[] {
+function toSlotDrafts(pokemon: ShowSixSlotPokemon[]): SlotDraft[] {
   return pokemon.map((p) => ({
     slot: p.slot,
     speciesId: p.speciesId,
@@ -208,6 +221,7 @@ function TournamentDetailContent() {
   const [playerSearch, setPlayerSearch] = useState("");
   const [squadFilter, setSquadFilter] = useState("ALL");
 
+  const [activeSlotKey, setActiveSlotKey] = useState<string | null>(null);
   const [preStartEditor, setPreStartEditor] = useState<
     "closed" | "saved" | "builder_edit" | "builder_new"
   >("closed");
@@ -268,6 +282,28 @@ function TournamentDetailContent() {
     [catalog]
   );
 
+  const requiredSlots = useMemo(
+    () => data?.requiredShowSixSlots ?? [],
+    [data?.requiredShowSixSlots]
+  );
+
+  const activeSlotObj = useMemo(
+    () =>
+      requiredSlots.find((s) => s.slotKey === activeSlotKey) ??
+      requiredSlots[0] ??
+      null,
+    [requiredSlots, activeSlotKey]
+  );
+
+  const sortedSavedTeamsForActiveSlot = useMemo(() => {
+    if (!activeSlotObj) return savedTeams;
+    return [...savedTeams].sort((a, b) => {
+      const aMatch = a.battleFormat === activeSlotObj.battleFormat ? 0 : 1;
+      const bMatch = b.battleFormat === activeSlotObj.battleFormat ? 0 : 1;
+      return aMatch - bMatch;
+    });
+  }, [savedTeams, activeSlotObj]);
+
   const selectedSavedTeam = useMemo(
     () => savedTeams.find((t) => t.id === selectedTeamId) ?? null,
     [savedTeams, selectedTeamId]
@@ -299,6 +335,26 @@ function TournamentDetailContent() {
     });
   }, [data?.rosterPlayers, playerSearch, squadFilter]);
 
+  function openSlotEditor(
+    slotKey: string,
+    mode: "saved" | "builder_edit" | "builder_new"
+  ) {
+    if (activeSlotKey === slotKey && preStartEditor === mode) {
+      setPreStartEditor("closed");
+      return;
+    }
+    setActiveSlotKey(slotKey);
+    setPreStartEditor(mode);
+
+    const slot = requiredSlots.find((s) => s.slotKey === slotKey);
+    if (slot && savedTeams.length > 0) {
+      const bestMatch = savedTeams.find(
+        (t) => t.battleFormat === slot.battleFormat
+      );
+      if (bestMatch) setSelectedTeamId(bestMatch.id);
+    }
+  }
+
   async function handleSelfSignup() {
     setBusy(true);
     try {
@@ -321,8 +377,11 @@ function TournamentDetailContent() {
           ? "Inscrição confirmada! Agora cadastre seu Time Show 6 abaixo antes do início do torneio."
           : "Inscrição confirmada com sucesso!",
       });
-      if (json.needsShowSixRegistration) {
-        setPreStartEditor(savedTeams.length > 0 ? "saved" : "builder_new");
+      if (json.needsShowSixRegistration && requiredSlots[0]) {
+        openSlotEditor(
+          requiredSlots[0].slotKey,
+          savedTeams.length > 0 ? "saved" : "builder_new"
+        );
       }
       await loadAll();
     } finally {
@@ -330,14 +389,17 @@ function TournamentDetailContent() {
     }
   }
 
-  async function handleRegisterSavedTeam() {
+  async function handleRegisterSavedTeam(slotKey: string) {
     if (!selectedTeamId) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/tournaments/${slug}/show-six`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ savedShowSixId: selectedTeamId }),
+        body: JSON.stringify({
+          savedShowSixId: selectedTeamId,
+          slotKey,
+        }),
       });
       const json = await safeJson(res);
       if (!res.ok) {
@@ -358,7 +420,10 @@ function TournamentDetailContent() {
     }
   }
 
-  async function handleSaveBuilderTeam(slots: ShowSixSubmitSlot[]) {
+  async function handleSaveBuilderTeam(
+    slotKey: string,
+    slots: ShowSixSubmitSlot[]
+  ) {
     if (saveToLibrary && newTeamName.trim().length < 2) {
       return {
         ok: false,
@@ -375,6 +440,7 @@ function TournamentDetailContent() {
         team: slots,
         saveToLibrary,
         teamName: saveToLibrary ? newTeamName.trim() : undefined,
+        slotKey,
       }),
     });
 
@@ -449,16 +515,252 @@ function TournamentDetailContent() {
   const showBracket =
     tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
 
-  const needsFixedShowSixPreStart = Boolean(
-    !isTeamMode &&
-      isPreStart &&
-      viewer.isRegistered &&
-      tournament.requireShowSix &&
+  const requiresFixedShowSix = Boolean(
+    tournament.requireShowSix &&
       tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
   );
 
-  const missingMyPreStartTeam = Boolean(
-    needsFixedShowSixPreStart && !viewer.myShowSix
+  const viewerIsPlayerInTournament = isTeamMode
+    ? Boolean(viewer.isInSquadRoster)
+    : viewer.isRegistered;
+
+  const mySlotsMap = viewer.myShowSixBySlotKey ?? {};
+  const registeredSlotCount = requiredSlots.filter((s) =>
+    Boolean(mySlotsMap[s.slotKey])
+  ).length;
+  const hasAtLeastOneFixedTeam = registeredSlotCount >= 1;
+
+  // Em Esquadrões com múltiplos metas, registrar 1 time já libera da obrigatoriedade dos demais!
+  const needsUrgentTeamAlert = Boolean(
+    isPreStart &&
+      requiresFixedShowSix &&
+      viewerIsPlayerInTournament &&
+      requiredSlots.length > 0 &&
+      !hasAtLeastOneFixedTeam
+  );
+
+  const showMyFixedPreStartPanel = Boolean(
+    isPreStart &&
+      requiresFixedShowSix &&
+      viewerIsPlayerInTournament &&
+      requiredSlots.length > 0
+  );
+
+  const renderMyFixedShowSixSlots = (editable: boolean) => (
+    <div className="space-y-4">
+      {editable && isTeamMode && requiredSlots.length > 1 && hasAtLeastOneFixedTeam && (
+        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+          ✔ Você já registrou{" "}
+          <strong>
+            {registeredSlotCount} de {requiredSlots.length}
+          </strong>{" "}
+          modalidade(s) e está liberado! Cadastre os outros metas abaixo apenas se quiser jogar em mesas de outras categorias.
+        </div>
+      )}
+
+      {requiredSlots.map((slot) => {
+        const entry = mySlotsMap[slot.slotKey] ?? null;
+        // Em torneio já iniciado, só mostra os slots em que o jogador realmente cadastrou time
+        if (!editable && !entry) return null;
+
+        const isEditingThisSlot =
+          editable &&
+          activeSlotKey === slot.slotKey &&
+          preStartEditor !== "closed";
+
+        return (
+          <div
+            key={slot.slotKey}
+            className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="text-xs font-bold text-zinc-100">
+                  {requiredSlots.length > 1
+                    ? slot.label
+                    : `Show 6 · ${slot.label}`}
+                </span>
+                {entry ? (
+                  <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    {entry.lockedAt ? "🔒 Travado" : "✔ Cadastrado"}
+                  </span>
+                ) : hasAtLeastOneFixedTeam ? (
+                  <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-zinc-400">
+                    Opcional (outro meta)
+                  </span>
+                ) : (
+                  <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                    ⚠ Pendente
+                  </span>
+                )}
+              </div>
+
+              {editable && (
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openSlotEditor(slot.slotKey, "saved")}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                      isEditingThisSlot && preStartEditor === "saved"
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                        : "border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-emerald-500/60"
+                    }`}
+                  >
+                    {entry
+                      ? "Trocar time salvo"
+                      : `Usar time salvo (${savedTeams.length})`}
+                  </button>
+
+                  {entry && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSlotEditor(slot.slotKey, "builder_edit")
+                      }
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        isEditingThisSlot && preStartEditor === "builder_edit"
+                          ? "border-sky-400 bg-sky-500/20 text-sky-200"
+                          : "border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-sky-500/60"
+                      }`}
+                    >
+                      ✏️ Editar time atual
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => openSlotEditor(slot.slotKey, "builder_new")}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                      isEditingThisSlot && preStartEditor === "builder_new"
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                        : "border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-emerald-500/60"
+                    }`}
+                  >
+                    + Montar novo time
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {entry && catalog && !isEditingThisSlot && (
+              <ShowSixTeamCard
+                slots={entry.pokemon}
+                speciesMap={speciesMap}
+                movesMap={catalog.moves}
+                compact
+              />
+            )}
+
+            {isEditingThisSlot && preStartEditor === "saved" && (
+              <div className="space-y-3 border-t border-zinc-800 pt-3">
+                {sortedSavedTeamsForActiveSlot.length === 0 ? (
+                  <p className="text-xs text-amber-300">
+                    Você ainda não tem times salvos. Clique em &ldquo;+ Montar novo time&rdquo;.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={selectedTeamId}
+                        onChange={(e) => setSelectedTeamId(e.target.value)}
+                        className="flex-1 min-w-52 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
+                      >
+                        {sortedSavedTeamsForActiveSlot.map((team) => (
+                          <option key={team.id} value={team.id}>
+                            {team.name} (
+                            {BATTLE_FORMAT_LABELS[team.battleFormat] ??
+                              team.battleFormat}
+                            )
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busy || !selectedTeamId}
+                        onClick={() => handleRegisterSavedTeam(slot.slotKey)}
+                        className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                      >
+                        {busy ? "Salvando..." : "Usar Este Time"}
+                      </button>
+                    </div>
+
+                    {selectedSavedTeam && catalog && (
+                      <ShowSixTeamCard
+                        slots={selectedSavedTeam.pokemon}
+                        speciesMap={speciesMap}
+                        movesMap={catalog.moves}
+                        compact
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {isEditingThisSlot &&
+              (preStartEditor === "builder_edit" ||
+                preStartEditor === "builder_new") &&
+              catalog && (
+                <div className="space-y-3 border-t border-zinc-800 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={saveToLibrary}
+                        onChange={(e) => setSaveToLibrary(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-emerald-500"
+                      />
+                      <span>Salvar também na minha biblioteca de times</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setPreStartEditor("closed")}
+                      className="text-xs text-zinc-400 hover:text-zinc-200"
+                    >
+                      Cancelar ✕
+                    </button>
+                  </div>
+
+                  {saveToLibrary && (
+                    <input
+                      type="text"
+                      value={newTeamName}
+                      onChange={(e) => setNewTeamName(e.target.value)}
+                      placeholder={`Ex: ${tournament.name.slice(0, 26)}`}
+                      maxLength={60}
+                      className="w-full max-w-md rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                    />
+                  )}
+
+                  <ShowSixBuilder
+                    key={`${slot.slotKey}-${preStartEditor}`}
+                    catalog={catalog}
+                    initialSlots={
+                      preStartEditor === "builder_edit" && entry
+                        ? toSlotDrafts(entry.pokemon)
+                        : undefined
+                    }
+                    battleFormat={slot.battleFormat}
+                    allowedTags={slot.allowedTags}
+                    bannedTags={slot.bannedTags}
+                    allowMegas={slot.allowMegas}
+                    maxMegasPerTeam={slot.maxMegasPerTeam}
+                    enforceSpeciesClause={true}
+                    submitLabel={
+                      preStartEditor === "builder_edit"
+                        ? "Salvar Alterações do Time"
+                        : "Confirmar Time no Torneio"
+                    }
+                    onSave={(slotsPayload) =>
+                      handleSaveBuilderTeam(slot.slotKey, slotsPayload)
+                    }
+                  />
+                </div>
+              )}
+          </div>
+        );
+      })}
+    </div>
   );
 
   return (
@@ -579,7 +881,6 @@ function TournamentDetailContent() {
             </div>
           )}
 
-          {/* ABAS PRINCIPAIS DA PÁGINA */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
             {showBracket && (
               <button
@@ -625,22 +926,29 @@ function TournamentDetailContent() {
           </div>
         </header>
 
-        {/* ALERTA DE PENDÊNCIA PÓS-INSCRIÇÃO (TIME FIXO SEM SHOW 6) */}
-        {missingMyPreStartTeam && (
+        {/* ALERTA DE PENDÊNCIA (APENAS QUANDO O JOGADOR TEM 0 TIMES CADASTRADOS) */}
+        {needsUrgentTeamAlert && (
           <div className="rounded-2xl border border-amber-400/60 bg-amber-500/15 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-sm font-bold text-amber-200">
-                ⚠ Cadastre seu Time Show 6 antes do início do torneio!
+                ⚠ Cadastre{" "}
+                {isTeamMode && requiredSlots.length > 1
+                  ? "pelo menos 1 Time Show 6"
+                  : "seu Time Show 6"}{" "}
+                antes do início do torneio!
               </p>
               <p className="text-xs text-amber-100/90">
-                Sua inscrição está confirmada, mas este torneio usa Show 6 fixo. Jogadores sem time cadastrado serão removidos automaticamente quando o torneio iniciar.
+                {isTeamMode
+                  ? "Você faz parte do elenco inscrito neste torneio de Show 6 fixo. Se o torneio iniciar sem nenhum time cadastrado, você não poderá mais cadastrar depois e qualquer mesa em que for escalado será W.O. automático."
+                  : "Sua inscrição está confirmada, mas este torneio usa Show 6 fixo. Jogadores sem time cadastrado serão removidos automaticamente quando o torneio iniciar."}
               </p>
             </div>
-            {preStartEditor === "closed" && (
+            {preStartEditor === "closed" && requiredSlots[0] && (
               <button
                 type="button"
                 onClick={() =>
-                  setPreStartEditor(
+                  openSlotEditor(
+                    requiredSlots[0].slotKey,
                     savedTeams.length > 0 ? "saved" : "builder_new"
                   )
                 }
@@ -652,7 +960,7 @@ function TournamentDetailContent() {
           </div>
         )}
 
-        {/* PAINEL DE INSCRIÇÃO E EDIÇÃO ANTES DO INÍCIO */}
+        {/* PAINEL DE INSCRIÇÃO (SOLO OU ESQUADRÃO) */}
         {isPreStart &&
           (tournament.status === "REGISTRATION_OPEN" ||
             viewer.isRegistered ||
@@ -722,228 +1030,57 @@ function TournamentDetailContent() {
                     </button>
                   </div>
 
-                  {needsFixedShowSixPreStart && (
-                    <div className="space-y-3 border-t border-zinc-800 pt-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                          {viewer.myShowSix
-                            ? "Seu Time Show 6 (editável até o torneio iniciar)"
-                            : "Cadastrar seu Time Show 6"}
-                        </span>
-
-                        <div className="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPreStartEditor((prev) =>
-                                prev === "saved" ? "closed" : "saved"
-                              )
-                            }
-                            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                              preStartEditor === "saved"
-                                ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                                : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/60"
-                            }`}
-                          >
-                            {viewer.myShowSix
-                              ? "Trocar time salvo"
-                              : `Usar time salvo (${savedTeams.length})`}
-                          </button>
-
-                          {viewer.myShowSix && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreStartEditor((prev) =>
-                                  prev === "builder_edit"
-                                    ? "closed"
-                                    : "builder_edit"
-                                )
-                              }
-                              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                                preStartEditor === "builder_edit"
-                                  ? "border-sky-400 bg-sky-500/20 text-sky-200"
-                                  : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-sky-500/60"
-                              }`}
-                            >
-                              ✏️ Editar time atual
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPreStartEditor((prev) =>
-                                prev === "builder_new"
-                                  ? "closed"
-                                  : "builder_new"
-                              )
-                            }
-                            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                              preStartEditor === "builder_new"
-                                ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                                : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/60"
-                            }`}
-                          >
-                            + Montar novo time
-                          </button>
-                        </div>
-                      </div>
-
-                      {viewer.myShowSix &&
-                        catalog &&
-                        preStartEditor === "closed" && (
-                          <ShowSixTeamCard
-                            slots={viewer.myShowSix.pokemon}
-                            speciesMap={speciesMap}
-                            movesMap={catalog.moves}
-                            compact
-                          />
-                        )}
-
-                      {preStartEditor === "saved" && (
-                        <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
-                          {savedTeams.length === 0 ? (
-                            <p className="text-xs text-amber-300">
-                              Você ainda não tem times salvos. Clique em &ldquo;+ Montar novo time&rdquo;.
-                            </p>
-                          ) : (
-                            <>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <select
-                                  value={selectedTeamId}
-                                  onChange={(e) =>
-                                    setSelectedTeamId(e.target.value)
-                                  }
-                                  className="flex-1 min-w-52 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
-                                >
-                                  {savedTeams.map((team) => (
-                                    <option key={team.id} value={team.id}>
-                                      {team.name} (
-                                      {BATTLE_FORMAT_LABELS[
-                                        team.battleFormat
-                                      ] ?? team.battleFormat}
-                                      )
-                                    </option>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  disabled={busy || !selectedTeamId}
-                                  onClick={handleRegisterSavedTeam}
-                                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-                                >
-                                  {busy ? "Salvando..." : "Usar Este Time"}
-                                </button>
-                              </div>
-
-                              {selectedSavedTeam && catalog && (
-                                <ShowSixTeamCard
-                                  slots={selectedSavedTeam.pokemon}
-                                  speciesMap={speciesMap}
-                                  movesMap={catalog.moves}
-                                  compact
-                                />
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      {(preStartEditor === "builder_edit" ||
-                        preStartEditor === "builder_new") &&
-                        catalog && (
-                          <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={saveToLibrary}
-                                  onChange={(e) =>
-                                    setSaveToLibrary(e.target.checked)
-                                  }
-                                  className="h-3.5 w-3.5 accent-emerald-500"
-                                />
-                                <span>
-                                  Salvar também na minha biblioteca de times
-                                </span>
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => setPreStartEditor("closed")}
-                                className="text-xs text-zinc-400 hover:text-zinc-200"
-                              >
-                                Cancelar ✕
-                              </button>
-                            </div>
-
-                            {saveToLibrary && (
-                              <input
-                                type="text"
-                                value={newTeamName}
-                                onChange={(e) => setNewTeamName(e.target.value)}
-                                placeholder={`Ex: ${tournament.name.slice(0, 30)}`}
-                                maxLength={60}
-                                className="w-full max-w-md rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
-                              />
-                            )}
-
-                            <ShowSixBuilder
-                              key={preStartEditor}
-                              catalog={catalog}
-                              initialSlots={
-                                preStartEditor === "builder_edit" &&
-                                viewer.myShowSix
-                                  ? toSlotDrafts(viewer.myShowSix.pokemon)
-                                  : undefined
-                              }
-                              battleFormat={tournament.battleFormat}
-                              allowedTags={tournament.allowedTags ?? []}
-                              bannedTags={tournament.bannedTags ?? []}
-                              allowMegas={tournament.allowMegas}
-                              maxMegasPerTeam={tournament.maxMegasPerTeam}
-                              enforceSpeciesClause={true}
-                              submitLabel={
-                                preStartEditor === "builder_edit"
-                                  ? "Salvar Alterações do Time"
-                                  : "Confirmar Time no Torneio"
-                              }
-                              onSave={handleSaveBuilderTeam}
-                            />
-                          </div>
-                        )}
-                    </div>
-                  )}
+                  {showMyFixedPreStartPanel && renderMyFixedShowSixSlots(true)}
                 </div>
               )}
             </section>
           )}
 
+        {/* PAINEL DE CADASTRO DE SHOW 6 FIXO PARA JOGADOR DE ELENCO EM TORNEIO DE ESQUADRÕES */}
+        {isTeamMode && showMyFixedPreStartPanel && (
+          <section className="rounded-2xl border border-emerald-500/35 bg-zinc-900/70 p-4 sm:p-5 space-y-3">
+            <div className="space-y-0.5">
+              <h2 className="text-base font-bold text-emerald-200">
+                Seu Time Show 6 no Torneio (Fixo)
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Inscrito no elenco de{" "}
+                <strong className="text-zinc-200">
+                  {(viewer.mySquadTags ?? [])
+                    .map((t) => `${t.tag} ${t.name}`)
+                    .join(", ")}
+                </strong>
+                .{" "}
+                {requiredSlots.length > 1
+                  ? "Cadastre ao menos 1 modalidade para ficar liberado (você só poderá ser escalado nas mesas do(s) meta(s) que cadastrar)."
+                  : "Cadastre, troque ou edite seu Show 6 até o torneio iniciar."}
+              </p>
+            </div>
+
+            {renderMyFixedShowSixSlots(true)}
+          </section>
+        )}
+
         {/* ABA 1: CHAVES, CONFRONTOS E CLASSIFICAÇÃO */}
         {pageTab === "bracket" && showBracket && (
           <div className="space-y-5">
-            {!isTeamMode &&
-              tournament.showSixLockPolicy === "FIXED_TOURNAMENT" &&
-              viewer.myShowSix &&
+            {requiresFixedShowSix &&
+              viewerIsPlayerInTournament &&
+              hasAtLeastOneFixedTeam &&
               catalog && (
                 <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-sm font-bold">
-                      Seu Time Show 6 Registrado
+                      {registeredSlotCount > 1
+                        ? "Seus Times Show 6 Registrados (Fixos)"
+                        : "Seu Time Show 6 Registrado"}
                     </h2>
-                    {viewer.myShowSix.lockedAt && (
-                      <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 text-[11px] text-amber-300">
-                        🔒 Travado para o torneio
-                      </span>
-                    )}
+                    <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 text-[11px] text-amber-300">
+                      🔒 Travado para o torneio
+                    </span>
                   </div>
 
-                  <ShowSixTeamCard
-                    slots={viewer.myShowSix.pokemon}
-                    speciesMap={speciesMap}
-                    movesMap={catalog.moves}
-                    compact
-                  />
+                  {renderMyFixedShowSixSlots(false)}
                 </section>
               )}
 
@@ -1028,24 +1165,36 @@ function TournamentDetailContent() {
                             {p.rosterCount ?? 0} jogador(es)
                           </span>
                         )}
-                        {!isTeamMode &&
-                          tournament.requireShowSix &&
-                          tournament.showSixLockPolicy ===
-                            "FIXED_TOURNAMENT" && (
-                            <span
-                              className={`rounded border px-2 py-0.5 text-[10px] ${
-                                p.hasShowSix
-                                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
-                                  : "bg-amber-500/10 border-amber-500/30 text-amber-300"
-                              }`}
-                            >
-                              {p.hasShowSix
-                                ? p.showSixLocked
-                                  ? "🔒 Show 6 travado"
-                                  : "✔ Show 6 enviado"
-                                : "⏳ Sem Show 6"}
-                            </span>
-                          )}
+
+                        {isTeamMode && requiresFixedShowSix && (
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                              (p.missingRosterCount ?? 0) === 0
+                                ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                                : "bg-amber-500/10 border-amber-500/35 text-amber-200"
+                            }`}
+                          >
+                            {(p.missingRosterCount ?? 0) === 0
+                              ? `✔ Show 6 (${p.readyRosterCount ?? 0}/${p.rosterCount ?? 0})`
+                              : `⏳ Show 6 (${p.readyRosterCount ?? 0}/${p.rosterCount ?? 0})`}
+                          </span>
+                        )}
+
+                        {!isTeamMode && requiresFixedShowSix && (
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[10px] ${
+                              p.hasShowSix
+                                ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                                : "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                            }`}
+                          >
+                            {p.hasShowSix
+                              ? p.showSixLocked
+                                ? "🔒 Show 6 travado"
+                                : "✔ Show 6 enviado"
+                              : "⏳ Sem Show 6"}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1055,8 +1204,19 @@ function TournamentDetailContent() {
                           <Link
                             key={m.playerId}
                             href={`/players/${encodeURIComponent(m.displayNick)}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/70 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-200"
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition ${
+                              requiresFixedShowSix
+                                ? m.hasShowSix
+                                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:border-emerald-400"
+                                  : "border-amber-500/35 bg-amber-500/10 text-amber-200 hover:border-amber-400"
+                                : "border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-200"
+                            }`}
                           >
+                            {requiresFixedShowSix && (
+                              <span className="text-[9px]">
+                                {m.hasShowSix ? "✔" : "⏳"}
+                              </span>
+                            )}
                             <span>{m.displayNick}</span>
                             <CountryBadge countryCode={m.countryCode} />
                           </Link>
@@ -1146,24 +1306,38 @@ function TournamentDetailContent() {
                         <AwardBadge award={pl.bestAward} />
                       </div>
 
-                      {plTeams.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {plTeams.map((tm) => (
-                            <Link
-                              key={tm.id}
-                              href={`/squads/${encodeURIComponent(tm.tag)}`}
-                              title={tm.name}
-                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
-                                tm.disqualified
-                                  ? "border-red-500/30 bg-red-500/10 text-red-300 line-through"
-                                  : "border-zinc-800 bg-zinc-900 text-sky-200 hover:border-sky-500/50"
-                              }`}
-                            >
-                              {tm.tag}
-                            </Link>
-                          ))}
-                        </div>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {requiresFixedShowSix && (
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                              pl.hasShowSix
+                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                                : "border-amber-500/35 bg-amber-500/10 text-amber-200"
+                            }`}
+                          >
+                            {pl.hasShowSix
+                              ? (pl.requiredShowSixCount ?? 1) > 1
+                                ? `✔ ${pl.showSixCount ?? 1}/${pl.requiredShowSixCount}`
+                                : "✔ Show 6"
+                              : "⏳ Sem Show 6"}
+                          </span>
+                        )}
+
+                        {plTeams.map((tm) => (
+                          <Link
+                            key={tm.id}
+                            href={`/squads/${encodeURIComponent(tm.tag)}`}
+                            title={tm.name}
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                              tm.disqualified
+                                ? "border-red-500/30 bg-red-500/10 text-red-300 line-through"
+                                : "border-zinc-800 bg-zinc-900 text-sky-200 hover:border-sky-500/50"
+                            }`}
+                          >
+                            {tm.tag}
+                          </Link>
+                        ))}
+                      </div>
                     </div>
                   );
                 })}

@@ -6,11 +6,20 @@ import { getTournamentAdminRole } from "@/lib/tournaments";
 import {
   canManageSquadCompetition,
   getSquadMembership,
+  recalculateTeamMatchFromSubMatches,
 } from "@/lib/squads";
+import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
 import {
   formatBoardFormatSummary,
   type BattleFormatCode,
 } from "@/lib/battle-formats";
+import {
+  countPlayerFixedShowSix,
+  findFixedEntryForSlot,
+  getPlayerEligibleFixedBoardNumbers,
+  getRequiredShowSixSlots,
+  playerHasFixedShowSixForBoard,
+} from "@/lib/show-six-requirements";
 import {
   touchPlayerActivity,
   touchSquadActivity,
@@ -254,28 +263,30 @@ export async function GET(
       ),
     ];
 
-    // =========================================================
-    // PRIVACIDADE ESTRITA DE SHOW 6 NAS MESAS:
-    // - OPPONENT_ONLY: NINGUÉM (nem Admin/Master) vê o time sem estar escalado nesta mesa.
-    // - PER_ROUND: time do adversário só fica visível após chave dupla (teamsRevealedAt !== null) ou fim da mesa.
-    // =========================================================
     const stageOrder = stage?.order ?? 1;
     const roundNumber = match.roundNumber;
     const isPerRound = tournament.showSixLockPolicy === "PER_ROUND";
+    const isFixedRequired =
+      tournament.requireShowSix &&
+      tournament.showSixLockPolicy === "FIXED_TOURNAMENT";
     const isPublic = tournament.showSixVisibility === "PUBLIC";
     const isStartedOrEnded =
       tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
 
-    const pickEntry = (playerId: string, boardNumber: number) => {
-      const playerEntries = showSixEntries.filter(
-        (e) => e.playerId === playerId
-      );
-      if (playerEntries.length === 0) return null;
+    const fixedSlots = isFixedRequired
+      ? getRequiredShowSixSlots(tournament, boardConfigsRaw)
+      : [];
 
+    const pickEntry = (
+      playerId: string,
+      boardNumber: number,
+      boardBattleFormat: string
+    ) => {
       if (isPerRound) {
         return (
-          playerEntries.find(
+          showSixEntries.find(
             (e) =>
+              e.playerId === playerId &&
               e.stageOrder === stageOrder &&
               e.roundNumber === roundNumber &&
               (e.boardNumber === boardNumber || e.boardNumber === 0)
@@ -283,14 +294,25 @@ export async function GET(
         );
       }
 
-      const boardMatch = playerEntries.find(
-        (e) => e.boardNumber === boardNumber
-      );
-      if (boardMatch) return boardMatch;
+      const matchingSlot =
+        fixedSlots.find((s) => s.coveredBoardNumbers.includes(boardNumber)) ??
+        fixedSlots.find((s) => s.battleFormat === boardBattleFormat) ??
+        fixedSlots[0] ??
+        null;
 
-      return playerEntries.sort(
-        (a, b) => b.stageOrder - a.stageOrder || b.roundNumber - a.roundNumber
-      )[0];
+      if (matchingSlot) {
+        return findFixedEntryForSlot(showSixEntries, playerId, matchingSlot);
+      }
+
+      return (
+        showSixEntries.find(
+          (e) =>
+            e.playerId === playerId &&
+            e.stageOrder === 0 &&
+            e.roundNumber === 0 &&
+            e.battleFormat === boardBattleFormat
+        ) ?? null
+      );
     };
 
     const showSixKeyEntries: Array<{
@@ -299,11 +321,13 @@ export async function GET(
     }> = [];
 
     for (const sm of subMatchesRaw) {
+      const cfg = boardConfigByNum[sm.boardNumber];
+      const bFormat = cfg?.battleFormat ?? sm.battleFormat;
       const entryA = sm.playerAId
-        ? pickEntry(sm.playerAId, sm.boardNumber)
+        ? pickEntry(sm.playerAId, sm.boardNumber, bFormat)
         : null;
       const entryB = sm.playerBId
-        ? pickEntry(sm.playerBId, sm.boardNumber)
+        ? pickEntry(sm.playerBId, sm.boardNumber, bFormat)
         : null;
 
       const viewerIsA = Boolean(session && sm.playerAId === session.player.id);
@@ -390,6 +414,24 @@ export async function GET(
         }));
     }
 
+    const allBoardNumbers = boards.map((b) => b.boardNumber);
+    const serializeRosterMember = (playerId: string) => ({
+      playerId,
+      displayNick: playerById[playerId]?.displayNick ?? "Treinador",
+      totalFixedShowSixCount: isFixedRequired
+        ? countPlayerFixedShowSix(showSixEntries, playerId, fixedSlots)
+        : 0,
+      eligibleBoardNumbers: isFixedRequired
+        ? getPlayerEligibleFixedBoardNumbers({
+            entries: showSixEntries,
+            playerId,
+            boards,
+            requiredSlots: fixedSlots,
+            baseBoardCount,
+          })
+        : allBoardNumbers,
+    });
+
     const teamA = pA?.teamId ? teamById[pA.teamId] : null;
     const teamB = pB?.teamId ? teamById[pB.teamId] : null;
 
@@ -426,54 +468,52 @@ export async function GET(
       isAdmin: Boolean(adminRole),
       myPlayerId: session?.player.id ?? null,
       boards,
-      rosterA: rosterA.map((r) => ({
-        playerId: r.playerId,
-        displayNick: playerById[r.playerId]?.displayNick ?? "Treinador",
-      })),
-      rosterB: rosterB.map((r) => ({
-        playerId: r.playerId,
-        displayNick: playerById[r.playerId]?.displayNick ?? "Treinador",
-      })),
+      rosterA: rosterA.map((r) => serializeRosterMember(r.playerId)),
+      rosterB: rosterB.map((r) => serializeRosterMember(r.playerId)),
       showSixByBoardPlayer,
       subMatches: subMatchesRaw
         .sort((a, b) => a.boardNumber - b.boardNumber)
-        .map((sm) => ({
-          id: sm.id,
-          boardNumber: sm.boardNumber,
-          battleFormat: sm.battleFormat,
-          playerAId: sm.playerAId,
-          playerANick: sm.playerAId
-            ? (playerById[sm.playerAId]?.displayNick ?? "Treinador")
-            : null,
-          playerAFriendCode: sm.playerAId
-            ? (playerById[sm.playerAId]?.friendCode ?? null)
-            : null,
-          playerBId: sm.playerBId,
-          playerBNick: sm.playerBId
-            ? (playerById[sm.playerBId]?.displayNick ?? "Treinador")
-            : null,
-          playerBFriendCode: sm.playerBId
-            ? (playerById[sm.playerBId]?.friendCode ?? null)
-            : null,
-          scoreA: sm.scoreA,
-          scoreB: sm.scoreB,
-          winnerPlayerId: sm.winnerPlayerId,
-          status: sm.status,
-          resolution: sm.resolution,
-          revealReadyA: sm.revealReadyA,
-          revealReadyB: sm.revealReadyB,
-          teamsRevealedAt: sm.teamsRevealedAt,
-          reportedScoreAByA: sm.reportedScoreAByA,
-          reportedScoreBByA: sm.reportedScoreBByA,
-          reportedScoreAByB: sm.reportedScoreAByB,
-          reportedScoreBByB: sm.reportedScoreBByB,
-          hasShowSixA: Boolean(
-            sm.playerAId && pickEntry(sm.playerAId, sm.boardNumber)
-          ),
-          hasShowSixB: Boolean(
-            sm.playerBId && pickEntry(sm.playerBId, sm.boardNumber)
-          ),
-        })),
+        .map((sm) => {
+          const cfg = boardConfigByNum[sm.boardNumber];
+          const bFormat = cfg?.battleFormat ?? sm.battleFormat;
+          return {
+            id: sm.id,
+            boardNumber: sm.boardNumber,
+            battleFormat: sm.battleFormat,
+            playerAId: sm.playerAId,
+            playerANick: sm.playerAId
+              ? (playerById[sm.playerAId]?.displayNick ?? "Treinador")
+              : null,
+            playerAFriendCode: sm.playerAId
+              ? (playerById[sm.playerAId]?.friendCode ?? null)
+              : null,
+            playerBId: sm.playerBId,
+            playerBNick: sm.playerBId
+              ? (playerById[sm.playerBId]?.displayNick ?? "Treinador")
+              : null,
+            playerBFriendCode: sm.playerBId
+              ? (playerById[sm.playerBId]?.friendCode ?? null)
+              : null,
+            scoreA: sm.scoreA,
+            scoreB: sm.scoreB,
+            winnerPlayerId: sm.winnerPlayerId,
+            status: sm.status,
+            resolution: sm.resolution,
+            revealReadyA: sm.revealReadyA,
+            revealReadyB: sm.revealReadyB,
+            teamsRevealedAt: sm.teamsRevealedAt,
+            reportedScoreAByA: sm.reportedScoreAByA,
+            reportedScoreBByA: sm.reportedScoreBByA,
+            reportedScoreAByB: sm.reportedScoreAByB,
+            reportedScoreBByB: sm.reportedScoreBByB,
+            hasShowSixA: Boolean(
+              sm.playerAId && pickEntry(sm.playerAId, sm.boardNumber, bFormat)
+            ),
+            hasShowSixB: Boolean(
+              sm.playerBId && pickEntry(sm.playerBId, sm.boardNumber, bFormat)
+            ),
+          };
+        }),
     });
   } catch (err) {
     console.error("Erro em GET submatches:", err);
@@ -552,10 +592,6 @@ export async function POST(
       );
     }
 
-    const existingSubMatches = await db.orm.public.SubMatch
-      .where({ matchId: match.id })
-      .all();
-
     const body = await request.json();
     const parsed = lineupActionSchema.safeParse(body);
     if (!parsed.success) {
@@ -565,17 +601,20 @@ export async function POST(
       );
     }
 
-    const [rosterA, rosterB, boardConfigsRaw] = await Promise.all([
-      db.orm.public.TournamentRoster
-        .where({ participantId: match.participantAId })
-        .all(),
-      db.orm.public.TournamentRoster
-        .where({ participantId: match.participantBId })
-        .all(),
-      db.orm.public.TournamentBoardConfig
-        .where({ tournamentId: tournament.id })
-        .all(),
-    ]);
+    const [existingSubMatches, rosterA, rosterB, boardConfigsRaw, showSixEntries] =
+      await Promise.all([
+        db.orm.public.SubMatch.where({ matchId: match.id }).all(),
+        db.orm.public.TournamentRoster
+          .where({ participantId: match.participantAId })
+          .all(),
+        db.orm.public.TournamentRoster
+          .where({ participantId: match.participantBId })
+          .all(),
+        db.orm.public.TournamentBoardConfig
+          .where({ tournamentId: tournament.id })
+          .all(),
+        db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
+      ]);
 
     const baseBoardCount = tournament.teamMatchSize ?? 6;
     const maxExistingBoard =
@@ -606,6 +645,95 @@ export async function POST(
     const getBoardFormat = (boardNumber: number): BattleFormatCode =>
       (boardConfigByNum[boardNumber]?.battleFormat ??
         tournament.battleFormat) as BattleFormatCode;
+
+    const isFixedRequired =
+      tournament.requireShowSix &&
+      tournament.showSixLockPolicy === "FIXED_TOURNAMENT";
+    const requiredFixedSlots = isFixedRequired
+      ? getRequiredShowSixSlots(tournament, boardConfigsRaw)
+      : [];
+
+    // Aplica W.O. automático em mesas (SCHEDULED) com ambos escalados onde um ou ambos têm 0 Show 6 fixos
+    const applyAutoWalkoversForMissingTeams = async () => {
+      if (!isFixedRequired) return { autoWoCount: 0, autoVoidCount: 0 };
+
+      const freshSubMatches = await db.orm.public.SubMatch
+        .where({ matchId: match.id })
+        .all();
+
+      let autoWoCount = 0;
+      let autoVoidCount = 0;
+
+      for (const sm of freshSubMatches) {
+        if (sm.status !== "SCHEDULED") continue;
+        if (!sm.playerAId || !sm.playerBId) continue;
+
+        const bFormat = getBoardFormat(sm.boardNumber);
+        const validA = playerHasFixedShowSixForBoard({
+          entries: showSixEntries,
+          playerId: sm.playerAId,
+          boardNumber: sm.boardNumber,
+          boardBattleFormat: bFormat,
+          requiredSlots: requiredFixedSlots,
+          baseBoardCount,
+        });
+        const validB = playerHasFixedShowSixForBoard({
+          entries: showSixEntries,
+          playerId: sm.playerBId,
+          boardNumber: sm.boardNumber,
+          boardBattleFormat: bFormat,
+          requiredSlots: requiredFixedSlots,
+          baseBoardCount,
+        });
+
+        if (!validA && validB) {
+          await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+              scoreA: -1,
+              scoreB: 0,
+              winnerPlayerId: sm.playerBId,
+              status: "COMPLETED",
+              resolution: "WALKOVER",
+              version: sm.version + 1,
+            });
+          autoWoCount++;
+        } else if (validA && !validB) {
+          await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+              scoreA: 0,
+              scoreB: -1,
+              winnerPlayerId: sm.playerAId,
+              status: "COMPLETED",
+              resolution: "WALKOVER",
+              version: sm.version + 1,
+            });
+          autoWoCount++;
+        } else if (!validA && !validB) {
+          await db.orm.public.SubMatch
+            .where({ id: sm.id })
+            .updateFirst({
+              scoreA: 0,
+              scoreB: 0,
+              winnerPlayerId: null,
+              status: "COMPLETED",
+              resolution: "VOIDED",
+              version: sm.version + 1,
+            });
+          autoVoidCount++;
+        }
+      }
+
+      if (autoWoCount > 0 || autoVoidCount > 0) {
+        const recalc = await recalculateTeamMatchFromSubMatches(match.id);
+        if (recalc?.status === "COMPLETED") {
+          await tryAutoAdvanceTournament(tournament.id, session.user.id);
+        }
+      }
+
+      return { autoWoCount, autoVoidCount };
+    };
 
     const upsertSideLineup = async (
       side: "A" | "B",
@@ -645,7 +773,7 @@ export async function POST(
             return {
               ok: false as const,
               error:
-                "A primeira mesa já recebeu reporte/resultado. A escalação regular está bloqueada.",
+                "Uma mesa já recebeu reporte/resultado. A escalação regular está bloqueada.",
             };
           }
           if (
@@ -679,6 +807,36 @@ export async function POST(
             ok: false as const,
             error: `${nick} já foi escalado pelo esquadrão adversário neste confronto e está fixado para o outro lado.`,
           };
+        }
+
+        // Regra de Show 6 Fixo por meta:
+        // - Se o jogador cadastrou >= 1 time, ele NÃO pode ser escalado em mesa de meta sem time cadastrado.
+        // - Se o jogador cadastrou 0 times, pode ser escalado (e gera W.O. automático na mesa).
+        if (isFixedRequired) {
+          const totalFixed = countPlayerFixedShowSix(
+            showSixEntries,
+            item.playerId,
+            requiredFixedSlots
+          );
+          const validForBoard = playerHasFixedShowSixForBoard({
+            entries: showSixEntries,
+            playerId: item.playerId,
+            boardNumber: item.boardNumber,
+            boardBattleFormat: getBoardFormat(item.boardNumber),
+            requiredSlots: requiredFixedSlots,
+            baseBoardCount,
+          });
+
+          if (totalFixed > 0 && !validForBoard) {
+            const pl = await db.orm.public.Player
+              .where({ id: item.playerId })
+              .first();
+            const nick = pl?.displayNick ?? "Este jogador";
+            return {
+              ok: false as const,
+              error: `Mesa ${item.boardNumber}: ${nick} não possui time Show 6 cadastrado para a modalidade desta mesa.`,
+            };
+          }
         }
 
         if (
@@ -718,6 +876,67 @@ export async function POST(
       return { ok: true as const, count: assignments.length };
     };
 
+    // Helper para sorteio automático respeitando a elegibilidade de meta de cada mesa
+    const buildSmartAutoAssignments = (
+      roster: ReadonlyArray<{ playerId: string }>,
+      blockedIds: ReadonlySet<string>
+    ) => {
+      const pool = roster
+        .filter((r) => !blockedIds.has(r.playerId))
+        .sort(() => Math.random() - 0.5);
+
+      const used = new Set<string>();
+      const assignments: Array<{ boardNumber: number; playerId: string }> = [];
+
+      for (let boardNumber = 1; boardNumber <= baseBoardCount; boardNumber++) {
+        const bFormat = getBoardFormat(boardNumber);
+        let picked = pool.find(
+          (r) =>
+            !used.has(r.playerId) &&
+            (!isFixedRequired ||
+              playerHasFixedShowSixForBoard({
+                entries: showSixEntries,
+                playerId: r.playerId,
+                boardNumber,
+                boardBattleFormat: bFormat,
+                requiredSlots: requiredFixedSlots,
+                baseBoardCount,
+              }))
+        );
+
+        // Fallback apenas para jogadores com 0 Show 6 (nunca põe jogador de outro meta na mesa errada)
+        if (!picked && isFixedRequired) {
+          picked = pool.find(
+            (r) =>
+              !used.has(r.playerId) &&
+              countPlayerFixedShowSix(
+                showSixEntries,
+                r.playerId,
+                requiredFixedSlots
+              ) === 0
+          );
+        }
+
+        if (picked) {
+          used.add(picked.playerId);
+          assignments.push({ boardNumber, playerId: picked.playerId });
+        }
+      }
+
+      return assignments;
+    };
+
+    const formatWoSuffix = (wo: { autoWoCount: number; autoVoidCount: number }) => {
+      const parts: string[] = [];
+      if (wo.autoWoCount > 0) {
+        parts.push(`${wo.autoWoCount} mesa(s) encerrada(s) por W.O. automático (jogador sem Show 6)`);
+      }
+      if (wo.autoVoidCount > 0) {
+        parts.push(`${wo.autoVoidCount} mesa(s) anulada(s) (ambos sem Show 6)`);
+      }
+      return parts.length > 0 ? ` ${parts.join("; ")}.` : "";
+    };
+
     const d = parsed.data;
 
     if (d.action === "set_side_lineup") {
@@ -745,6 +964,8 @@ export async function POST(
         return NextResponse.json({ error: res.error }, { status: 400 });
       }
 
+      const wo = await applyAutoWalkoversForMissingTeams();
+
       await Promise.all([
         touchPlayerActivity(session.player.id),
         touchSquadActivity(d.side === "A" ? pA?.teamId : pB?.teamId),
@@ -753,7 +974,9 @@ export async function POST(
 
       return NextResponse.json({
         ok: true,
-        message: `Escalação do seu esquadrão confirmada (${res.count} mesa(s))!`,
+        message: `Escalação do seu esquadrão confirmada (${res.count} mesa(s))!${formatWoSuffix(
+          wo
+        )}`,
       });
     }
 
@@ -784,28 +1007,18 @@ export async function POST(
             .map((sm) => sm.playerBId)
             .filter((id): id is string => Boolean(id))
         );
-        const available = rosterA.filter((r) => !blockedByB.has(r.playerId));
-        const shuffled = [...available].sort(() => Math.random() - 0.5);
-        const count = Math.min(baseBoardCount, shuffled.length);
-        if (count === 0) {
+        const assignments = buildSmartAutoAssignments(rosterA, blockedByB);
+        if (assignments.length === 0) {
           return NextResponse.json(
-            {
-              error:
-                "Não há jogadores disponíveis no elenco (todos já foram fixados pelo adversário).",
-            },
+            { error: "Não há jogadores elegíveis disponíveis no elenco." },
             { status: 409 }
           );
         }
-        const res = await upsertSideLineup(
-          "A",
-          shuffled.slice(0, count).map((r, i) => ({
-            boardNumber: i + 1,
-            playerId: r.playerId,
-          }))
-        );
+        const res = await upsertSideLineup("A", assignments);
         if (!res.ok) {
           return NextResponse.json({ error: res.error }, { status: 400 });
         }
+        const wo = await applyAutoWalkoversForMissingTeams();
         await Promise.all([
           touchPlayerActivity(session.player.id),
           touchSquadActivity(pA?.teamId),
@@ -813,7 +1026,9 @@ export async function POST(
         ]);
         return NextResponse.json({
           ok: true,
-          message: `Escalação automática do seu esquadrão aplicada (${count} mesa(s))!`,
+          message: `Escalação automática aplicada (${assignments.length} mesa(s))!${formatWoSuffix(
+            wo
+          )}`,
         });
       }
 
@@ -829,28 +1044,18 @@ export async function POST(
             .map((sm) => sm.playerAId)
             .filter((id): id is string => Boolean(id))
         );
-        const available = rosterB.filter((r) => !blockedByA.has(r.playerId));
-        const shuffled = [...available].sort(() => Math.random() - 0.5);
-        const count = Math.min(baseBoardCount, shuffled.length);
-        if (count === 0) {
+        const assignments = buildSmartAutoAssignments(rosterB, blockedByA);
+        if (assignments.length === 0) {
           return NextResponse.json(
-            {
-              error:
-                "Não há jogadores disponíveis no elenco (todos já foram fixados pelo adversário).",
-            },
+            { error: "Não há jogadores elegíveis disponíveis no elenco." },
             { status: 409 }
           );
         }
-        const res = await upsertSideLineup(
-          "B",
-          shuffled.slice(0, count).map((r, i) => ({
-            boardNumber: i + 1,
-            playerId: r.playerId,
-          }))
-        );
+        const res = await upsertSideLineup("B", assignments);
         if (!res.ok) {
           return NextResponse.json({ error: res.error }, { status: 400 });
         }
+        const wo = await applyAutoWalkoversForMissingTeams();
         await Promise.all([
           touchPlayerActivity(session.player.id),
           touchSquadActivity(pB?.teamId),
@@ -858,26 +1063,21 @@ export async function POST(
         ]);
         return NextResponse.json({
           ok: true,
-          message: `Escalação automática do seu esquadrão aplicada (${count} mesa(s))!`,
+          message: `Escalação automática aplicada (${assignments.length} mesa(s))!${formatWoSuffix(
+            wo
+          )}`,
         });
       }
 
-      const listA = [...rosterA].sort(() => Math.random() - 0.5);
-      const countA = Math.min(baseBoardCount, listA.length);
-      const chosenA = listA.slice(0, countA);
-      const chosenASet = new Set(chosenA.map((r) => r.playerId));
+      const assignmentsA = buildSmartAutoAssignments(rosterA, new Set());
+      const chosenASet = new Set(assignmentsA.map((a) => a.playerId));
+      const assignmentsB = buildSmartAutoAssignments(rosterB, chosenASet);
 
-      const listB = rosterB
-        .filter((r) => !chosenASet.has(r.playerId))
-        .sort(() => Math.random() - 0.5);
-      const countB = Math.min(baseBoardCount, listB.length);
-      const chosenB = listB.slice(0, countB);
-
-      if (countA === 0 || countB === 0) {
+      if (assignmentsA.length === 0 || assignmentsB.length === 0) {
         return NextResponse.json(
           {
             error:
-              "Ambos os esquadrões precisam ter jogadores distintos disponíveis para o sorteio.",
+              "Ambos os esquadrões precisam ter jogadores elegíveis disponíveis para o sorteio.",
           },
           { status: 400 }
         );
@@ -893,33 +1093,23 @@ export async function POST(
         }
       }
 
-      const resA = await upsertSideLineup(
-        "A",
-        chosenA.map((r, i) => ({
-          boardNumber: i + 1,
-          playerId: r.playerId,
-        }))
-      );
+      const resA = await upsertSideLineup("A", assignmentsA);
       if (!resA.ok) {
         return NextResponse.json({ error: resA.error }, { status: 400 });
       }
 
-      const resB = await upsertSideLineup(
-        "B",
-        chosenB.map((r, i) => ({
-          boardNumber: i + 1,
-          playerId: r.playerId,
-        })),
-        chosenASet
-      );
+      const resB = await upsertSideLineup("B", assignmentsB, chosenASet);
       if (!resB.ok) {
         return NextResponse.json({ error: resB.error }, { status: 400 });
       }
 
+      const wo = await applyAutoWalkoversForMissingTeams();
       await touchTournamentActivity(tournament.id, tournament.leagueId);
       return NextResponse.json({
         ok: true,
-        message: "Escalação automática aplicada para ambos os esquadrões!",
+        message: `Escalação automática aplicada para ambos os esquadrões!${formatWoSuffix(
+          wo
+        )}`,
       });
     }
 
@@ -963,10 +1153,13 @@ export async function POST(
       return NextResponse.json({ error: resB.error }, { status: 400 });
     }
 
+    const wo = await applyAutoWalkoversForMissingTeams();
     await touchTournamentActivity(tournament.id, tournament.leagueId);
     return NextResponse.json({
       ok: true,
-      message: `Escalação confirmada (${d.boards.length} mesa(s))!`,
+      message: `Escalação confirmada (${d.boards.length} mesa(s))!${formatWoSuffix(
+        wo
+      )}`,
     });
   } catch (err) {
     console.error("Erro em POST submatches:", err);

@@ -21,6 +21,13 @@ interface BoardInfo {
   summary: string;
 }
 
+interface RosterMemberItem {
+  playerId: string;
+  displayNick: string;
+  totalFixedShowSixCount?: number;
+  eligibleBoardNumbers?: number[];
+}
+
 interface SubMatchRow {
   id: string;
   boardNumber: number;
@@ -75,8 +82,8 @@ interface SubMatchResponse {
   isAdmin: boolean;
   myPlayerId: string | null;
   boards: BoardInfo[];
-  rosterA: Array<{ playerId: string; displayNick: string }>;
-  rosterB: Array<{ playerId: string; displayNick: string }>;
+  rosterA: RosterMemberItem[];
+  rosterB: RosterMemberItem[];
   showSixByBoardPlayer: Record<string, TeamCardSlot[]>;
   subMatches: SubMatchRow[];
 }
@@ -281,22 +288,17 @@ export function SquadSubMatchPanel({
       sm.status !== "COMPLETED" &&
       sm.status !== "BYE";
 
-    const myHasShowSix = isPlayerA
-      ? sm.hasShowSixA
-      : isPlayerB
-      ? sm.hasShowSixB
-      : false;
-
+    // No modo FIXED_TOURNAMENT, depois que o torneio iniciou nunca mais pode cadastrar time;
+    // apenas no modo PER_ROUND (antes da revelação dupla) o jogador seleciona/monta o time na mesa.
     const canSelectShowSix = Boolean(
       data.requireShowSix &&
+        data.showSixLockPolicy === "PER_ROUND" &&
         tournamentStatus === "IN_PROGRESS" &&
         (isPlayerA || isPlayerB) &&
         sm.status === "SCHEDULED" &&
         sm.reportedScoreAByA === null &&
         sm.reportedScoreAByB === null &&
-        (data.showSixLockPolicy === "PER_ROUND"
-          ? !sm.teamsRevealedAt
-          : !myHasShowSix)
+        !sm.teamsRevealedAt
     );
 
     const keyA = sm.playerAId ? `${sm.boardNumber}:${sm.playerAId}` : null;
@@ -363,6 +365,9 @@ export function SquadSubMatchPanel({
   if (!data) return null;
 
   const isInProgress = tournamentStatus === "IN_PROGRESS";
+  const isFixedShowSixRequired =
+    data.requireShowSix && data.showSixLockPolicy === "FIXED_TOURNAMENT";
+
   const allowRegularA =
     isInProgress &&
     (showAdminControls
@@ -391,6 +396,8 @@ export function SquadSubMatchPanel({
     : [];
 
   const editorRoster = editingSide === "A" ? data.rosterA : data.rosterB;
+  const editorRosterById = new Map(editorRoster.map((r) => [r.playerId, r]));
+
   const editorUsedInOtherBoards = new Set(
     editingTiebreakerOnly
       ? editingSide === "A"
@@ -405,6 +412,23 @@ export function SquadSubMatchPanel({
       ? (data.lockedByOtherSideForB ?? [])
       : []
   );
+
+  // Jogadores do elenco sem nenhum Show 6 fixo (geram W.O. automático se escalados)
+  const rosterZeroTeamPlayers = isFixedShowSixRequired
+    ? editorRoster.filter((r) => (r.totalFixedShowSixCount ?? 0) === 0)
+    : [];
+
+  const selectedZeroTeamWarnings = isFixedShowSixRequired
+    ? Object.entries(sideDraft)
+        .map(([bn, pid]) => {
+          const pl = pid ? editorRosterById.get(pid) : null;
+          if (!pl || (pl.totalFixedShowSixCount ?? 0) > 0) return null;
+          return { boardNumber: Number(bn), displayNick: pl.displayNick };
+        })
+        .filter(
+          (x): x is { boardNumber: number; displayNick: string } => Boolean(x)
+        )
+    : [];
 
   return (
     <div className="mt-2.5 border-t border-zinc-800/90 pt-3 space-y-2.5">
@@ -512,6 +536,8 @@ export function SquadSubMatchPanel({
               <p className="text-[10px] text-zinc-400">
                 {editingTiebreakerOnly
                   ? "Apenas jogadores que ainda não atuaram neste confronto podem ser escalados."
+                  : isFixedShowSixRequired
+                  ? "Jogadores com Show 6 só podem ser escalados em mesas do meta que cadastraram. Jogadores sem nenhum Show 6 geram W.O. automático se escalados."
                   : "Você define apenas o seu lado; jogadores já escalados pelo adversário ficam fixados para o outro lado."}
               </p>
             </div>
@@ -537,6 +563,17 @@ export function SquadSubMatchPanel({
             </div>
           </div>
 
+          {/* ALERTA FIXO SE HOUVER JOGADORES NO ELENCO SEM NENHUM SHOW 6 */}
+          {rosterZeroTeamPlayers.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+              <strong>⚠ Atenção (Show 6 Fixo):</strong>{" "}
+              {rosterZeroTeamPlayers.map((p) => p.displayNick).join(", ")} não
+              cadastrou nenhum Show 6 antes do início do torneio e não poderá
+              mais registrar time — se for escalado em alguma mesa, sofrerá{" "}
+              <strong>W.O. automático</strong>.
+            </div>
+          )}
+
           <div className="space-y-2">
             {editorBoards.map((b) => {
               const sm = subMatchByBoard.get(b.boardNumber);
@@ -545,11 +582,21 @@ export function SquadSubMatchPanel({
                   ? (sm?.playerBNick ?? "A definir")
                   : (sm?.playerANick ?? "A definir");
               const chosenId = sideDraft[b.boardNumber] ?? "";
+              const chosenPl = chosenId ? editorRosterById.get(chosenId) : null;
+              const chosenIsAutoWo = Boolean(
+                isFixedShowSixRequired &&
+                  chosenPl &&
+                  (chosenPl.totalFixedShowSixCount ?? 0) === 0
+              );
 
               return (
                 <div
                   key={b.boardNumber}
-                  className="grid grid-cols-1 sm:grid-cols-[1.2fr_1fr_auto_0.9fr] items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-2.5 py-2 text-xs"
+                  className={`grid grid-cols-1 sm:grid-cols-[1.2fr_1fr_auto_0.9fr] items-center gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+                    chosenIsAutoWo
+                      ? "border-amber-500/50 bg-amber-500/[0.08]"
+                      : "border-zinc-800 bg-zinc-900/60"
+                  }`}
                 >
                   <span className="font-semibold text-sky-200 truncate">
                     M{b.boardNumber} · {b.summary}
@@ -563,7 +610,11 @@ export function SquadSubMatchPanel({
                         [b.boardNumber]: e.target.value,
                       }))
                     }
-                    className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                    className={`rounded-md border bg-zinc-950 px-2 py-1 text-xs text-zinc-100 focus:outline-none ${
+                      chosenIsAutoWo
+                        ? "border-amber-400 focus:border-amber-400"
+                        : "border-zinc-700 focus:border-emerald-500"
+                    }`}
                   >
                     <option value="">Selecionar titular...</option>
                     {editorRoster.map((pl) => {
@@ -578,10 +629,23 @@ export function SquadSubMatchPanel({
                         ([bn, pid]) =>
                           Number(bn) !== b.boardNumber && pid === pl.playerId
                       );
+
+                      const totalFixed = pl.totalFixedShowSixCount ?? 0;
+                      const eligibleBoards = pl.eligibleBoardNumbers ?? [];
+                      const wrongMetaForBoard = Boolean(
+                        isFixedShowSixRequired &&
+                          totalFixed > 0 &&
+                          !eligibleBoards.includes(b.boardNumber)
+                      );
+                      const zeroFixedTeam = Boolean(
+                        isFixedShowSixRequired && totalFixed === 0
+                      );
+
                       const disabled =
                         lockedByOpponent ||
                         alreadyUsedInPrevBoard ||
-                        pickedInAnotherSlot;
+                        pickedInAnotherSlot ||
+                        wrongMetaForBoard;
 
                       return (
                         <option
@@ -596,6 +660,10 @@ export function SquadSubMatchPanel({
                             ? " (já jogou)"
                             : pickedInAnotherSlot
                             ? " (outra mesa)"
+                            : wrongMetaForBoard
+                            ? " (sem time para este meta)"
+                            : zeroFixedTeam
+                            ? " (⚠ sem Show 6 — W.O. automático)"
                             : ""}
                         </option>
                       );
@@ -613,6 +681,18 @@ export function SquadSubMatchPanel({
               );
             })}
           </div>
+
+          {/* ALERTA EXTRA QUANDO UM JOGADOR SEM SHOW 6 ESTÁ SELECIONADO NO DRAFT */}
+          {selectedZeroTeamWarnings.length > 0 && (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
+              <strong>⚠ W.O. Automático ao confirmar:</strong>{" "}
+              {selectedZeroTeamWarnings
+                .map((w) => `Mesa ${w.boardNumber} (${w.displayNick})`)
+                .join(", ")}{" "}
+              não possui Show 6 registrado e perderá por W.O. assim que ambos os
+              lados estiverem escalados.
+            </div>
+          )}
 
           <div className="flex justify-end">
             <button
@@ -648,9 +728,12 @@ export function SquadSubMatchPanel({
             sm && (myIsA ? sm.revealReadyA : sm.revealReadyB)
           );
 
+          const isPerRound =
+            data.requireShowSix && data.showSixLockPolicy === "PER_ROUND";
+
           const needsMyShowSix = Boolean(
             sm &&
-              data.requireShowSix &&
+              isPerRound &&
               isMyBoard &&
               sm.status === "SCHEDULED" &&
               !myHasTeam
@@ -658,8 +741,7 @@ export function SquadSubMatchPanel({
 
           const needsMyReveal = Boolean(
             sm &&
-              data.requireShowSix &&
-              data.showSixLockPolicy === "PER_ROUND" &&
+              isPerRound &&
               isMyBoard &&
               sm.status === "SCHEDULED" &&
               myHasTeam &&
@@ -671,6 +753,8 @@ export function SquadSubMatchPanel({
 
           const scoreLabel = !sm
             ? "—"
+            : sm.resolution === "VOIDED"
+            ? "—–—"
             : sm.resolution === "WALKOVER"
             ? sm.winnerPlayerId === sm.playerAId
               ? "W.O.–—"

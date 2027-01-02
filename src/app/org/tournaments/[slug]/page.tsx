@@ -32,6 +32,7 @@ import { OrgContextButton } from "@/components/OrgContextButton";
 import type { BestAwardBadge } from "@/lib/awards-constants";
 
 type OrgTab = "control" | "participants" | "settings";
+type TimeUnit = "MINUTES" | "HOURS" | "DAYS";
 
 interface StageDetail {
   id: string;
@@ -48,6 +49,15 @@ interface StageDetail {
   durationMinutes: number;
   releaseAllRoundsAtOnce: boolean;
   matchCount: number;
+}
+
+interface OpenRoundItem {
+  stageId: string;
+  stageOrder: number;
+  stageName: string;
+  roundNumber: number;
+  openMatchesCount: number;
+  deadlineAt: string | null;
 }
 
 interface RosterPlayerSquadTag {
@@ -73,6 +83,7 @@ interface TournamentDetailData {
     isHybridFormat: boolean;
     allowMegas: boolean;
     allowMultiSquadPlayer?: boolean;
+    teamMatchSize?: number | null;
     cupRulesSummary: string | null;
     requireShowSix: boolean;
     showSixVisibility: "OPPONENT_ONLY" | "PUBLIC";
@@ -93,8 +104,10 @@ interface TournamentDetailData {
     order: number;
     name: string;
     format: string;
+    durationMinutes?: number;
     currentRound: number;
   } | null;
+  openRounds?: OpenRoundItem[];
   stages: StageDetail[];
   boardConfigs: Array<{
     boardNumber: number;
@@ -114,10 +127,13 @@ interface TournamentDetailData {
     disqualified: boolean;
     bestAward: BestAwardBadge | null;
     rosterCount?: number;
+    readyRosterCount?: number;
+    missingRosterCount?: number;
     roster?: Array<{
       playerId: string;
       displayNick: string;
       countryCode: string | null;
+      hasShowSix?: boolean;
     }>;
   }>;
   missingShowSixCount?: number;
@@ -130,6 +146,9 @@ interface TournamentDetailData {
     displayNick: string;
     countryCode: string | null;
     hasAccount: boolean;
+    hasShowSix?: boolean;
+    showSixCount?: number;
+    requiredShowSixCount?: number;
     bestAward: BestAwardBadge | null;
     participantId: string;
     teams?: RosterPlayerSquadTag[];
@@ -168,6 +187,34 @@ function toIsoOrNull(localStr: string): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+function splitMinutesToUnit(totalMinutes: number): {
+  value: number;
+  unit: TimeUnit;
+} {
+  if (totalMinutes >= 1440 && totalMinutes % 1440 === 0) {
+    return { value: totalMinutes / 1440, unit: "DAYS" };
+  }
+  if (totalMinutes >= 60 && totalMinutes % 60 === 0) {
+    return { value: totalMinutes / 60, unit: "HOURS" };
+  }
+  return { value: Math.max(5, totalMinutes), unit: "MINUTES" };
+}
+
+function unitToMinutes(value: number, unit: TimeUnit): number {
+  const safe = Math.max(1, Math.floor(value || 1));
+  if (unit === "DAYS") return safe * 1440;
+  if (unit === "HOURS") return safe * 60;
+  return Math.max(5, safe);
+}
+
+function shiftLocalDateTime(localStr: string, addHours: number): string {
+  const base = localStr ? new Date(localStr) : new Date();
+  const ref = Number.isNaN(base.getTime()) ? new Date() : base;
+  return toLocalDateTimeInput(
+    new Date(ref.getTime() + addHours * 60 * 60 * 1000).toISOString()
+  );
+}
+
 function OrgTournamentManageContent() {
   const params = useParams<{ slug: string }>();
   const router = useRouter();
@@ -186,7 +233,6 @@ function OrgTournamentManageContent() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  // Participantes e filtros
   const [manualNicks, setManualNicks] = useState("");
   const [dqTarget, setDqTarget] = useState<{
     id: string;
@@ -231,6 +277,14 @@ function OrgTournamentManageContent() {
   const [editRegClosesAt, setEditRegClosesAt] = useState("");
   const [editLeagueId, setEditLeagueId] = useState("");
 
+  // Prazos de rodadas em andamento + duração da fase ativa
+  const [roundDeadlineDrafts, setRoundDeadlineDrafts] = useState<
+    Record<string, string>
+  >({});
+  const [activeDurationValue, setActiveDurationValue] = useState(24);
+  const [activeDurationUnit, setActiveDurationUnit] =
+    useState<TimeUnit>("HOURS");
+
   // Edição de fase futura
   const [editingStageId, setEditingStageId] = useState<string | null>(null);
   const [stageDraft, setStageDraft] = useState<{
@@ -249,28 +303,40 @@ function OrgTournamentManageContent() {
 
   const clearToast = useCallback(() => setToast(null), []);
 
-  const syncSettingsFromTournament = useCallback(
-    (t: TournamentDetailData["tournament"]) => {
-      setEditName(t.name);
-      setEditBestOf(t.bestOf);
-      setEditRegMode(t.registrationMode);
-      setEditSeeding(t.seedingMode);
-      setEditMaxParticipants(t.maxParticipants ? String(t.maxParticipants) : "");
-      setEditRequireShowSix(t.requireShowSix);
-      setEditVisibility(t.showSixVisibility);
-      setEditLockPolicy(t.showSixLockPolicy);
-      setEditAllowMultiSquad(Boolean(t.allowMultiSquadPlayer));
-      setEditAutoAdvance(t.autoAdvanceRound || t.autoAdvancePhase);
-      setEditChatEnabled(t.chatEnabled);
-      setEditStartMode(t.startMode);
-      setEditStartsAt(toLocalDateTimeInput(t.startsAt));
-      setEditEndsAt(toLocalDateTimeInput(t.endsAt));
-      setEditRegOpensAt(toLocalDateTimeInput(t.registrationOpensAt));
-      setEditRegClosesAt(toLocalDateTimeInput(t.registrationClosesAt));
-      setEditLeagueId(t.leagueId ?? "");
-    },
-    []
-  );
+  const syncSettingsFromData = useCallback((json: TournamentDetailData) => {
+    const t = json.tournament;
+    setEditName(t.name);
+    setEditBestOf(t.bestOf);
+    setEditRegMode(t.registrationMode);
+    setEditSeeding(t.seedingMode);
+    setEditMaxParticipants(t.maxParticipants ? String(t.maxParticipants) : "");
+    setEditRequireShowSix(t.requireShowSix);
+    setEditVisibility(t.showSixVisibility);
+    setEditLockPolicy(t.showSixLockPolicy);
+    setEditAllowMultiSquad(Boolean(t.allowMultiSquadPlayer));
+    setEditAutoAdvance(t.autoAdvanceRound || t.autoAdvancePhase);
+    setEditChatEnabled(t.chatEnabled);
+    setEditStartMode(t.startMode);
+    setEditStartsAt(toLocalDateTimeInput(t.startsAt));
+    setEditEndsAt(toLocalDateTimeInput(t.endsAt));
+    setEditRegOpensAt(toLocalDateTimeInput(t.registrationOpensAt));
+    setEditRegClosesAt(toLocalDateTimeInput(t.registrationClosesAt));
+    setEditLeagueId(t.leagueId ?? "");
+
+    const drafts: Record<string, string> = {};
+    for (const r of json.openRounds ?? []) {
+      drafts[`${r.stageId}:${r.roundNumber}`] = toLocalDateTimeInput(
+        r.deadlineAt
+      );
+    }
+    setRoundDeadlineDrafts(drafts);
+
+    if (json.activeStage?.durationMinutes) {
+      const sp = splitMinutesToUnit(json.activeStage.durationMinutes);
+      setActiveDurationValue(sp.value);
+      setActiveDurationUnit(sp.unit);
+    }
+  }, []);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -285,7 +351,7 @@ function OrgTournamentManageContent() {
       if (tRes.ok) {
         const tJson: TournamentDetailData = await tRes.json();
         setData(tJson);
-        syncSettingsFromTournament(tJson.tournament);
+        syncSettingsFromData(tJson);
       } else {
         setData(null);
       }
@@ -306,7 +372,7 @@ function OrgTournamentManageContent() {
     } finally {
       setLoading(false);
     }
-  }, [slug, syncSettingsFromTournament]);
+  }, [slug, syncSettingsFromData]);
 
   useEffect(() => {
     loadAll();
@@ -328,6 +394,9 @@ function OrgTournamentManageContent() {
     const list = data?.rosterPlayers ?? [];
     const q = orgPlayerSearch.trim().toLowerCase();
     return list.filter((pl) => {
+      if (showSixFilter === "READY" && !pl.hasShowSix) return false;
+      if (showSixFilter === "MISSING" && pl.hasShowSix) return false;
+
       const teams =
         pl.teams && pl.teams.length > 0
           ? pl.teams
@@ -361,7 +430,7 @@ function OrgTournamentManageContent() {
       }
       return true;
     });
-  }, [data?.rosterPlayers, orgPlayerSearch, orgSquadFilter]);
+  }, [data?.rosterPlayers, orgPlayerSearch, orgSquadFilter, showSixFilter]);
 
   async function handleStatusChange(nextStatus: string) {
     if (
@@ -372,11 +441,14 @@ function OrgTournamentManageContent() {
     }
 
     const missing = data?.missingShowSixCount ?? 0;
+    const isTeam = data?.tournament.mode === "TEAM";
     if (
       nextStatus === "IN_PROGRESS" &&
       missing > 0 &&
       !window.confirm(
-        `Atenção: ${missing} inscrito(s) ainda NÃO cadastraram o Time Show 6 e serão removidos automaticamente antes de gerar as chaves. Deseja iniciar mesmo assim?`
+        isTeam
+          ? `Atenção: ${missing} jogador(es) dos elencos estão sem nenhum Time Show 6 cadastrado. Eles permanecerão no torneio, mas não poderão cadastrar time depois e sofrerão W.O. automático se forem escalados. Deseja iniciar agora?`
+          : `Atenção: ${missing} inscrito(s) ainda NÃO cadastraram o Time Show 6 e serão removidos automaticamente antes de gerar as chaves. Deseja iniciar mesmo assim?`
       )
     ) {
       return;
@@ -505,8 +577,6 @@ function OrgTournamentManageContent() {
     try {
       const payload: Record<string, unknown> = {
         endsAt: toIsoOrNull(editEndsAt),
-        registrationOpensAt: toIsoOrNull(editRegOpensAt),
-        registrationClosesAt: toIsoOrNull(editRegClosesAt),
         chatEnabled: editChatEnabled,
         autoAdvanceRound: data.tournament.isAtomic ? true : editAutoAdvance,
         autoAdvancePhase: data.tournament.isAtomic ? true : editAutoAdvance,
@@ -516,6 +586,8 @@ function OrgTournamentManageContent() {
         payload.name = editName;
         payload.bestOf = editBestOf;
         payload.registrationMode = editRegMode;
+        payload.registrationOpensAt = toIsoOrNull(editRegOpensAt);
+        payload.registrationClosesAt = toIsoOrNull(editRegClosesAt);
         payload.seedingMode = editSeeding;
         payload.maxParticipants = editMaxParticipants
           ? Number(editMaxParticipants)
@@ -546,6 +618,80 @@ function OrgTournamentManageContent() {
       setToast({
         type: "success",
         text: json.message ?? "Configurações salvas!",
+      });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveRoundDeadline(stageId: string, roundNumber: number) {
+    const key = `${stageId}:${roundNumber}`;
+    const iso = toIsoOrNull(roundDeadlineDrafts[key] ?? "");
+    if (!iso) {
+      setToast({
+        type: "error",
+        text: "Informe uma data e hora válidas para o prazo da rodada.",
+      });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/tournaments/${slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roundDeadlineUpdate: { stageId, roundNumber, deadlineAt: iso },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "Erro ao atualizar prazo da rodada.",
+        });
+        return;
+      }
+      setToast({
+        type: "success",
+        text: json.message ?? "Prazo da rodada atualizado!",
+      });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveActiveStageDuration() {
+    if (!data?.activeStage) return;
+    const durationMinutes = unitToMinutes(
+      activeDurationValue,
+      activeDurationUnit
+    );
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/tournaments/${slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          activeStageDurationUpdate: {
+            stageId: data.activeStage.id,
+            durationMinutes,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setToast({
+          type: "error",
+          text: json.error ?? "Erro ao atualizar duração padrão.",
+        });
+        return;
+      }
+      setToast({
+        type: "success",
+        text: json.message ?? "Duração padrão das próximas rodadas atualizada!",
       });
       await loadAll();
     } finally {
@@ -673,6 +819,8 @@ function OrgTournamentManageContent() {
   }
 
   const { tournament, stages, boardConfigs, participants, viewer } = data;
+  const rosterPlayers = data.rosterPlayers ?? [];
+  const openRounds = data.openRounds ?? [];
   const isTeamMode = tournament.mode === "TEAM";
   const isMaster = viewer.adminRole === "MASTER";
   const isPreStart =
@@ -682,23 +830,36 @@ function OrgTournamentManageContent() {
     tournament.status === "COMPLETED" || tournament.status === "CANCELLED";
 
   const tracksFixedShowSix =
-    !isTeamMode &&
     tournament.requireShowSix &&
     tournament.showSixLockPolicy === "FIXED_TOURNAMENT";
-  const readyShowSixCount = tracksFixedShowSix
+
+  const readySoloCount = !isTeamMode
     ? participants.filter((p) => p.hasShowSix).length
     : 0;
+  const readyRosterPlayersCount = isTeamMode
+    ? rosterPlayers.filter((pl) => pl.hasShowSix).length
+    : 0;
+
   const missingShowSixCount =
     data.missingShowSixCount ??
-    (tracksFixedShowSix
-      ? participants.filter((p) => !p.hasShowSix).length
-      : 0);
+    (!tracksFixedShowSix
+      ? 0
+      : isTeamMode
+      ? rosterPlayers.filter((pl) => !pl.hasShowSix).length
+      : participants.filter((p) => !p.hasShowSix).length);
+
+  // Em Esquadrões: o organizador pode iniciar a qualquer momento com >= 2 esquadrões,
+  // independentemente do status de registro dos times!
+  const canStartTournament = isTeamMode
+    ? participants.length >= 2
+    : tracksFixedShowSix
+    ? readySoloCount >= 2
+    : participants.length >= 2;
 
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100">
       <ActionToast toast={toast} onClose={clearToast} />
 
-      {/* MODAL DE CONFIRMAÇÃO DE DESQUALIFICAÇÃO */}
       {dqTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-md rounded-2xl border border-red-500/40 bg-zinc-900 p-5 space-y-4 shadow-2xl">
@@ -825,7 +986,9 @@ function OrgTournamentManageContent() {
               {
                 id: "participants" as const,
                 label: isTeamMode
-                  ? `Esquadrões & Jogadores (${participants.length})`
+                  ? tracksFixedShowSix && isPreStart && missingShowSixCount > 0
+                    ? `Esquadrões & Jogadores (${participants.length} · ${missingShowSixCount} sem time)`
+                    : `Esquadrões & Jogadores (${participants.length})`
                   : tracksFixedShowSix && isPreStart && missingShowSixCount > 0
                   ? `Participantes (${participants.length} · ${missingShowSixCount} sem time)`
                   : `Participantes (${participants.length})`,
@@ -882,12 +1045,7 @@ function OrgTournamentManageContent() {
                   {isPreStart && (
                     <button
                       type="button"
-                      disabled={
-                        busy ||
-                        (tracksFixedShowSix
-                          ? readyShowSixCount < 2
-                          : participants.length < 2)
-                      }
+                      disabled={busy || !canStartTournament}
                       onClick={() => handleStatusChange("IN_PROGRESS")}
                       className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
                     >
@@ -907,7 +1065,7 @@ function OrgTournamentManageContent() {
               </div>
             )}
 
-            {/* RESUMO DE CADASTRO DE SHOW 6 FIXO PRÉ-INÍCIO */}
+            {/* RESUMO DE SHOW 6 FIXO PRÉ-INÍCIO */}
             {isPreStart && tracksFixedShowSix && participants.length > 0 && (
               <div
                 className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
@@ -924,15 +1082,18 @@ function OrgTournamentManageContent() {
                         : "text-emerald-200"
                     }`}
                   >
-                    Status dos Times Show 6: {readyShowSixCount} de{" "}
-                    {participants.length} cadastrado(s)
+                    {isTeamMode
+                      ? `Status dos Times Show 6: ${readyRosterPlayersCount} de ${rosterPlayers.length} jogador(es) com ao menos 1 time cadastrado`
+                      : `Status dos Times Show 6: ${readySoloCount} de ${participants.length} cadastrado(s)`}
                     {missingShowSixCount > 0
-                      ? ` · ${missingShowSixCount} pendente(s)`
-                      : " — Todos prontos!"}
+                      ? ` · ${missingShowSixCount} sem nenhum time`
+                      : " — Todos liberados!"}
                   </p>
                   {missingShowSixCount > 0 && (
                     <p className="text-zinc-300">
-                      Jogadores sem Show 6 serão rejeitados automaticamente ao iniciar o torneio. Use o chat para marcar quem ainda está pendente.
+                      {isTeamMode
+                        ? "Você pode iniciar o torneio a qualquer momento (ou estender a data de início em Configurações). Jogadores sem nenhum Show 6 permanecem no elenco, não poderão cadastrar depois e sofrerão W.O. automático se escalados."
+                        : "Jogadores sem Show 6 serão rejeitados automaticamente ao iniciar o torneio. Use o chat para marcar quem ainda está pendente."}
                     </p>
                   )}
                 </div>
@@ -943,11 +1104,12 @@ function OrgTournamentManageContent() {
                       type="button"
                       onClick={() => {
                         setShowSixFilter("MISSING");
+                        if (isTeamMode) setOrgParticipantView("players");
                         setTab("participants");
                       }}
                       className="rounded-xl border border-amber-400/50 bg-zinc-950/70 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/15"
                     >
-                      Ver pendentes ({missingShowSixCount})
+                      Ver sem time ({missingShowSixCount})
                     </button>
                     {tournament.chatEnabled && (
                       <button
@@ -988,7 +1150,13 @@ function OrgTournamentManageContent() {
               />
             ) : (
               <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-8 text-center text-xs text-zinc-500">
-                As chaves e grupos aparecerão aqui assim que você iniciar o torneio (mínimo de 2 inscritos{tracksFixedShowSix ? " com Show 6 cadastrado" : ""}).
+                As chaves e grupos aparecerão aqui assim que você iniciar o torneio (mínimo de 2{" "}
+                {isTeamMode
+                  ? "esquadrões inscritos"
+                  : tracksFixedShowSix
+                  ? "inscritos com Show 6 cadastrado"
+                  : "inscritos"}
+                ).
               </div>
             )}
           </div>
@@ -1047,7 +1215,7 @@ function OrgTournamentManageContent() {
                         : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
-                    Jogadores Individuais ({(data.rosterPlayers ?? []).length})
+                    Jogadores Individuais ({rosterPlayers.length})
                   </button>
                 </div>
               </div>
@@ -1065,7 +1233,7 @@ function OrgTournamentManageContent() {
                     )
                   </h2>
 
-                  {tracksFixedShowSix && (
+                  {tracksFixedShowSix && !isTeamMode && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       {[
                         {
@@ -1074,7 +1242,7 @@ function OrgTournamentManageContent() {
                         },
                         {
                           id: "READY" as const,
-                          label: `Com Show 6 (${readyShowSixCount})`,
+                          label: `Com Show 6 (${readySoloCount})`,
                         },
                         {
                           id: "MISSING" as const,
@@ -1152,7 +1320,21 @@ function OrgTournamentManageContent() {
                               </span>
                             )}
 
-                            {tracksFixedShowSix && (
+                            {isTeamMode && tracksFixedShowSix && (
+                              <span
+                                className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                                  (p.missingRosterCount ?? 0) === 0
+                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                    : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                }`}
+                              >
+                                {(p.missingRosterCount ?? 0) === 0
+                                  ? `✔ Show 6 (${p.readyRosterCount ?? 0}/${p.rosterCount ?? 0})`
+                                  : `⚠ Show 6 (${p.readyRosterCount ?? 0}/${p.rosterCount ?? 0})`}
+                              </span>
+                            )}
+
+                            {!isTeamMode && tracksFixedShowSix && (
                               <span
                                 className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
                                   p.hasShowSix
@@ -1205,8 +1387,19 @@ function OrgTournamentManageContent() {
                               <Link
                                 key={m.playerId}
                                 href={`/players/${encodeURIComponent(m.displayNick)}`}
-                                className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/70 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-amber-400/40 hover:text-amber-200"
+                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition ${
+                                  tracksFixedShowSix
+                                    ? m.hasShowSix
+                                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:border-emerald-400"
+                                      : "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:border-amber-400"
+                                    : "border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:border-amber-400/40 hover:text-amber-200"
+                                }`}
                               >
+                                {tracksFixedShowSix && (
+                                  <span className="text-[9px]">
+                                    {m.hasShowSix ? "✔" : "⚠"}
+                                  </span>
+                                )}
                                 <span>{m.displayNick}</span>
                                 <CountryBadge countryCode={m.countryCode} />
                               </Link>
@@ -1222,11 +1415,42 @@ function OrgTournamentManageContent() {
               <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-sky-200">
-                    Jogadores Individuais ({(data.rosterPlayers ?? []).length})
+                    Jogadores Individuais ({rosterPlayers.length})
                   </h2>
-                  <span className="text-[11px] text-zinc-500">
-                    Todos os jogadores inscritos nos elencos dos esquadrões.
-                  </span>
+
+                  {tracksFixedShowSix && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        {
+                          id: "ALL" as const,
+                          label: `Todos (${rosterPlayers.length})`,
+                        },
+                        {
+                          id: "READY" as const,
+                          label: `Com Show 6 (${readyRosterPlayersCount})`,
+                        },
+                        {
+                          id: "MISSING" as const,
+                          label: `Sem Show 6 (${missingShowSixCount})`,
+                        },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setShowSixFilter(f.id)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            showSixFilter === f.id
+                              ? f.id === "MISSING"
+                                ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                                : "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                              : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-2">
@@ -1310,24 +1534,38 @@ function OrgTournamentManageContent() {
                             )}
                           </div>
 
-                          {plTeams.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {plTeams.map((tm) => (
-                                <Link
-                                  key={tm.id}
-                                  href={`/squads/${encodeURIComponent(tm.tag)}`}
-                                  title={tm.name}
-                                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
-                                    tm.disqualified
-                                      ? "border-red-500/30 bg-red-500/10 text-red-300 line-through"
-                                      : "border-zinc-800 bg-zinc-900 text-sky-200 hover:border-sky-500/50"
-                                  }`}
-                                >
-                                  {tm.tag}
-                                </Link>
-                              ))}
-                            </div>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {tracksFixedShowSix && (
+                              <span
+                                className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                                  pl.hasShowSix
+                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                    : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                }`}
+                              >
+                                {pl.hasShowSix
+                                  ? (pl.requiredShowSixCount ?? 1) > 1
+                                    ? `✔ ${pl.showSixCount ?? 1}/${pl.requiredShowSixCount}`
+                                    : "✔ Show 6"
+                                  : "⚠ Sem Show 6"}
+                              </span>
+                            )}
+
+                            {plTeams.map((tm) => (
+                              <Link
+                                key={tm.id}
+                                href={`/squads/${encodeURIComponent(tm.tag)}`}
+                                title={tm.name}
+                                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                                  tm.disqualified
+                                    ? "border-red-500/30 bg-red-500/10 text-red-300 line-through"
+                                    : "border-zinc-800 bg-zinc-900 text-sky-200 hover:border-sky-500/50"
+                                }`}
+                              >
+                                {tm.tag}
+                              </Link>
+                            ))}
+                          </div>
                         </div>
                       );
                     })}
@@ -1338,180 +1576,386 @@ function OrgTournamentManageContent() {
           </div>
         )}
 
-        {/* ABA 3: CONFIGURAÇÕES UNIFICADAS (REGRAS + FASES FUTURAS + LIGA + ADMINS) */}
+        {/* ABA 3: CONFIGURAÇÕES UNIFICADAS */}
         {tab === "settings" && (
           <div className="space-y-6">
+            {/* A. PRAZOS DO TORNEIO E RODADAS EM ANDAMENTO (APARECE QUANDO IN_PROGRESS) */}
+            {isInProgress && (
+              <section className="rounded-2xl border border-amber-500/35 bg-zinc-900/70 p-5 space-y-4">
+                <div>
+                  <h2 className="text-sm font-bold text-amber-200">
+                    ⏱ Prazos do Torneio e Rodadas em Andamento
+                  </h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Estenda ou ajuste o prazo de qualquer rodada em aberto em caso de imprevisto, ou altere a duração padrão das próximas rodadas da fase atual.
+                  </p>
+                </div>
+
+                {openRounds.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 p-3 text-xs text-zinc-500">
+                    Nenhuma rodada com partidas em aberto no momento.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {openRounds.map((r) => {
+                      const key = `${r.stageId}:${r.roundNumber}`;
+                      const draftVal = roundDeadlineDrafts[key] ?? "";
+
+                      return (
+                        <div
+                          key={key}
+                          className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="text-xs font-bold text-zinc-100">
+                              Fase {r.stageOrder} ({r.stageName}) · Rodada{" "}
+                              {r.roundNumber}
+                            </p>
+                            <p className="text-[11px] text-zinc-400">
+                              {r.openMatchesCount} partida(s) em aberto
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="datetime-local"
+                              value={draftVal}
+                              onChange={(e) =>
+                                setRoundDeadlineDrafts((prev) => ({
+                                  ...prev,
+                                  [key]: e.target.value,
+                                }))
+                              }
+                              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 [color-scheme:dark]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRoundDeadlineDrafts((prev) => ({
+                                  ...prev,
+                                  [key]: shiftLocalDateTime(prev[key] ?? "", 2),
+                                }))
+                              }
+                              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-300 hover:border-amber-400 hover:text-amber-200"
+                            >
+                              +2h
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRoundDeadlineDrafts((prev) => ({
+                                  ...prev,
+                                  [key]: shiftLocalDateTime(
+                                    prev[key] ?? "",
+                                    24
+                                  ),
+                                }))
+                              }
+                              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-300 hover:border-amber-400 hover:text-amber-200"
+                            >
+                              +24h
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || !draftVal}
+                              onClick={() =>
+                                handleSaveRoundDeadline(
+                                  r.stageId,
+                                  r.roundNumber
+                                )
+                              }
+                              className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
+                            >
+                              Salvar Prazo
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {data.activeStage && (
+                  <div className="border-t border-zinc-800/80 pt-3.5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-zinc-200">
+                        Duração padrão das próximas rodadas — Fase{" "}
+                        {data.activeStage.order} ({data.activeStage.name})
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        Define o tempo automático aplicado quando a próxima rodada desta fase for gerada.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={activeDurationValue}
+                        onChange={(e) =>
+                          setActiveDurationValue(
+                            Math.max(1, Number(e.target.value))
+                          )
+                        }
+                        className="w-20 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
+                      />
+                      <select
+                        value={activeDurationUnit}
+                        onChange={(e) =>
+                          setActiveDurationUnit(e.target.value as TimeUnit)
+                        }
+                        className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
+                      >
+                        <option value="MINUTES">Minutos</option>
+                        <option value="HOURS">Horas</option>
+                        <option value="DAYS">Dias</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={handleSaveActiveStageDuration}
+                        className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                      >
+                        Aplicar Duração
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* B. REGRAS GERAIS, AUTOMAÇÃO E PRAZO FINAL */}
             <form
               onSubmit={handleSaveSettings}
               className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4"
             >
               <div>
                 <h2 className="text-sm font-bold text-amber-200">
-                  Regras, Prazos e Automação
+                  {isPreStart
+                    ? "Regras, Inscrições, Prazos e Automação"
+                    : "Prazo Final, Automação e Chat"}
                 </h2>
                 <p className="text-[11px] text-zinc-400">
                   {isPreStart
-                    ? "Antes de iniciar, você pode ajustar praticamente todas as regras abaixo."
-                    : "Torneio já iniciado: campos com 🔒 ficam travados para preservar a justiça competitiva."}
+                    ? "Antes de iniciar, você pode ajustar regras, agendamento de inscrições e estender a data de início."
+                    : "Regras estruturais e agendamento de inscrições ficam ocultos e travados após o início do torneio."}
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Nome do Torneio {!isPreStart && "🔒"}
-                  </label>
-                  <input
-                    type="text"
-                    disabled={!isPreStart || isEnded}
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
-                  />
-                </div>
+              {isPreStart && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Nome do Torneio
+                      </label>
+                      <input
+                        type="text"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Formato da Série {!isPreStart && "🔒"}
-                  </label>
-                  <select
-                    disabled={!isPreStart || isEnded}
-                    value={editBestOf}
-                    onChange={(e) => setEditBestOf(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
-                  >
-                    {BEST_OF_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Formato da Série
+                      </label>
+                      <select
+                        value={editBestOf}
+                        onChange={(e) => setEditBestOf(Number(e.target.value))}
+                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                      >
+                        {BEST_OF_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Inscrição {!isPreStart && "🔒"}
-                  </label>
-                  <select
-                    disabled={!isPreStart || isEnded || tournament.isAtomic}
-                    value={editRegMode}
-                    onChange={(e) =>
-                      setEditRegMode(
-                        e.target.value as "OPEN_SIGNUP" | "MANUAL_ONLY"
-                      )
-                    }
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
-                  >
-                    <option value="OPEN_SIGNUP">Aberta (com conta)</option>
-                    <option value="MANUAL_ONLY">Manual pelo Admin</option>
-                  </select>
-                </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Inscrição
+                      </label>
+                      <select
+                        disabled={tournament.isAtomic}
+                        value={editRegMode}
+                        onChange={(e) =>
+                          setEditRegMode(
+                            e.target.value as "OPEN_SIGNUP" | "MANUAL_ONLY"
+                          )
+                        }
+                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
+                      >
+                        <option value="OPEN_SIGNUP">Aberta (com conta)</option>
+                        <option value="MANUAL_ONLY">Manual pelo Admin</option>
+                      </select>
+                    </div>
 
-                <div>
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Distribuição
+                      </label>
+                      <select
+                        value={editSeeding}
+                        onChange={(e) =>
+                          setEditSeeding(
+                            e.target.value as
+                              | "RANDOM"
+                              | "MANUAL"
+                              | "LEAGUE_RANK"
+                          )
+                        }
+                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                      >
+                        <option value="RANDOM">Sorteio Automático</option>
+                        {tournament.leagueId && (
+                          <option value="LEAGUE_RANK">Ranking da Liga</option>
+                        )}
+                        <option value="MANUAL">Seed Manual</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Limite de Vagas
+                      </label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={512}
+                        value={editMaxParticipants}
+                        onChange={(e) => setEditMaxParticipants(e.target.value)}
+                        placeholder="Sem limite"
+                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {/* AGENDA DE INSCRIÇÕES E INÍCIO (EXCLUSIVO PRÉ-INÍCIO + EXTENSÃO RÁPIDA DE INÍCIO) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-800/80">
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Abertura Inscrições
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={editRegOpensAt}
+                        onChange={(e) => setEditRegOpensAt(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Fechamento Inscrições
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={editRegClosesAt}
+                        onChange={(e) => setEditRegClosesAt(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Data/Hora de Início (estendível antes de iniciar)
+                      </label>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <input
+                          type="datetime-local"
+                          value={editStartsAt}
+                          onChange={(e) => setEditStartsAt(e.target.value)}
+                          className="flex-1 min-w-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditStartsAt((prev) =>
+                              shiftLocalDateTime(prev, 2)
+                            )
+                          }
+                          className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-300 hover:border-amber-400 hover:text-amber-200"
+                        >
+                          +2h
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditStartsAt((prev) =>
+                              shiftLocalDateTime(prev, 24)
+                            )
+                          }
+                          className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-300 hover:border-amber-400 hover:text-amber-200"
+                        >
+                          +24h
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400">
+                        Prazo Final (estendível)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={editEndsAt}
+                        onChange={(e) => setEditEndsAt(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark]"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {!isPreStart && (
+                <div className="max-w-sm">
                   <label className="block text-xs text-zinc-400">
-                    Distribuição {!isPreStart && "🔒"}
+                    Prazo Final do Torneio (estendível)
                   </label>
-                  <select
-                    disabled={!isPreStart || isEnded}
-                    value={editSeeding}
-                    onChange={(e) =>
-                      setEditSeeding(
-                        e.target.value as "RANDOM" | "MANUAL" | "LEAGUE_RANK"
-                      )
-                    }
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
-                  >
-                    <option value="RANDOM">Sorteio Automático</option>
-                    {tournament.leagueId && (
-                      <option value="LEAGUE_RANK">Ranking da Liga</option>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      type="datetime-local"
+                      disabled={isEnded}
+                      value={editEndsAt}
+                      onChange={(e) => setEditEndsAt(e.target.value)}
+                      className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
+                    />
+                    {!isEnded && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditEndsAt((prev) => shiftLocalDateTime(prev, 24))
+                        }
+                        className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:border-amber-400 hover:text-amber-200"
+                      >
+                        +24h
+                      </button>
                     )}
-                    <option value="MANUAL">Seed Manual</option>
-                  </select>
+                  </div>
                 </div>
-
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Limite de Vagas {!isPreStart && "🔒"}
-                  </label>
-                  <input
-                    type="number"
-                    min={2}
-                    max={512}
-                    disabled={!isPreStart || isEnded}
-                    value={editMaxParticipants}
-                    onChange={(e) => setEditMaxParticipants(e.target.value)}
-                    placeholder="Sem limite"
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-zinc-800/80">
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Abertura Inscrições
-                  </label>
-                  <input
-                    type="datetime-local"
-                    disabled={isEnded}
-                    value={editRegOpensAt}
-                    onChange={(e) => setEditRegOpensAt(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Fechamento Inscrições
-                  </label>
-                  <input
-                    type="datetime-local"
-                    disabled={isEnded}
-                    value={editRegClosesAt}
-                    onChange={(e) => setEditRegClosesAt(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Início {!isPreStart && "🔒"}
-                  </label>
-                  <input
-                    type="datetime-local"
-                    disabled={!isPreStart || isEnded}
-                    value={editStartsAt}
-                    onChange={(e) => setEditStartsAt(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400">
-                    Prazo Final (estendível)
-                  </label>
-                  <input
-                    type="datetime-local"
-                    disabled={isEnded}
-                    value={editEndsAt}
-                    onChange={(e) => setEditEndsAt(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark] disabled:opacity-50"
-                  />
-                </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-800/80">
-                <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs">
-                  <input
-                    type="checkbox"
-                    disabled={!isPreStart || isEnded}
-                    checked={editRequireShowSix}
-                    onChange={(e) => setEditRequireShowSix(e.target.checked)}
-                    className="h-4 w-4 accent-emerald-500"
-                  />
-                  <span>Exigir cadastro de Show 6 {!isPreStart && "🔒"}</span>
-                </label>
+                {isPreStart && (
+                  <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={editRequireShowSix}
+                      onChange={(e) => setEditRequireShowSix(e.target.checked)}
+                      className="h-4 w-4 accent-emerald-500"
+                    />
+                    <span>Exigir cadastro de Show 6</span>
+                  </label>
+                )}
 
-                <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs">
+                <label
+                  className={`flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs ${
+                    !isPreStart ? "sm:col-span-2" : ""
+                  }`}
+                >
                   <input
                     type="checkbox"
                     disabled={isEnded || tournament.isAtomic}
@@ -1525,17 +1969,16 @@ function OrgTournamentManageContent() {
                   </span>
                 </label>
 
-                {isTeamMode && (
+                {isPreStart && isTeamMode && (
                   <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs sm:col-span-2">
                     <input
                       type="checkbox"
-                      disabled={!isPreStart || isEnded}
                       checked={editAllowMultiSquad}
                       onChange={(e) => setEditAllowMultiSquad(e.target.checked)}
                       className="mt-0.5 h-4 w-4 accent-amber-400"
                     />
                     <span className="leading-snug">
-                      Permitir jogador em mais de um esquadrão {!isPreStart && "🔒"}
+                      Permitir jogador em mais de um esquadrão
                       <span className="block text-[11px] text-zinc-500">
                         Em confrontos entre dois esquadrões com o mesmo jogador, quem escalar primeiro fixa o jogador para o seu lado.
                       </span>
@@ -1573,21 +2016,20 @@ function OrgTournamentManageContent() {
                 </div>
               </div>
 
-              {editRequireShowSix && (
+              {isPreStart && editRequireShowSix && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs text-zinc-400">
-                      Visibilidade do Show 6 {!isPreStart && "🔒"}
+                      Visibilidade do Show 6
                     </label>
                     <select
-                      disabled={!isPreStart || isEnded}
                       value={editVisibility}
                       onChange={(e) =>
                         setEditVisibility(
                           e.target.value as "OPPONENT_ONLY" | "PUBLIC"
                         )
                       }
-                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs disabled:opacity-50"
+                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
                     >
                       <option value="OPPONENT_ONLY">
                         Apenas adversário da rodada
@@ -1597,17 +2039,16 @@ function OrgTournamentManageContent() {
                   </div>
                   <div>
                     <label className="block text-xs text-zinc-400">
-                      Troca de Time {!isPreStart && "🔒"}
+                      Troca de Time
                     </label>
                     <select
-                      disabled={!isPreStart || isEnded}
                       value={editLockPolicy}
                       onChange={(e) =>
                         setEditLockPolicy(
                           e.target.value as "FIXED_TOURNAMENT" | "PER_ROUND"
                         )
                       }
-                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs disabled:opacity-50"
+                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
                     >
                       <option value="FIXED_TOURNAMENT">
                         Fixo no torneio inteiro
@@ -1633,7 +2074,7 @@ function OrgTournamentManageContent() {
               )}
             </form>
 
-            {/* ESTRUTURA DE FASES */}
+            {/* C. ESTRUTURA DE FASES */}
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
               <div>
                 <h2 className="text-sm font-bold text-amber-200">
@@ -1753,7 +2194,9 @@ function OrgTournamentManageContent() {
                                   Rodadas Suíço
                                 </label>
                                 <select
-                                  value={stageDraft.autoRounds ? "AUTO" : "MANUAL"}
+                                  value={
+                                    stageDraft.autoRounds ? "AUTO" : "MANUAL"
+                                  }
                                   onChange={(e) =>
                                     setStageDraft({
                                       ...stageDraft,
@@ -1855,7 +2298,7 @@ function OrgTournamentManageContent() {
               </div>
             </section>
 
-            {/* VÍNCULO COM LIGA */}
+            {/* D. VÍNCULO COM LIGA */}
             {isMaster && (
               <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
                 <h2 className="text-sm font-bold text-amber-200">
@@ -1886,7 +2329,7 @@ function OrgTournamentManageContent() {
               </section>
             )}
 
-            {/* EQUIPE DE ADMINISTRADORES */}
+            {/* E. EQUIPE DE ADMINISTRADORES */}
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>

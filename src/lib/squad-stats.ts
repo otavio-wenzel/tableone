@@ -57,11 +57,6 @@ interface TeamMetaInput {
   name: string;
 }
 
-/**
- * Calcula o ranking individual de jogadores em um torneio de Esquadrões,
- * separando vitórias em mesas (confrontos individuais) e vitórias em batalhas (placares somados).
- * Quando um jogador participa por mais de um esquadrão no torneio, todas as tags aparecem em `teams`.
- */
 export function computeSquadIndividualRanking(params: {
   participants: readonly ParticipantTeamInput[];
   rosters: readonly RosterInput[];
@@ -124,7 +119,6 @@ export function computeSquadIndividualRanking(params: {
     return row;
   };
 
-  // Garante que todos os inscritos no elenco apareçam na tabela (mesmo reservas com 0 jogos)
   for (const r of rosters) {
     ensurePlayer(r.playerId);
   }
@@ -135,11 +129,15 @@ export function computeSquadIndividualRanking(params: {
       continue;
     }
 
+    const isWalkover = sm.resolution === "WALKOVER" || sm.resolution === "TIMEOUT_WO";
+    const safeScoreA = isWalkover ? 0 : Math.max(0, sm.scoreA);
+    const safeScoreB = isWalkover ? 0 : Math.max(0, sm.scoreB);
+
     if (sm.playerAId) {
       const stA = ensurePlayer(sm.playerAId);
       stA.matchesPlayed += 1;
-      stA.battleWins += sm.scoreA;
-      stA.battleLosses += sm.scoreB;
+      stA.battleWins += safeScoreA;
+      stA.battleLosses += safeScoreB;
       if (sm.winnerPlayerId === sm.playerAId) {
         stA.matchWins += 1;
       } else if (sm.winnerPlayerId) {
@@ -150,8 +148,8 @@ export function computeSquadIndividualRanking(params: {
     if (sm.playerBId) {
       const stB = ensurePlayer(sm.playerBId);
       stB.matchesPlayed += 1;
-      stB.battleWins += sm.scoreB;
-      stB.battleLosses += sm.scoreA;
+      stB.battleWins += safeScoreB;
+      stB.battleLosses += safeScoreA;
       if (sm.winnerPlayerId === sm.playerBId) {
         stB.matchWins += 1;
       } else if (sm.winnerPlayerId) {
