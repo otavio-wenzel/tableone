@@ -128,7 +128,6 @@ export async function GET(
       session && eligiblePlayerIds.has(session.player.id)
     );
 
-    // Antes do início do torneio, apenas admins podem enviar mensagens; participantes apenas leem
     const canPost = Boolean(
       session &&
         !isExpired &&
@@ -137,10 +136,12 @@ export async function GET(
 
     const adminUserIds = new Set(admins.map((a) => a.userId));
     const allPlayerIds = [
-      ...new Set([
-        ...eligiblePlayerIds,
-        ...messagesRaw.map((m) => m.playerId),
-      ]),
+      ...new Set(
+        [
+          ...eligiblePlayerIds,
+          ...messagesRaw.map((m) => m.playerId),
+        ].filter((id): id is string => Boolean(id))
+      ),
     ];
 
     const [players, bestAwards] = await Promise.all([
@@ -157,16 +158,35 @@ export async function GET(
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .slice(-200)
       .map((m) => {
+        if (m.isSystem || !m.playerId) {
+          return {
+            id: m.id,
+            content: m.content,
+            isSystem: true,
+            mentionedPlayerIds: [...m.mentionedPlayerIds],
+            createdAt: m.createdAt,
+            sender: {
+              playerId: null,
+              displayNick: "Table One",
+              isAdmin: false,
+              isSystem: true,
+              bestAward: null,
+            },
+          };
+        }
+
         const sender = playerById[m.playerId];
         return {
           id: m.id,
           content: m.content,
+          isSystem: false,
           mentionedPlayerIds: [...m.mentionedPlayerIds],
           createdAt: m.createdAt,
           sender: {
             playerId: m.playerId,
             displayNick: sender?.displayNick ?? "Treinador",
             isAdmin: Boolean(sender?.userId && adminUserIds.has(sender.userId)),
+            isSystem: false,
             bestAward: bestAwards[m.playerId] ?? null,
           },
         };
@@ -293,6 +313,7 @@ export async function POST(
     const created = await db.orm.public.TournamentChatMessage.create({
       tournamentId: tournament.id,
       playerId: session.player.id,
+      isSystem: false,
       content: parsed.data.content,
       mentionedPlayerIds,
     });

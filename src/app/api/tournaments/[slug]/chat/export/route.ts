@@ -34,7 +34,14 @@ export async function GET(
       .where({ tournamentId: tournament.id })
       .all();
 
-    const playerIds = [...new Set(messages.map((m) => m.playerId))];
+    const playerIds = [
+      ...new Set(
+        messages
+          .map((m) => m.playerId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+
     const players =
       playerIds.length > 0
         ? await db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
@@ -58,7 +65,11 @@ export async function GET(
         .map((m) => ({
           id: m.id,
           createdAt: m.createdAt.toISOString(),
-          senderNick: nickMap[m.playerId] ?? "Treinador",
+          isSystem: Boolean(m.isSystem || !m.playerId),
+          senderNick:
+            m.isSystem || !m.playerId
+              ? "Table One (Sistema)"
+              : (nickMap[m.playerId] ?? "Treinador"),
           content: m.content,
           mentionedPlayerIds: [...m.mentionedPlayerIds],
         })),

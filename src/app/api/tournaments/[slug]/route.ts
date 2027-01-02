@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getTournamentAdminRole } from "@/lib/tournaments";
 import { generateNextRoundOrStage } from "@/lib/bracket-engine";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
+import { getPrimarySquadTagsByPlayerIds } from "@/lib/primary-squad";
 import {
   getLeagueAdminRole,
   recalculateLeagueStandings,
@@ -64,6 +65,7 @@ const patchTournamentSchema = z.object({
       "CANCELLED",
     ])
     .optional(),
+  description: z.string().trim().max(1500).nullable().optional(),
   leagueId: z.string().uuid().nullable().optional(),
   endsAt: z.string().datetime().nullable().optional(),
   chatEnabled: z.boolean().optional(),
@@ -241,11 +243,14 @@ export async function GET(
       ),
     ];
 
-    const [players, bestAwards] = await Promise.all([
+    const [players, bestAwards, primarySquadByPlayerId] = await Promise.all([
       playerIds.length > 0
         ? db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
         : Promise.resolve([]),
       getBestAwardByPlayerIds(playerIds),
+      tournament.mode === "SOLO"
+        ? getPrimarySquadTagsByPlayerIds(playerIds)
+        : Promise.resolve({} as Record<string, { teamId: string; tag: string; name: string }>),
     ]);
 
     const playerMap = new Map(players.map((p) => [p.id, p]));
@@ -432,6 +437,10 @@ export async function GET(
           playerId: p.playerId,
           teamId: p.teamId,
           teamTag: p.teamId ? (teamMap[p.teamId]?.tag ?? null) : null,
+          primarySquad:
+            p.playerId && tournament.mode === "SOLO"
+              ? (primarySquadByPlayerId[p.playerId] ?? null)
+              : null,
           displayNick: p.teamId
             ? `${teamMap[p.teamId]?.tag ?? "SQUAD"} ${teamMap[p.teamId]?.name ?? "Esquadrão"}`
             : (player?.displayNick ?? "Desconhecido"),
@@ -647,6 +656,7 @@ export async function GET(
         id: tournament.id,
         leagueId: tournament.leagueId,
         name: tournament.name,
+        description: tournament.description,
         slug: tournament.slug,
         status: tournament.status,
         mode: tournament.mode,
@@ -785,7 +795,7 @@ export async function PATCH(
     const isEnded =
       tournament.status === "COMPLETED" || tournament.status === "CANCELLED";
 
-    if (isEnded && !d.status) {
+    if (isEnded && !d.status && d.description === undefined) {
       return NextResponse.json(
         { error: "Torneios encerrados ou cancelados não podem ser editados." },
         { status: 409 }
@@ -1183,6 +1193,10 @@ export async function PATCH(
       }
     }
 
+    if (d.description !== undefined) {
+      updateData.description = d.description?.trim() || null;
+    }
+
     if (d.name !== undefined) updateData.name = d.name;
     if (d.bestOf !== undefined) updateData.bestOf = d.bestOf;
     if (d.registrationMode !== undefined) {
@@ -1291,6 +1305,8 @@ export async function PATCH(
 
     const effectiveLeagueId =
       d.leagueId !== undefined ? d.leagueId : tournament.leagueId;
+    const effectiveChatEnabled =
+      d.chatEnabled !== undefined ? d.chatEnabled : tournament.chatEnabled;
 
     if (d.status === "COMPLETED" && effectiveLeagueId) {
       await recalculateLeagueStandings(effectiveLeagueId);
@@ -1303,6 +1319,17 @@ export async function PATCH(
       await generateNextRoundOrStage(tournament.id, {
         actorUserId: session.user.id,
       });
+
+      // Mensagem de sistema automática no chat ao iniciar o torneio
+      if (effectiveChatEnabled) {
+        await db.orm.public.TournamentChatMessage.create({
+          tournamentId: tournament.id,
+          playerId: null,
+          isSystem: true,
+          content: `🚀 O torneio "${tournament.name}" foi iniciado! A Rodada 1 já está liberada e o chat está aberto para todos os participantes. Boa sorte!`,
+          mentionedPlayerIds: [],
+        });
+      }
     }
 
     await db.orm.public.AuditLog.create({

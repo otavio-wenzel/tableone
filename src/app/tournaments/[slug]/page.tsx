@@ -25,6 +25,7 @@ import { SquadTournamentSignup } from "@/components/SquadTournamentSignup";
 import { AwardBadge } from "@/components/AwardBadge";
 import { ActionToast, type ToastMessage } from "@/components/ActionToast";
 import { OrgContextButton } from "@/components/OrgContextButton";
+import { SquadTagBadge } from "@/components/SquadTagBadge";
 import type { BestAwardBadge } from "@/lib/awards-constants";
 import type { BattleFormatCode } from "@/lib/battle-formats";
 import { CountryBadge } from "@/components/CountryBadge";
@@ -37,6 +38,12 @@ type PublicPageTab =
   | "participants"
   | "players"
   | "my_teams";
+
+interface PrimarySquadRef {
+  teamId: string;
+  tag: string;
+  name: string;
+}
 
 interface RequiredShowSixSlotItem {
   slotKey: string;
@@ -99,6 +106,7 @@ interface TournamentDetailResponse {
     id: string;
     leagueId?: string | null;
     name: string;
+    description?: string | null;
     slug: string;
     status: string;
     mode: string;
@@ -158,6 +166,7 @@ interface TournamentDetailResponse {
     playerId: string | null;
     teamId?: string | null;
     teamTag?: string | null;
+    primarySquad?: PrimarySquadRef | null;
     displayNick: string;
     countryCode?: string | null;
     hasAccount: boolean;
@@ -589,9 +598,6 @@ function TournamentDetailContent() {
         isViewerParticipantOrManager)
   );
 
-  // Aba dedicada "Meu Time / Meus Times" (ao lado de Jogadores / Participantes):
-  // - Em Show 6 Fixo: visível antes e depois do início para o jogador ver/editar/cadastrar seus times.
-  // - Em Show 6 por Rodada: visível apenas após o início (antes do início não há rodada nem cadastro prévio).
   const showMyTeamsTab = Boolean(
     viewerIsPlayerInTournament &&
       tournament.requireShowSix &&
@@ -841,7 +847,7 @@ function TournamentDetailContent() {
   );
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+    <main className="min-h-screen bg-zinc-950 text-zinc-100 pb-24 md:pb-8">
       <ActionToast toast={toast} onClose={clearToast} />
 
       <div className="mx-auto max-w-6xl px-4 py-5 sm:py-7 space-y-5">
@@ -994,7 +1000,7 @@ function TournamentDetailContent() {
           </div>
         </header>
 
-        {/* ALERTA DE PENDÊNCIA PÓS-INSCRIÇÃO (SOMENTE SE O JOGADOR TEM 0 TIMES NO MODO FIXO) */}
+        {/* ALERTA DE PENDÊNCIA PÓS-INSCRIÇÃO */}
         {needsUrgentTeamAlert && (
           <div className="rounded-2xl border border-amber-400/60 bg-amber-500/15 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
@@ -1033,6 +1039,18 @@ function TournamentDetailContent() {
         {/* ABA: INFORMAÇÕES DO TORNEIO */}
         {pageTab === "info" && (
           <section className="space-y-4">
+            {/* DESCRIÇÃO DO TORNEIO (EXIBIDA SOMENTE AQUI, NÃO NO CARD) */}
+            {tournament.description && (
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-1.5">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Sobre o Torneio
+                </h2>
+                <p className="text-sm text-zinc-200 whitespace-pre-wrap leading-relaxed">
+                  {tournament.description}
+                </p>
+              </div>
+            )}
+
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
@@ -1105,12 +1123,12 @@ function TournamentDetailContent() {
                     )}`}
                   >
                     {tournament.isHybridFormat
-                      ? "Esquadrões Híbrido"
+                      ? "Híbrido"
                       : BATTLE_FORMAT_LABELS[tournament.battleFormat] ??
                         tournament.battleFormat}
                   </span>
                   <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 text-zinc-200">
-                    {isTeamMode ? "Esquadrões (Clãs)" : "Individual (Solo)"}
+                    {isTeamMode ? "Esquadrões" : "Solo"}
                   </span>
                   <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 text-zinc-200">
                     {formatBestOfLabel(tournament.bestOf)}
@@ -1136,10 +1154,10 @@ function TournamentDetailContent() {
                     </dt>
                     <dd className="mt-0.5 font-semibold text-zinc-200">
                       {!tournament.requireShowSix
-                        ? "Dispensado"
+                        ? "Sem Show 6"
                         : tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
-                        ? "Fixo no torneio inteiro"
-                        : "Troca por rodada (Revelação dupla)"}
+                        ? "Com Show 6 (Fixo)"
+                        : "Com Show 6 (Por rodada)"}
                     </dd>
                   </div>
 
@@ -1306,7 +1324,7 @@ function TournamentDetailContent() {
           </section>
         )}
 
-        {/* ABA: INSCRIÇÃO (SOLO OU ESQUADRÃO — PRÉ-INÍCIO) */}
+        {/* ABA: INSCRIÇÃO */}
         {pageTab === "registration" && showRegistrationTab && (
           <div className="space-y-4">
             {tournament.registrationMode === "OPEN_SIGNUP" && (
@@ -1396,7 +1414,6 @@ function TournamentDetailContent() {
               </section>
             )}
 
-            {/* ATALHO DIRETO PARA A ABA MEUS TIMES QUANDO JOGADOR JÁ ESTÁ NO ELENCO */}
             {viewerIsPlayerInTournament && requiresFixedShowSix && isTeamMode && (
               <div className="rounded-2xl border border-emerald-500/35 bg-zinc-900/60 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5 text-xs">
@@ -1425,7 +1442,7 @@ function TournamentDetailContent() {
           </div>
         )}
 
-        {/* ABA: CHAVES, CONFRONTOS E CLASSIFICAÇÃO (LIMPA — SEM TIME FLUTUANDO NO TOPO!) */}
+        {/* ABA: CHAVES, CONFRONTOS E CLASSIFICAÇÃO */}
         {pageTab === "bracket" && showBracket && (
           <TournamentBracketPanel
             slug={tournament.slug}
@@ -1476,17 +1493,25 @@ function TournamentDetailContent() {
                             <CountryBadge countryCode={p.countryCode} />
                           </Link>
                         ) : (
-                          <Link
-                            href={`/players/${encodeURIComponent(p.displayNick)}`}
-                            className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
-                              p.disqualified
-                                ? "text-zinc-500 line-through"
-                                : "text-zinc-100"
-                            }`}
-                          >
-                            <span>{p.displayNick}</span>
-                            <CountryBadge countryCode={p.countryCode} />
-                          </Link>
+                          <>
+                            <Link
+                              href={`/players/${encodeURIComponent(p.displayNick)}`}
+                              className={`inline-flex items-center gap-1.5 font-semibold hover:text-emerald-300 ${
+                                p.disqualified
+                                  ? "text-zinc-500 line-through"
+                                  : "text-zinc-100"
+                              }`}
+                            >
+                              <span>{p.displayNick}</span>
+                              <CountryBadge countryCode={p.countryCode} />
+                            </Link>
+                            {p.primarySquad && (
+                              <SquadTagBadge
+                                tag={p.primarySquad.tag}
+                                name={p.primarySquad.name}
+                              />
+                            )}
+                          </>
                         )}
                         <AwardBadge award={p.bestAward ?? null} />
                         {!p.hasAccount && !p.teamId && (

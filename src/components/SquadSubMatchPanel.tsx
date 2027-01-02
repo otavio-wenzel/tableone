@@ -288,8 +288,6 @@ export function SquadSubMatchPanel({
       sm.status !== "COMPLETED" &&
       sm.status !== "BYE";
 
-    // No modo FIXED_TOURNAMENT, depois que o torneio iniciou nunca mais pode cadastrar time;
-    // apenas no modo PER_ROUND (antes da revelação dupla) o jogador seleciona/monta o time na mesa.
     const canSelectShowSix = Boolean(
       data.requireShowSix &&
         data.showSixLockPolicy === "PER_ROUND" &&
@@ -349,7 +347,13 @@ export function SquadSubMatchPanel({
         showSixSlots: keyB ? (data.showSixByBoardPlayer[keyB] ?? null) : null,
       },
       canReportPlayer: Boolean(bothAssigned && isOpen && (isPlayerA || isPlayerB)),
-      canAdminSet: Boolean(bothAssigned && showAdminControls && tournamentStatus === "IN_PROGRESS"),
+      // Admin pode corrigir resultado mesmo após torneio COMPLETED (reavalia classificação e pódio)
+      canAdminSet: Boolean(
+        bothAssigned &&
+          showAdminControls &&
+          (tournamentStatus === "IN_PROGRESS" ||
+            tournamentStatus === "COMPLETED")
+      ),
       canSelectShowSix,
     };
   }, [data, activeSubMatchId, boardByNum, tournamentStatus, showAdminControls]);
@@ -413,7 +417,6 @@ export function SquadSubMatchPanel({
       : []
   );
 
-  // Jogadores do elenco sem nenhum Show 6 fixo (geram W.O. automático se escalados)
   const rosterZeroTeamPlayers = isFixedShowSixRequired
     ? editorRoster.filter((r) => (r.totalFixedShowSixCount ?? 0) === 0)
     : [];
@@ -563,7 +566,6 @@ export function SquadSubMatchPanel({
             </div>
           </div>
 
-          {/* ALERTA FIXO SE HOUVER JOGADORES NO ELENCO SEM NENHUM SHOW 6 */}
           {rosterZeroTeamPlayers.length > 0 && (
             <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
               <strong>⚠ Atenção (Show 6 Fixo):</strong>{" "}
@@ -682,7 +684,6 @@ export function SquadSubMatchPanel({
             })}
           </div>
 
-          {/* ALERTA EXTRA QUANDO UM JOGADOR SEM SHOW 6 ESTÁ SELECIONADO NO DRAFT */}
           {selectedZeroTeamWarnings.length > 0 && (
             <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200">
               <strong>⚠ W.O. Automático ao confirmar:</strong>{" "}

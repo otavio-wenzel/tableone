@@ -8,7 +8,10 @@ import {
   validateBestOfScore,
 } from "@/lib/bracket-engine";
 import { isEliminationStageFormat } from "@/lib/squads";
-import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
+import {
+  finalizeTournamentAndAwards,
+  tryAutoAdvanceTournament,
+} from "@/lib/tournament-progression";
 
 const reportSchema = z.object({
   scoreA: z.number().int().min(-1).max(99),
@@ -70,6 +73,23 @@ export async function POST(
       );
     }
 
+    if (asAdmin) {
+      if (
+        tournament.status !== "IN_PROGRESS" &&
+        tournament.status !== "COMPLETED"
+      ) {
+        return NextResponse.json(
+          { error: "Não é possível alterar placares neste status do torneio." },
+          { status: 409 }
+        );
+      }
+    } else if (tournament.status !== "IN_PROGRESS") {
+      return NextResponse.json(
+        { error: "O torneio não está em andamento." },
+        { status: 409 }
+      );
+    }
+
     if (isTeamMode && !asAdmin) {
       return NextResponse.json(
         {
@@ -125,8 +145,10 @@ export async function POST(
       winnerId = scoreA > scoreB ? match.participantAId : match.participantBId;
     }
 
-    // 1. OVERRIDE DIRETO PELO ADMIN
+    // 1. OVERRIDE DIRETO PELO ADMIN (INCLUSIVE PÓS-FINALIZAÇÃO COM REAVALIAÇÃO AUTOMÁTICA)
     if (asAdmin) {
+      const wasCompleted = tournament.status === "COMPLETED";
+
       await db.orm.public.Match
         .where({ id: match.id })
         .updateFirst({
@@ -143,9 +165,37 @@ export async function POST(
         actorUserId: session.user.id,
         entityType: "MATCH",
         entityId: match.id,
-        action: isWalkover ? "ADMIN_SET_WALKOVER" : "ADMIN_SET_SCORE",
-        payload: { mode: tournament.mode, scoreA, scoreB, winnerId, resolution },
+        action: wasCompleted
+          ? "ADMIN_POST_FINAL_OVERRIDE"
+          : isWalkover
+          ? "ADMIN_SET_WALKOVER"
+          : "ADMIN_SET_SCORE",
+        payload: {
+          mode: tournament.mode,
+          scoreA,
+          scoreB,
+          winnerId,
+          resolution,
+          postCompletion: wasCompleted,
+        },
       });
+
+      if (wasCompleted) {
+        const reeval = await finalizeTournamentAndAwards(
+          tournament.id,
+          session.user.id,
+          { isReevaluation: true }
+        );
+        return NextResponse.json({
+          ok: true,
+          status: "COMPLETED",
+          resolution,
+          autoAdvance: { advanced: true, finalized: true },
+          message: reeval.ok
+            ? `Resultado corrigido pelo administrador. ${reeval.message}`
+            : "Resultado corrigido pelo administrador.",
+        });
+      }
 
       const autoRes = await tryAutoAdvanceTournament(
         tournament.id,

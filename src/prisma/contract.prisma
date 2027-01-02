@@ -24,16 +24,18 @@ model User {
 }
 
 model Player {
-  id             Uuid               @id @onCreate(uuid(7))
-  displayNick    String
-  normalizedNick String             @unique
-  friendCode     String?
-  countryCode    String?
-  region         String?
-  userId         Uuid?              @unique
-  createdAt      DateTime           @default(now()) @onCreate(now())
-  lastActivityAt DateTime           @default(now()) @onCreate(now())
-  updatedAt      temporal.UpdatedAt
+  id                  Uuid               @id @onCreate(uuid(7))
+  displayNick         String
+  normalizedNick      String             @unique
+  friendCode          String?
+  countryCode         String?
+  region              String?
+  showPrimarySquadTag Boolean            @default(false)
+  primarySquadId      Uuid?
+  userId              Uuid?              @unique
+  createdAt           DateTime           @default(now()) @onCreate(now())
+  lastActivityAt      DateTime           @default(now()) @onCreate(now())
+  updatedAt           temporal.UpdatedAt
 
   user               User?                   @relation(fields: [userId], references: [id])
   teamMemberships    TeamMember[]
@@ -321,6 +323,7 @@ model Tournament {
   leagueId            Uuid?
   seasonId            Uuid?
   name                String
+  description         String?
   slug                String            @unique
   status              TournamentStatus  @default(DRAFT)
   mode                TournamentMode    @default(SOLO)
@@ -669,13 +672,14 @@ model SubMatch {
 model TournamentChatMessage {
   id                 Uuid     @id @onCreate(uuid(7))
   tournamentId       Uuid
-  playerId           Uuid
+  playerId           Uuid?
+  isSystem           Boolean  @default(false)
   content            String
   mentionedPlayerIds String[]
   createdAt          DateTime @default(now()) @onCreate(now())
 
   tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  player     Player     @relation(fields: [playerId], references: [id])
+  player     Player?    @relation(fields: [playerId], references: [id])
 
   @@index([tournamentId, createdAt])
 }

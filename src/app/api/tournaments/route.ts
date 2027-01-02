@@ -50,6 +50,12 @@ const createTournamentSchema = z.object({
     .trim()
     .min(3, "O nome do torneio deve ter pelo menos 3 caracteres.")
     .max(80, "O nome do torneio pode ter no máximo 80 caracteres."),
+  description: z
+    .string()
+    .trim()
+    .max(1500, "A descrição pode ter no máximo 1500 caracteres.")
+    .nullable()
+    .optional(),
   leagueId: z.string().uuid().nullable().optional(),
   mode: z.enum(["SOLO", "TEAM"]).default("SOLO"),
   registrationMode: z.enum(["MANUAL_ONLY", "OPEN_SIGNUP"]).default("OPEN_SIGNUP"),
@@ -96,13 +102,17 @@ const createTournamentSchema = z.object({
 
 export async function GET() {
   try {
+    const session = await getCurrentUser();
     const allTournaments = await db.orm.public.Tournament.all();
     const active = allTournaments
       .filter((t) => !t.deletedAt)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
     if (active.length === 0) {
-      return NextResponse.json({ tournaments: [] });
+      return NextResponse.json({
+        authenticated: Boolean(session),
+        tournaments: [],
+      });
     }
 
     const ids = active.map((t) => t.id);
@@ -114,24 +124,56 @@ export async function GET() {
       ),
     ];
 
-    const [participants, stages, leagues] = await Promise.all([
-      db.orm.public.Participant.where((p) => p.tournamentId.in(ids)).all(),
-      db.orm.public.TournamentStage.where((s) => s.tournamentId.in(ids)).all(),
-      leagueIds.length > 0
-        ? db.orm.public.League.where((l) => l.id.in(leagueIds)).all()
-        : Promise.resolve([]),
-    ]);
+    const [participants, stages, leagues, myRosters, mySquadMemberships] =
+      await Promise.all([
+        db.orm.public.Participant.where((p) => p.tournamentId.in(ids)).all(),
+        db.orm.public.TournamentStage
+          .where((s) => s.tournamentId.in(ids))
+          .all(),
+        leagueIds.length > 0
+          ? db.orm.public.League.where((l) => l.id.in(leagueIds)).all()
+          : Promise.resolve([]),
+        session
+          ? db.orm.public.TournamentRoster
+              .where({ playerId: session.player.id })
+              .all()
+          : Promise.resolve([]),
+        session
+          ? db.orm.public.TeamMember
+              .where({ playerId: session.player.id, status: "ACCEPTED" })
+              .all()
+          : Promise.resolve([]),
+      ]);
 
     const leagueById = new Map(
       leagues.filter((l) => !l.deletedAt).map((l) => [l.id, l])
     );
 
+    const myRosterPartIdSet = new Set(myRosters.map((r) => r.participantId));
+    const myManagedTeamIdSet = new Set(
+      mySquadMemberships
+        .filter((m) => m.role === "MASTER" || m.role === "ADMIN" || m.isCaptain)
+        .map((m) => m.teamId)
+    );
+
+    const registeredTournamentIds = new Set<string>();
     const countByTournament = new Map<string, number>();
+
     for (const p of participants) {
       countByTournament.set(
         p.tournamentId,
         (countByTournament.get(p.tournamentId) ?? 0) + 1
       );
+
+      if (session) {
+        if (
+          p.playerId === session.player.id ||
+          myRosterPartIdSet.has(p.id) ||
+          (p.teamId && myManagedTeamIdSet.has(p.teamId))
+        ) {
+          registeredTournamentIds.add(p.tournamentId);
+        }
+      }
     }
 
     const stagesByTournament = new Map<string, typeof stages>();
@@ -152,6 +194,7 @@ export async function GET() {
         leagueId: t.leagueId,
         league: lg ? { id: lg.id, name: lg.name, slug: lg.slug } : null,
         name: t.name,
+        description: t.description,
         slug: t.slug,
         status: t.status,
         mode: t.mode,
@@ -171,6 +214,7 @@ export async function GET() {
         roundDurationMinutes: t.roundDurationMinutes,
         maxParticipants: t.maxParticipants,
         participantCount: countByTournament.get(t.id) ?? 0,
+        isRegistered: registeredTournamentIds.has(t.id),
         stageCount: tStages.length,
         primaryStageFormat: tStages[0]?.format ?? null,
         stageFormats: tStages.map((s) => s.format),
@@ -180,7 +224,10 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ tournaments: result });
+    return NextResponse.json({
+      authenticated: Boolean(session),
+      tournaments: result,
+    });
   } catch (err) {
     console.error("Erro em GET /api/tournaments:", err);
     return NextResponse.json(
@@ -389,6 +436,7 @@ export async function POST(request: Request) {
     const created = await db.orm.public.Tournament.create({
       leagueId: d.leagueId ?? null,
       name: d.name,
+      description: d.description?.trim() || null,
       slug,
       status: d.openImmediately ? "REGISTRATION_OPEN" : "DRAFT",
       mode: d.mode,

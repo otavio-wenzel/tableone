@@ -1,7 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   BATTLE_FORMATS,
@@ -13,6 +13,7 @@ import {
 import {
   BEST_OF_OPTIONS,
   computeRecommendedSwissRounds,
+  formatDurationMinutes,
   getAllowedStageFormats,
   getAvailableTiebreakers,
   getDefaultTiebreakers,
@@ -22,12 +23,20 @@ import {
 import { CupRulesEditor } from "@/components/CupRulesEditor";
 
 type TimeUnit = "MINUTES" | "HOURS" | "DAYS";
-type ModalitySelectValue = BattleFormatCode | "CUSTOM_HYBRID";
 
 interface ManagedLeagueOption {
   id: string;
   name: string;
+  slug: string;
   rankedPlayersCount?: number;
+}
+
+interface BoardDraft {
+  boardNumber: number;
+  battleFormat: BattleFormatCode;
+  allowedTags: string[];
+  bannedTags: string[];
+  customLabel: string;
 }
 
 interface StageDraft {
@@ -43,113 +52,133 @@ interface StageDraft {
   durationUnit: TimeUnit;
 }
 
-interface BoardDraft {
-  boardNumber: number;
-  battleFormat: BattleFormatCode;
-  allowedTags: string[];
-  bannedTags: string[];
-  customLabel: string;
-}
-
-function durationToMinutes(value: number, unit: TimeUnit): number {
+function unitToMinutes(value: number, unit: TimeUnit): number {
   const safe = Math.max(1, Math.floor(value || 1));
   if (unit === "DAYS") return safe * 1440;
   if (unit === "HOURS") return safe * 60;
-  return safe;
+  return Math.max(5, safe);
 }
 
-function createDefaultStage(
-  index: number,
-  total: number
-): StageDraft {
-  const allowed = getAllowedStageFormats(total, index);
-  const defaultFormat: StageFormatCode =
-    total === 1
-      ? "SWISS"
-      : index === total - 1
-      ? "SINGLE_ELIMINATION"
-      : "ROUND_ROBIN";
-
-  const format = allowed.some((a) => a.value === defaultFormat)
-    ? defaultFormat
-    : allowed[0].value;
-
-  const isLast = index === total - 1;
-  const defaultName =
-    total === 1
-      ? "Fase Principal"
-      : isLast
-      ? "Playoffs / Top Cut"
-      : index === 0
-      ? "Fase de Grupos"
-      : "Segunda Fase";
-
-  return {
-    name: defaultName,
-    format,
-    autoRounds: format === "SWISS",
-    maxRounds: 4,
-    playersPerGroup: format === "DOUBLE_ELIM_GROUPS" ? 8 : 4,
-    advanceCount: format === "ROUND_ROBIN" || format === "DOUBLE_ELIM_GROUPS" ? 2 : 8,
-    advanceScope:
-      format === "ROUND_ROBIN" || format === "DOUBLE_ELIM_GROUPS"
-        ? "PER_GROUP"
-        : "OVERALL",
-    timeControlScope: "PER_ROUND",
-    durationValue: 1,
-    durationUnit: "DAYS",
-  };
-}
-
-function buildDefaultBoards(count: number): BoardDraft[] {
-  const safe = Math.max(1, Math.min(15, count));
-  return Array.from({ length: safe }, (_, i) => {
-    const boardNumber = i + 1;
-    let battleFormat: BattleFormatCode = "GREAT";
-    if (safe === 6) {
-      if (boardNumber === 1) battleFormat = "MEGA_MASTER";
-      else if (boardNumber <= 3) battleFormat = "ULTRA";
-      else battleFormat = "GREAT";
-    }
-    return {
-      boardNumber,
-      battleFormat,
-      allowedTags: [],
-      bannedTags: [],
-      customLabel: "",
-    };
-  });
-}
-
-function toIsoOrNull(localDateTime: string): string | null {
-  if (!localDateTime.trim()) return null;
-  const d = new Date(localDateTime);
+function toIsoOrNull(localStr: string): string | null {
+  if (!localStr.trim()) return null;
+  const d = new Date(localStr);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-export default function OrgNewTournamentPage() {
-  const router = useRouter();
+function buildInitialStages(count: number): StageDraft[] {
+  if (count === 1) {
+    return [
+      {
+        name: "Fase Única",
+        format: "SWISS",
+        autoRounds: true,
+        maxRounds: 4,
+        playersPerGroup: 4,
+        advanceCount: 8,
+        advanceScope: "OVERALL",
+        timeControlScope: "PER_ROUND",
+        durationValue: 1,
+        durationUnit: "DAYS",
+      },
+    ];
+  }
 
-  // 1. Configurações gerais
-  const [name, setName] = useState("");
-  const [leagueId, setLeagueId] = useState("");
+  if (count === 2) {
+    return [
+      {
+        name: "Fase Principal",
+        format: "ROUND_ROBIN",
+        autoRounds: false,
+        maxRounds: 4,
+        playersPerGroup: 4,
+        advanceCount: 2,
+        advanceScope: "PER_GROUP",
+        timeControlScope: "PER_ROUND",
+        durationValue: 1,
+        durationUnit: "DAYS",
+      },
+      {
+        name: "Playoffs / Top Cut",
+        format: "SINGLE_ELIMINATION",
+        autoRounds: false,
+        maxRounds: 4,
+        playersPerGroup: 4,
+        advanceCount: 4,
+        advanceScope: "OVERALL",
+        timeControlScope: "PER_ROUND",
+        durationValue: 1,
+        durationUnit: "DAYS",
+      },
+    ];
+  }
+
+  return [
+    {
+      name: "Fase Classificatória",
+      format: "SWISS",
+      autoRounds: true,
+      maxRounds: 4,
+      playersPerGroup: 4,
+      advanceCount: 16,
+      advanceScope: "OVERALL",
+      timeControlScope: "PER_ROUND",
+      durationValue: 1,
+      durationUnit: "DAYS",
+    },
+    {
+      name: "Fase de Grupos",
+      format: "ROUND_ROBIN",
+      autoRounds: false,
+      maxRounds: 4,
+      playersPerGroup: 4,
+      advanceCount: 2,
+      advanceScope: "PER_GROUP",
+      timeControlScope: "PER_ROUND",
+      durationValue: 1,
+      durationUnit: "DAYS",
+    },
+    {
+      name: "Finais / Top Cut",
+      format: "SINGLE_ELIMINATION",
+      autoRounds: false,
+      maxRounds: 4,
+      playersPerGroup: 4,
+      advanceCount: 4,
+      advanceScope: "OVERALL",
+      timeControlScope: "PER_ROUND",
+      durationValue: 1,
+      durationUnit: "DAYS",
+    },
+  ];
+}
+
+function OrgNewTournamentContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialLeagueParam = searchParams.get("leagueId") ?? "";
+
   const [myLeagues, setMyLeagues] = useState<ManagedLeagueOption[]>([]);
 
+  // 1. Identidade e Modalidade
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [leagueId, setLeagueId] = useState(initialLeagueParam);
   const [mode, setMode] = useState<"SOLO" | "TEAM">("SOLO");
-  const [modality, setModality] = useState<ModalitySelectValue>("GREAT");
-  const [bestOf, setBestOf] = useState(3);
+  const [formatSelection, setFormatSelection] = useState<
+    BattleFormatCode | "CUSTOM_HYBRID"
+  >("GREAT");
+  const [allowedTags, setAllowedTags] = useState<string[]>([]);
+  const [bannedTags, setBannedTags] = useState<string[]>([]);
+  const [customFormatName, setCustomFormatName] = useState("");
+
   const [registrationMode, setRegistrationMode] = useState<
     "OPEN_SIGNUP" | "MANUAL_ONLY"
   >("OPEN_SIGNUP");
   const [seedingMode, setSeedingMode] = useState<
-    "RANDOM" | "LEAGUE_RANK" | "MANUAL"
+    "RANDOM" | "MANUAL" | "LEAGUE_RANK"
   >("RANDOM");
   const [maxParticipants, setMaxParticipants] = useState("");
-
-  // Copa Temática uniforme (quando modality === "LIMITED_CUP")
-  const [cupAllowedTags, setCupAllowedTags] = useState<string[]>([]);
-  const [cupBannedTags, setCupBannedTags] = useState<string[]>([]);
-  const [customFormatName, setCustomFormatName] = useState("");
+  const [bestOf, setBestOf] = useState(3);
 
   // Esquadrões
   const [teamMatchSize, setTeamMatchSize] = useState(6);
@@ -158,14 +187,56 @@ export default function OrgNewTournamentPage() {
     "CAPTAIN"
   );
   const [allowMultiSquadPlayer, setAllowMultiSquadPlayer] = useState(false);
-  const [boardConfigs, setBoardConfigs] = useState<BoardDraft[]>(() =>
-    buildDefaultBoards(6)
-  );
+  const [boards, setBoards] = useState<BoardDraft[]>([
+    {
+      boardNumber: 1,
+      battleFormat: "MEGA_MASTER",
+      allowedTags: [],
+      bannedTags: [],
+      customLabel: "",
+    },
+    {
+      boardNumber: 2,
+      battleFormat: "ULTRA",
+      allowedTags: [],
+      bannedTags: [],
+      customLabel: "",
+    },
+    {
+      boardNumber: 3,
+      battleFormat: "ULTRA",
+      allowedTags: [],
+      bannedTags: [],
+      customLabel: "",
+    },
+    {
+      boardNumber: 4,
+      battleFormat: "GREAT",
+      allowedTags: [],
+      bannedTags: [],
+      customLabel: "",
+    },
+    {
+      boardNumber: 5,
+      battleFormat: "GREAT",
+      allowedTags: [],
+      bannedTags: [],
+      customLabel: "",
+    },
+    {
+      boardNumber: 6,
+      battleFormat: "GREAT",
+      allowedTags: [],
+      bannedTags: [],
+      customLabel: "",
+    },
+  ]);
 
   // 2. Fases
-  const [stages, setStages] = useState<StageDraft[]>([
-    createDefaultStage(0, 1),
-  ]);
+  const [stageCount, setStageCount] = useState(1);
+  const [stages, setStages] = useState<StageDraft[]>(() =>
+    buildInitialStages(1)
+  );
 
   // 3. Agenda
   const [startMode, setStartMode] = useState<"MANUAL" | "AUTOMATIC">("MANUAL");
@@ -173,37 +244,30 @@ export default function OrgNewTournamentPage() {
   const [registrationClosesAt, setRegistrationClosesAt] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
+  const [openImmediately, setOpenImmediately] = useState(true);
 
   // 4. Show 6, Automação, Chat e Desempates
   const [requireShowSix, setRequireShowSix] = useState(true);
-  const [autoAdvance, setAutoAdvance] = useState(false);
-  const [isAtomic, setIsAtomic] = useState(false);
-  const [autoAdvanceDelayMinutes, setAutoAdvanceDelayMinutes] = useState(2);
-  const [chatEnabled, setChatEnabled] = useState(true);
   const [showSixVisibility, setShowSixVisibility] = useState<
     "OPPONENT_ONLY" | "PUBLIC"
   >("OPPONENT_ONLY");
   const [showSixLockPolicy, setShowSixLockPolicy] = useState<
     "FIXED_TOURNAMENT" | "PER_ROUND"
   >("FIXED_TOURNAMENT");
+  const [autoAdvance, setAutoAdvance] = useState(false);
+  const [isAtomic, setIsAtomic] = useState(false);
+  const [chatEnabled, setChatEnabled] = useState(true);
   const [tiebreakerRules, setTiebreakerRules] = useState<string[]>(() =>
-    getDefaultTiebreakers(false)
+    getDefaultTiebreakers(Boolean(initialLeagueParam))
   );
 
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const preselected = params.get("leagueId");
-    if (preselected) {
-      setLeagueId(preselected);
-      setTiebreakerRules(getDefaultTiebreakers(true));
-    }
-
     fetch("/api/leagues?mine=1")
       .then((r) => (r.ok ? r.json() : { leagues: [] }))
-      .then((d) => setMyLeagues(d.leagues ?? []))
+      .then((json) => setMyLeagues(json.leagues ?? []))
       .catch(() => {});
   }, []);
 
@@ -212,51 +276,35 @@ export default function OrgNewTournamentPage() {
     [myLeagues, leagueId]
   );
 
-  const hasLeague = Boolean(leagueId);
-  const leagueHasNoRanking =
-    hasLeague && (selectedLeague?.rankedPlayersCount ?? 0) === 0;
+  const isHybrid = mode === "TEAM" && formatSelection === "CUSTOM_HYBRID";
+  const effectiveBattleFormat: BattleFormatCode =
+    formatSelection === "CUSTOM_HYBRID" ? "LIMITED_CUP" : formatSelection;
 
-  const isHybrid = mode === "TEAM" && modality === "CUSTOM_HYBRID";
-
-  const megaAutoStatus = useMemo(() => {
+  const megaSummary = useMemo(() => {
     if (isHybrid) {
-      const megaCount = boardConfigs.filter(
+      const hasAnyMega = boards.some(
         (b) => getFormatMegaRules(b.battleFormat, b.bannedTags).allowMegas
-      ).length;
-      return megaCount > 0
-        ? `Regra automática por mesa: ${megaCount} mesa(s) permitem até 1 Mega`
-        : "Regra automática por mesa: nenhuma mesa permite Mega";
+      );
+      return hasAnyMega
+        ? "Megas definidas automaticamente por mesa"
+        : "Nenhuma mesa permite Mega";
     }
-    const format = modality as BattleFormatCode;
-    const rule = getFormatMegaRules(
-      format,
-      format === "LIMITED_CUP" ? cupBannedTags : []
-    );
-    return rule.allowMegas
-      ? "Regra automática da modalidade: até 1 Mega permitida por time"
-      : "Regra automática da modalidade: Megas proibidas";
-  }, [isHybrid, boardConfigs, modality, cupBannedTags]);
-
-  const parsedMaxParticipants = useMemo(() => {
-    const n = Number(maxParticipants);
-    return Number.isInteger(n) && n >= 2 ? n : null;
-  }, [maxParticipants]);
+    const r = getFormatMegaRules(effectiveBattleFormat, bannedTags);
+    return r.allowMegas
+      ? "Até 1 Mega permitida automaticamente"
+      : "Megas proibidas nesta modalidade";
+  }, [isHybrid, boards, effectiveBattleFormat, bannedTags]);
 
   const availableTiebreakers = useMemo(
-    () => getAvailableTiebreakers(hasLeague),
-    [hasLeague]
-  );
-
-  const tiebreakerMetaMap = useMemo(
-    () => new Map(TIEBREAKER_CATALOG.map((t) => [t.code, t])),
-    []
+    () => getAvailableTiebreakers(Boolean(leagueId)),
+    [leagueId]
   );
 
   function handleLeagueChange(nextLeagueId: string) {
     setLeagueId(nextLeagueId);
     if (!nextLeagueId) {
       if (seedingMode === "LEAGUE_RANK") setSeedingMode("RANDOM");
-      setTiebreakerRules((prev) => prev.filter((r) => r !== "LEAGUE_RANK"));
+      setTiebreakerRules((prev) => prev.filter((c) => c !== "LEAGUE_RANK"));
     } else {
       setTiebreakerRules((prev) =>
         prev.includes("LEAGUE_RANK") ? prev : [...prev, "LEAGUE_RANK"]
@@ -266,89 +314,39 @@ export default function OrgNewTournamentPage() {
 
   function handleModeChange(nextMode: "SOLO" | "TEAM") {
     setMode(nextMode);
-    if (nextMode === "SOLO") {
-      if (modality === "CUSTOM_HYBRID") setModality("GREAT");
-      setAllowMultiSquadPlayer(false);
+    if (nextMode === "SOLO" && formatSelection === "CUSTOM_HYBRID") {
+      setFormatSelection("GREAT");
     }
   }
 
-  function handleTeamMatchSizeChange(nextSize: number) {
-    const safe = Math.max(1, Math.min(15, nextSize || 1));
+  function handleBoardSizeChange(nextSize: number) {
+    const safe = Math.min(15, Math.max(1, nextSize));
     setTeamMatchSize(safe);
     if (teamMaxRosterSize < safe) setTeamMaxRosterSize(safe);
-    setBoardConfigs((prev) => {
-      if (prev.length === safe) return prev;
-      if (prev.length > safe) return prev.slice(0, safe);
-      const extra: BoardDraft[] = [];
-      for (let i = prev.length; i < safe; i++) {
-        extra.push({
-          boardNumber: i + 1,
-          battleFormat: "GREAT",
-          allowedTags: [],
-          bannedTags: [],
-          customLabel: "",
-        });
-      }
-      return [...prev, ...extra];
-    });
-  }
-
-  function handleStageCountChange(nextCount: number) {
-    setStages((prev) => {
-      const next: StageDraft[] = [];
-      for (let i = 0; i < nextCount; i++) {
-        const existing = prev[i];
-        const allowed = getAllowedStageFormats(nextCount, i);
-        if (existing) {
-          const validOption = allowed.find((a) => a.value === existing.format);
-          const format = validOption ? existing.format : allowed[0].value;
-          const option = allowed.find((a) => a.value === format)!;
-          next.push({
-            ...existing,
-            format,
-            advanceScope: option.isGroupFormat ? existing.advanceScope : "OVERALL",
-            playersPerGroup:
-              format === "DOUBLE_ELIM_GROUPS"
-                ? Math.max(4, existing.playersPerGroup)
-                : Math.max(3, existing.playersPerGroup),
-          });
-        } else {
-          next.push(createDefaultStage(i, nextCount));
-        }
-      }
-      return next;
-    });
-  }
-
-  function updateStage(index: number, patch: Partial<StageDraft>) {
-    setStages((prev) =>
-      prev.map((st, idx) => {
-        if (idx !== index) return st;
-        const merged = { ...st, ...patch };
-        if (patch.format) {
-          const option = getAllowedStageFormats(prev.length, index).find(
-            (a) => a.value === patch.format
-          );
-          if (patch.format === "SWISS") {
-            merged.autoRounds = true;
+    setBoards((prev) =>
+      Array.from({ length: safe }, (_, idx) => {
+        const existing = prev[idx];
+        return (
+          existing ?? {
+            boardNumber: idx + 1,
+            battleFormat: "GREAT",
+            allowedTags: [],
+            bannedTags: [],
+            customLabel: "",
           }
-          if (patch.format === "DOUBLE_ELIM_GROUPS" && merged.playersPerGroup < 4) {
-            merged.playersPerGroup = 8;
-          }
-          if (!option?.isGroupFormat) {
-            merged.advanceScope = "OVERALL";
-          }
-        }
-        return merged;
+        );
       })
     );
   }
 
-  function updateBoard(boardNumber: number, patch: Partial<BoardDraft>) {
-    setBoardConfigs((prev) =>
-      prev.map((b) =>
-        b.boardNumber === boardNumber ? { ...b, ...patch } : b
-      )
+  function handleStageCountChange(nextCount: number) {
+    setStageCount(nextCount);
+    setStages(buildInitialStages(nextCount));
+  }
+
+  function updateStage(idx: number, patch: Partial<StageDraft>) {
+    setStages((prev) =>
+      prev.map((st, i) => (i === idx ? { ...st, ...patch } : st))
     );
   }
 
@@ -357,43 +355,37 @@ export default function OrgNewTournamentPage() {
       const target = idx + dir;
       if (target < 0 || target >= prev.length) return prev;
       const copy = [...prev];
-      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      const tmp = copy[idx];
+      copy[idx] = copy[target];
+      copy[target] = tmp;
       return copy;
     });
   }
 
-  function removeTiebreaker(code: string) {
+  function toggleTiebreaker(code: string) {
     setTiebreakerRules((prev) =>
-      prev.length <= 1 ? prev : prev.filter((c) => c !== code)
+      prev.includes(code)
+        ? prev.length > 1
+          ? prev.filter((c) => c !== code)
+          : prev
+        : [...prev, code]
     );
   }
 
-  function addTiebreaker(code: string) {
-    setTiebreakerRules((prev) =>
-      prev.includes(code) ? prev : [...prev, code]
-    );
-  }
-
-  function applyPreset(
-    preset: "ATOMIC" | "GROUPS_PLAYOFFS" | "PLAY_POKEMON" | "HYBRID_SQUADS"
-  ) {
-    setError(null);
-    if (preset === "ATOMIC") {
+  function applyPreset(preset: "atomic" | "community" | "hybrid_team") {
+    if (preset === "atomic") {
       setMode("SOLO");
-      setModality("GREAT");
-      setBestOf(3);
-      setRegistrationMode("OPEN_SIGNUP");
+      setFormatSelection("GREAT");
       setIsAtomic(true);
       setAutoAdvance(true);
-      setAutoAdvanceDelayMinutes(2);
+      setRegistrationMode("OPEN_SIGNUP");
       setChatEnabled(true);
       setRequireShowSix(true);
-      setShowSixVisibility("OPPONENT_ONLY");
       setShowSixLockPolicy("FIXED_TOURNAMENT");
-      setAllowMultiSquadPlayer(false);
+      setStageCount(1);
       setStages([
         {
-          name: "Suíço Atômico",
+          name: "Fase Única",
           format: "SWISS",
           autoRounds: true,
           maxRounds: 4,
@@ -405,205 +397,131 @@ export default function OrgNewTournamentPage() {
           durationUnit: "MINUTES",
         },
       ]);
-      return;
-    }
-
-    if (preset === "GROUPS_PLAYOFFS") {
+    } else if (preset === "community") {
       setMode("SOLO");
-      setModality("GREAT");
-      setBestOf(3);
-      setIsAtomic(false);
-      setAutoAdvance(true);
-      setChatEnabled(true);
-      setRequireShowSix(true);
-      setAllowMultiSquadPlayer(false);
-      setStages([
-        {
-          name: "Fase de Grupos",
-          format: "ROUND_ROBIN",
-          autoRounds: false,
-          maxRounds: 4,
-          playersPerGroup: 4,
-          advanceCount: 2,
-          advanceScope: "PER_GROUP",
-          timeControlScope: "PER_STAGE",
-          durationValue: 5,
-          durationUnit: "DAYS",
-        },
-        {
-          name: "Mata-Mata",
-          format: "SINGLE_ELIMINATION",
-          autoRounds: false,
-          maxRounds: 4,
-          playersPerGroup: 4,
-          advanceCount: 4,
-          advanceScope: "OVERALL",
-          timeControlScope: "PER_ROUND",
-          durationValue: 2,
-          durationUnit: "DAYS",
-        },
-      ]);
-      return;
-    }
-
-    if (preset === "PLAY_POKEMON") {
-      setMode("SOLO");
-      setModality("GREAT");
-      setBestOf(3);
+      setFormatSelection("GREAT");
       setIsAtomic(false);
       setAutoAdvance(false);
+      setRegistrationMode("OPEN_SIGNUP");
       setChatEnabled(true);
       setRequireShowSix(true);
-      setAllowMultiSquadPlayer(false);
+      setShowSixLockPolicy("FIXED_TOURNAMENT");
+      setStageCount(1);
       setStages([
         {
-          name: "Grupos Play! Pokémon",
-          format: "DOUBLE_ELIM_GROUPS",
-          autoRounds: false,
-          maxRounds: 4,
-          playersPerGroup: 8,
-          advanceCount: 2,
-          advanceScope: "PER_GROUP",
-          timeControlScope: "PER_ROUND",
-          durationValue: 1,
-          durationUnit: "DAYS",
-        },
-        {
-          name: "Top Cut",
-          format: "DOUBLE_ELIMINATION",
-          autoRounds: false,
-          maxRounds: 4,
+          name: "Fase Única",
+          format: "SWISS",
+          autoRounds: true,
+          maxRounds: 5,
           playersPerGroup: 4,
-          advanceCount: 4,
+          advanceCount: 8,
           advanceScope: "OVERALL",
           timeControlScope: "PER_ROUND",
-          durationValue: 1,
+          durationValue: 3,
           durationUnit: "DAYS",
         },
       ]);
-      return;
+    } else {
+      setMode("TEAM");
+      setFormatSelection("CUSTOM_HYBRID");
+      setIsAtomic(false);
+      setAutoAdvance(false);
+      setRegistrationMode("OPEN_SIGNUP");
+      setChatEnabled(true);
+      setRequireShowSix(true);
+      setShowSixLockPolicy("PER_ROUND");
+      handleBoardSizeChange(6);
+      setTeamMaxRosterSize(10);
+      setStageCount(2);
+      setStages(buildInitialStages(2));
     }
-
-    // HYBRID_SQUADS
-    setMode("TEAM");
-    setModality("CUSTOM_HYBRID");
-    setBestOf(3);
-    setTeamMatchSize(6);
-    setTeamMaxRosterSize(10);
-    setTeamLineupMode("CAPTAIN");
-    setBoardConfigs(buildDefaultBoards(6));
-    setIsAtomic(false);
-    setAutoAdvance(false);
-    setChatEnabled(true);
-    setRequireShowSix(true);
-    setStages([
-      {
-        name: "Fase Regular (Suíço)",
-        format: "SWISS",
-        autoRounds: true,
-        maxRounds: 5,
-        playersPerGroup: 4,
-        advanceCount: 8,
-        advanceScope: "OVERALL",
-        timeControlScope: "PER_ROUND",
-        durationValue: 7,
-        durationUnit: "DAYS",
-      },
-      {
-        name: "Playoffs Top 8",
-        format: "SINGLE_ELIMINATION",
-        autoRounds: false,
-        maxRounds: 4,
-        playersPerGroup: 4,
-        advanceCount: 4,
-        advanceScope: "OVERALL",
-        timeControlScope: "PER_ROUND",
-        durationValue: 7,
-        durationUnit: "DAYS",
-      },
-    ]);
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setSubmitting(true);
     setError(null);
+    setSubmitting(true);
 
     try {
-      const payload = {
-        name,
-        leagueId: leagueId || null,
-        mode,
-        registrationMode: isAtomic ? "OPEN_SIGNUP" : registrationMode,
-        seedingMode:
-          !hasLeague && seedingMode === "LEAGUE_RANK" ? "RANDOM" : seedingMode,
-        maxParticipants: parsedMaxParticipants,
-        bestOf,
-        battleFormat: isHybrid ? "LIMITED_CUP" : modality,
-        isHybridFormat: isHybrid,
-        allowedTags: modality === "LIMITED_CUP" ? cupAllowedTags : [],
-        bannedTags: modality === "LIMITED_CUP" ? cupBannedTags : [],
-        customFormatName:
-          modality === "LIMITED_CUP" ? customFormatName.trim() || null : null,
-        requireShowSix,
-        showSixVisibility,
-        showSixLockPolicy,
-        tiebreakerRules,
-        isAtomic,
-        startMode,
-        autoAdvanceRound: isAtomic ? true : autoAdvance,
-        autoAdvancePhase: isAtomic ? true : autoAdvance,
-        autoAdvanceDelayMinutes,
-        chatEnabled,
-        registrationOpensAt: toIsoOrNull(registrationOpensAt),
-        registrationClosesAt: toIsoOrNull(registrationClosesAt),
-        startsAt: toIsoOrNull(startsAt),
-        endsAt: toIsoOrNull(endsAt),
-        teamMatchSize: mode === "TEAM" ? teamMatchSize : null,
-        teamMaxRosterSize: mode === "TEAM" ? teamMaxRosterSize : null,
-        teamLineupMode: mode === "TEAM" ? teamLineupMode : null,
-        allowMultiSquadPlayer: mode === "TEAM" ? allowMultiSquadPlayer : false,
-        boardConfigs: isHybrid
-          ? boardConfigs.map((b) => ({
-              boardNumber: b.boardNumber,
-              battleFormat: b.battleFormat,
-              allowedTags: b.battleFormat === "LIMITED_CUP" ? b.allowedTags : [],
-              bannedTags: b.battleFormat === "LIMITED_CUP" ? b.bannedTags : [],
-              customLabel:
-                b.battleFormat === "LIMITED_CUP"
-                  ? b.customLabel.trim() || null
-                  : null,
-            }))
-          : undefined,
-        stages: stages.map((st, idx) => {
-          const option = getAllowedStageFormats(stages.length, idx).find(
-            (o) => o.value === st.format
-          );
-          const isLast = idx === stages.length - 1;
-          return {
-            name: st.name.trim() || `Fase ${idx + 1}`,
-            format: st.format,
-            autoRounds: st.format === "SWISS" ? st.autoRounds : false,
-            maxRounds:
-              st.format === "SWISS" && !st.autoRounds ? st.maxRounds : null,
-            playersPerGroup: option?.isGroupFormat ? st.playersPerGroup : null,
-            advanceCount: isLast ? null : st.advanceCount,
-            advanceScope: option?.isGroupFormat ? st.advanceScope : "OVERALL",
-            timeControlScope: st.timeControlScope,
-            durationMinutes: durationToMinutes(
-              st.durationValue,
-              st.durationUnit
-            ),
-            releaseAllRoundsAtOnce: st.timeControlScope === "PER_STAGE",
-          };
-        }),
-        openImmediately: true,
-      };
-
       const res = await fetch("/api/tournaments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          name,
+          description: description.trim() || null,
+          leagueId: leagueId || null,
+          mode,
+          registrationMode: isAtomic ? "OPEN_SIGNUP" : registrationMode,
+          seedingMode: !leagueId && seedingMode === "LEAGUE_RANK" ? "RANDOM" : seedingMode,
+          maxParticipants: maxParticipants ? Number(maxParticipants) : null,
+          bestOf,
+          battleFormat: effectiveBattleFormat,
+          isHybridFormat: isHybrid,
+          allowedTags:
+            !isHybrid && effectiveBattleFormat === "LIMITED_CUP"
+              ? allowedTags
+              : [],
+          bannedTags:
+            !isHybrid && effectiveBattleFormat === "LIMITED_CUP"
+              ? bannedTags
+              : [],
+          customFormatName:
+            !isHybrid && effectiveBattleFormat === "LIMITED_CUP"
+              ? customFormatName.trim() || null
+              : null,
+          requireShowSix,
+          showSixVisibility,
+          showSixLockPolicy,
+          tiebreakerRules,
+          isAtomic,
+          startMode,
+          autoAdvanceRound: isAtomic ? true : autoAdvance,
+          autoAdvancePhase: isAtomic ? true : autoAdvance,
+          chatEnabled,
+          registrationOpensAt: toIsoOrNull(registrationOpensAt),
+          registrationClosesAt: toIsoOrNull(registrationClosesAt),
+          startsAt: toIsoOrNull(startsAt),
+          endsAt: toIsoOrNull(endsAt),
+          stages: stages.map((st, idx) => {
+            const isLast = idx === stages.length - 1;
+            const durationMinutes = unitToMinutes(
+              st.durationValue,
+              st.durationUnit
+            );
+            return {
+              name: st.name.trim() || `Fase ${idx + 1}`,
+              format: st.format,
+              autoRounds: st.format === "SWISS" ? st.autoRounds : false,
+              maxRounds:
+                st.format === "SWISS" && !st.autoRounds ? st.maxRounds : null,
+              playersPerGroup: st.playersPerGroup,
+              advanceCount: isLast ? null : st.advanceCount,
+              advanceScope: st.advanceScope,
+              timeControlScope: st.timeControlScope,
+              durationMinutes,
+              releaseAllRoundsAtOnce: st.timeControlScope === "PER_STAGE",
+            };
+          }),
+          teamMatchSize: mode === "TEAM" ? teamMatchSize : null,
+          teamMaxRosterSize: mode === "TEAM" ? teamMaxRosterSize : null,
+          teamLineupMode: mode === "TEAM" ? teamLineupMode : null,
+          allowMultiSquadPlayer: mode === "TEAM" ? allowMultiSquadPlayer : false,
+          boardConfigs: isHybrid
+            ? boards.map((b) => ({
+                boardNumber: b.boardNumber,
+                battleFormat: b.battleFormat,
+                allowedTags:
+                  b.battleFormat === "LIMITED_CUP" ? b.allowedTags : [],
+                bannedTags:
+                  b.battleFormat === "LIMITED_CUP" ? b.bannedTags : [],
+                customLabel:
+                  b.battleFormat === "LIMITED_CUP"
+                    ? b.customLabel.trim() || null
+                    : null,
+              }))
+            : undefined,
+          openImmediately,
+        }),
       });
 
       const json = await res.json();
@@ -620,14 +538,10 @@ export default function OrgNewTournamentPage() {
     }
   }
 
-  const unusedTiebreakers = availableTiebreakers.filter(
-    (tb) => !tiebreakerRules.includes(tb.code)
-  );
-
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100">
-      <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 space-y-6">
-        <header className="border-b border-amber-500/25 pb-4 space-y-1">
+    <main className="min-h-screen bg-zinc-950 text-zinc-100 pb-24 md:pb-10">
+      <div className="mx-auto max-w-4xl px-4 py-6 sm:py-8 space-y-6">
+        <header className="border-b border-amber-500/25 pb-5 space-y-1">
           <Link
             href="/org?area=tournaments"
             className="text-xs font-semibold uppercase tracking-wider text-amber-300 hover:underline"
@@ -638,74 +552,61 @@ export default function OrgNewTournamentPage() {
             Criar Novo Torneio
           </h1>
           <p className="text-sm text-zinc-400">
-            Configure um modelo rápido abaixo ou personalize metas, fases, mesas e regras de automação.
+            Configure modalidade, estrutura de fases, agenda e regras competitivas.
           </p>
         </header>
 
         {/* PRESETS RÁPIDOS */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <button
             type="button"
-            onClick={() => applyPreset("ATOMIC")}
-            className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-left transition hover:border-amber-400"
+            onClick={() => applyPreset("atomic")}
+            className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-left transition hover:border-amber-400"
           >
-            <p className="text-xs font-bold text-amber-200">⚡ Torneio Atômico</p>
-            <p className="mt-1 text-[11px] text-zinc-300">
-              Suíço rápido (rodadas automáticas, 25 min/rodada), avanço em 2 min e chat.
+            <p className="text-sm font-bold text-amber-200">
+              ⚡ Atômico (25 min)
+            </p>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Solo, avanço automático, conta obrigatória e chat ao vivo.
             </p>
           </button>
-
           <button
             type="button"
-            onClick={() => applyPreset("GROUPS_PLAYOFFS")}
-            className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-left transition hover:border-emerald-400"
+            onClick={() => applyPreset("community")}
+            className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-left transition hover:border-emerald-400"
           >
-            <p className="text-xs font-bold text-emerald-200">
-              🏆 Grupos + Mata-Mata
+            <p className="text-sm font-bold text-emerald-200">
+              🏆 Comunitário (3 dias)
             </p>
-            <p className="mt-1 text-[11px] text-zinc-300">
-              Fase 1 Grupos (5 dias, todas as rodadas juntas) → Fase 2 Mata-Mata.
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Suíço automático, Show 6 fixo e prazo confortável por rodada.
             </p>
           </button>
-
           <button
             type="button"
-            onClick={() => applyPreset("PLAY_POKEMON")}
-            className="rounded-2xl border border-purple-500/35 bg-purple-500/10 p-3.5 text-left transition hover:border-purple-400"
+            onClick={() => applyPreset("hybrid_team")}
+            className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-left transition hover:border-sky-400"
           >
-            <p className="text-xs font-bold text-purple-200">
-              🎯 Oficial Play! Pokémon
+            <p className="text-sm font-bold text-sky-200">
+              🛡️ Esquadrões Híbrido 6×6
             </p>
-            <p className="mt-1 text-[11px] text-zinc-300">
-              Grupos em Dupla Eliminação → Top Cut em Dupla Eliminação.
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Customizável por mesa, 2 fases (Grupos + Playoffs) e Show 6 por rodada.
             </p>
           </button>
-
-          <button
-            type="button"
-            onClick={() => applyPreset("HYBRID_SQUADS")}
-            className="rounded-2xl border border-sky-500/35 bg-sky-500/10 p-3.5 text-left transition hover:border-sky-400"
-          >
-            <p className="text-xs font-bold text-sky-200">
-              🛡️ Esquadrões 6×6 Híbrido
-            </p>
-            <p className="mt-1 text-[11px] text-zinc-300">
-              1 Mega Master, 2 Ultra e 3 Great por mesa, 7 dias/rodada + Playoffs Top 8.
-            </p>
-          </button>
-        </section>
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* SEÇÃO 1: CONFIGURAÇÕES GERAIS */}
+          {/* SEÇÃO 1: IDENTIDADE, DESCRIÇÃO E MODALIDADE */}
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-              1. Configurações Gerais
+            <h2 className="text-xs font-bold uppercase tracking-wider text-amber-200">
+              1. Identidade, Liga e Modalidade
             </h2>
 
-            <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-zinc-400">
-                  Nome do Torneio
+                  Nome do Torneio *
                 </label>
                 <input
                   type="text"
@@ -719,463 +620,446 @@ export default function OrgNewTournamentPage() {
                 />
               </div>
 
-              {myLeagues.length > 0 && (
-                <div>
-                  <label className="block text-xs font-medium text-zinc-400">
-                    Vincular a uma Liga{" "}
-                    <span className="text-zinc-500">(opcional)</span>
-                  </label>
-                  <select
-                    value={leagueId}
-                    onChange={(e) => handleLeagueChange(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  >
-                    <option value="">Torneio avulso (sem liga)</option>
-                    {myLeagues.map((lg) => (
-                      <option key={lg.id} value={lg.id}>
-                        {lg.name}
-                        {(lg.rankedPlayersCount ?? 0) === 0
-                          ? " (sem ranking consolidado ainda)"
-                          : ` (${lg.rankedPlayersCount} ranqueados)`}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Liga Vinculada (opcional)
+                </label>
+                <select
+                  value={leagueId}
+                  onChange={(e) => handleLeagueChange(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
+                >
+                  <option value="">Torneio avulso (sem liga)</option>
+                  {myLeagues.map((lg) => (
+                    <option key={lg.id} value={lg.id}>
+                      {lg.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-zinc-400">
-                    Tipo de Participação
-                  </label>
-                  <select
-                    value={mode}
-                    onChange={(e) =>
-                      handleModeChange(e.target.value as "SOLO" | "TEAM")
-                    }
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  >
-                    <option value="SOLO">Individual (Solo)</option>
-                    <option value="TEAM">Esquadrões (Clãs)</option>
-                  </select>
-                </div>
+            {/* DESCRIÇÃO DO TORNEIO */}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-zinc-400">
+                  Descrição do Torneio{" "}
+                  <span className="text-zinc-500">
+                    (opcional · aparece na aba Informações, não no cartão)
+                  </span>
+                </label>
+                <span className="text-[10px] text-zinc-500">
+                  {description.length}/1500
+                </span>
+              </div>
+              <textarea
+                rows={3}
+                maxLength={1500}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Informe regras extras, premiação, cronograma ou observações importantes para os competidores..."
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+              />
+            </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-zinc-400">
-                    Modalidade Principal
-                  </label>
-                  <select
-                    value={modality}
-                    onChange={(e) =>
-                      setModality(e.target.value as ModalitySelectValue)
-                    }
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  >
-                    {BATTLE_FORMATS.map((code) => (
-                      <option key={code} value={code}>
-                        {BATTLE_FORMAT_META[code].label}
-                      </option>
-                    ))}
-                    {mode === "TEAM" && (
-                      <option value="CUSTOM_HYBRID">
-                        Customizável por Mesa (Híbrido)
-                      </option>
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-zinc-400">
-                    Formato da Série
-                  </label>
-                  <select
-                    value={bestOf}
-                    onChange={(e) => setBestOf(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  >
-                    {BEST_OF_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Tipo de Participação
+                </label>
+                <select
+                  value={mode}
+                  onChange={(e) =>
+                    handleModeChange(e.target.value as "SOLO" | "TEAM")
+                  }
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                >
+                  <option value="SOLO">Individual (Solo)</option>
+                  <option value="TEAM">Esquadrões (Clãs)</option>
+                </select>
               </div>
 
-              <p className="text-[11px] text-zinc-400">{megaAutoStatus}</p>
-
-              {/* REGRAS DA COPA TEMÁTICA UNIFORME */}
-              {!isHybrid && modality === "LIMITED_CUP" && (
-                <CupRulesEditor
-                  allowedTags={cupAllowedTags}
-                  bannedTags={cupBannedTags}
-                  onChange={({ allowedTags, bannedTags }) => {
-                    setCupAllowedTags(allowedTags);
-                    setCupBannedTags(bannedTags);
-                  }}
-                  customName={customFormatName}
-                  onCustomNameChange={setCustomFormatName}
-                  customNameLabel="Nome / legenda da Copa Temática (opcional)"
-                  customNamePlaceholder="Ex: Copa Fantasia, Copa Elemento..."
-                  accent="amber"
-                />
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-zinc-400">
-                    Inscrição
-                  </label>
-                  <select
-                    value={isAtomic ? "OPEN_SIGNUP" : registrationMode}
-                    disabled={isAtomic}
-                    onChange={(e) =>
-                      setRegistrationMode(
-                        e.target.value as "OPEN_SIGNUP" | "MANUAL_ONLY"
-                      )
-                    }
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 disabled:opacity-60 focus:border-amber-400 focus:outline-none"
-                  >
-                    <option value="OPEN_SIGNUP">
-                      Aberta (jogadores com conta)
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Modalidade Principal
+                </label>
+                <select
+                  value={formatSelection}
+                  onChange={(e) =>
+                    setFormatSelection(
+                      e.target.value as BattleFormatCode | "CUSTOM_HYBRID"
+                    )
+                  }
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                >
+                  {BATTLE_FORMATS.map((code) => (
+                    <option key={code} value={code}>
+                      {BATTLE_FORMAT_META[code].label}
                     </option>
-                    <option value="MANUAL_ONLY">
-                      Manual pelo Admin (sem exigir conta)
+                  ))}
+                  {mode === "TEAM" && (
+                    <option value="CUSTOM_HYBRID">
+                      Customizável por Mesa (Híbrido)
                     </option>
-                  </select>
-                </div>
+                  )}
+                </select>
+                <p className="mt-1 text-[11px] text-zinc-500">{megaSummary}</p>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-zinc-400">
-                    Distribuição de Grupos/Chaves
-                  </label>
-                  <select
-                    value={seedingMode}
-                    onChange={(e) =>
-                      setSeedingMode(
-                        e.target.value as "RANDOM" | "LEAGUE_RANK" | "MANUAL"
-                      )
-                    }
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  >
-                    <option value="RANDOM">Sorteio Automático</option>
-                    {hasLeague && (
-                      <option value="LEAGUE_RANK">
-                        Ranking da Liga (Equilibrado)
-                      </option>
-                    )}
-                    <option value="MANUAL">Seed Manual pelo Admin</option>
-                  </select>
-                  {seedingMode === "LEAGUE_RANK" && leagueHasNoRanking && (
-                    <p className="mt-1 text-[11px] text-amber-300">
-                      Esta liga ainda não possui ranking consolidado — ao iniciar o torneio, o sistema aplicará sorteio automático como fallback.
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Formato da Série
+                </label>
+                <select
+                  value={bestOf}
+                  onChange={(e) => setBestOf(Number(e.target.value))}
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                >
+                  {BEST_OF_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {!isHybrid && effectiveBattleFormat === "LIMITED_CUP" && (
+              <CupRulesEditor
+                allowedTags={allowedTags}
+                bannedTags={bannedTags}
+                onChange={({ allowedTags: a, bannedTags: b }) => {
+                  setAllowedTags(a);
+                  setBannedTags(b);
+                }}
+                customName={customFormatName}
+                onCustomNameChange={setCustomFormatName}
+                accent="amber"
+              />
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Inscrição
+                </label>
+                <select
+                  value={isAtomic ? "OPEN_SIGNUP" : registrationMode}
+                  disabled={isAtomic}
+                  onChange={(e) =>
+                    setRegistrationMode(
+                      e.target.value as "OPEN_SIGNUP" | "MANUAL_ONLY"
+                    )
+                  }
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm disabled:opacity-50"
+                >
+                  <option value="OPEN_SIGNUP">Aberta (com conta)</option>
+                  <option value="MANUAL_ONLY">Manual pelo Admin</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Distribuição (Seeding)
+                </label>
+                <select
+                  value={seedingMode}
+                  onChange={(e) =>
+                    setSeedingMode(
+                      e.target.value as "RANDOM" | "MANUAL" | "LEAGUE_RANK"
+                    )
+                  }
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                >
+                  <option value="RANDOM">Sorteio Automático</option>
+                  {leagueId && (
+                    <option value="LEAGUE_RANK">Ranking da Liga</option>
+                  )}
+                  <option value="MANUAL">Seed Manual</option>
+                </select>
+                {leagueId &&
+                  seedingMode === "LEAGUE_RANK" &&
+                  selectedLeague?.rankedPlayersCount === 0 && (
+                    <p className="mt-1 text-[10px] text-amber-300">
+                      Esta liga ainda não tem ranking consolidado — o sistema fará sorteio automático como fallback.
                     </p>
                   )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-zinc-400">
-                    Limite de Vagas{" "}
-                    <span className="text-zinc-500">(vazio = livre)</span>
-                  </label>
-                  <input
-                    type="number"
-                    min={2}
-                    max={512}
-                    value={maxParticipants}
-                    onChange={(e) => setMaxParticipants(e.target.value)}
-                    placeholder="Ex: 32"
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  />
-                </div>
               </div>
 
-              {/* CONFIGURAÇÃO DE ESQUADRÕES E MESAS */}
-              {mode === "TEAM" && (
-                <div className="rounded-xl border border-sky-500/30 bg-zinc-950/60 p-4 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                      Configuração de Confronto por Esquadrões
-                    </h3>
-                    <span className="text-[11px] text-zinc-400">
-                      {isHybrid
-                        ? "Cada mesa possui seu próprio meta (Megas automáticas)"
-                        : `Todas as ${teamMatchSize} mesas usarão ${
-                            BATTLE_FORMAT_META[modality as BattleFormatCode]
-                              ?.label ?? modality
-                          }`}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs text-zinc-400">
-                        Titulares por rodada (mesas)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={15}
-                        value={teamMatchSize}
-                        onChange={(e) =>
-                          handleTeamMatchSizeChange(Number(e.target.value))
-                        }
-                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-zinc-400">
-                        Máximo do elenco (com reservas)
-                      </label>
-                      <input
-                        type="number"
-                        min={teamMatchSize}
-                        max={30}
-                        value={teamMaxRosterSize}
-                        onChange={(e) =>
-                          setTeamMaxRosterSize(
-                            Math.max(teamMatchSize, Number(e.target.value))
-                          )
-                        }
-                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-zinc-400">
-                        Escalação das mesas
-                      </label>
-                      <select
-                        value={teamLineupMode}
-                        onChange={(e) =>
-                          setTeamLineupMode(
-                            e.target.value as "CAPTAIN" | "AUTO"
-                          )
-                        }
-                        className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
-                      >
-                        <option value="CAPTAIN">Capitão / Admin escala</option>
-                        <option value="AUTO">Escalação Automática</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 text-xs cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={allowMultiSquadPlayer}
-                      onChange={(e) =>
-                        setAllowMultiSquadPlayer(e.target.checked)
-                      }
-                      className="mt-0.5 h-4 w-4 accent-amber-400"
-                    />
-                    <span className="leading-snug text-zinc-200">
-                      Permitir que o mesmo jogador jogue por mais de um esquadrão neste torneio
-                      <span className="block text-[11px] text-zinc-400">
-                        Em confrontos diretos entre dois esquadrões com o mesmo jogador, quem o escalar primeiro fixa o jogador para o seu lado naquele confronto.
-                      </span>
-                    </span>
-                  </label>
-
-                  {isHybrid && (
-                    <div className="space-y-3 pt-1">
-                      <p className="text-[11px] text-zinc-400">
-                        Defina o meta de cada mesa. Ao escolher{" "}
-                        <strong className="text-emerald-300">
-                          Copa Temática
-                        </strong>
-                        , configure as tags permitidas/proibidas e a legenda que aparecerá na inscrição e escalação.
-                      </p>
-
-                      <div className="space-y-2.5">
-                        {boardConfigs.map((b) => {
-                          const bMega = getFormatMegaRules(
-                            b.battleFormat,
-                            b.battleFormat === "LIMITED_CUP" ? b.bannedTags : []
-                          );
-                          return (
-                            <div
-                              key={b.boardNumber}
-                              className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 space-y-2.5"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-2.5">
-                                  <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-xs font-bold text-sky-300">
-                                    Mesa {b.boardNumber}
-                                  </span>
-
-                                  <select
-                                    value={b.battleFormat}
-                                    onChange={(e) =>
-                                      updateBoard(b.boardNumber, {
-                                        battleFormat: e.target
-                                          .value as BattleFormatCode,
-                                      })
-                                    }
-                                    className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
-                                  >
-                                    {BATTLE_FORMATS.map((code) => (
-                                      <option key={code} value={code}>
-                                        {BATTLE_FORMAT_META[code].label}
-                                      </option>
-                                    ))}
-                                  </select>
-
-                                  <span
-                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                                      bMega.allowMegas
-                                        ? "border-pink-500/40 bg-pink-500/10 text-pink-200"
-                                        : "border-zinc-700 bg-zinc-950 text-zinc-400"
-                                    }`}
-                                  >
-                                    {bMega.allowMegas
-                                      ? "1 Mega automática"
-                                      : "Sem Mega"}
-                                  </span>
-                                </div>
-
-                                <span className="text-[11px] text-zinc-400 truncate max-w-full">
-                                  Legenda:{" "}
-                                  <span className="text-zinc-200">
-                                    {formatBoardFormatSummary(b)}
-                                  </span>
-                                </span>
-                              </div>
-
-                              {b.battleFormat === "LIMITED_CUP" && (
-                                <CupRulesEditor
-                                  compact
-                                  defaultExpanded={false}
-                                  allowedTags={b.allowedTags}
-                                  bannedTags={b.bannedTags}
-                                  onChange={({ allowedTags, bannedTags }) =>
-                                    updateBoard(b.boardNumber, {
-                                      allowedTags,
-                                      bannedTags,
-                                    })
-                                  }
-                                  customName={b.customLabel}
-                                  onCustomNameChange={(val) =>
-                                    updateBoard(b.boardNumber, {
-                                      customLabel: val,
-                                    })
-                                  }
-                                  customNameLabel={`Legenda da Mesa ${b.boardNumber} (opcional)`}
-                                  customNamePlaceholder="Ex: Copa Noturna, Copa Elemento..."
-                                  accent="amber"
-                                />
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              <div>
+                <label className="block text-xs font-medium text-zinc-400">
+                  Limite de Vagas (vazio = livre)
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  max={512}
+                  value={maxParticipants}
+                  onChange={(e) => setMaxParticipants(e.target.value)}
+                  placeholder="Sem limite"
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
+
+            {/* CONFIGURAÇÕES DE ESQUADRÕES */}
+            {mode === "TEAM" && (
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs text-zinc-400">
+                      Titulares por confronto (mesas)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={15}
+                      value={teamMatchSize}
+                      onChange={(e) =>
+                        handleBoardSizeChange(Number(e.target.value))
+                      }
+                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400">
+                      Máximo no elenco (com reservas)
+                    </label>
+                    <input
+                      type="number"
+                      min={teamMatchSize}
+                      max={30}
+                      value={teamMaxRosterSize}
+                      onChange={(e) =>
+                        setTeamMaxRosterSize(
+                          Math.max(teamMatchSize, Number(e.target.value))
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400">
+                      Escalação por rodada
+                    </label>
+                    <select
+                      value={teamLineupMode}
+                      onChange={(e) =>
+                        setTeamLineupMode(e.target.value as "CAPTAIN" | "AUTO")
+                      }
+                      className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm"
+                    >
+                      <option value="CAPTAIN">Capitão / Admin do Squad</option>
+                      <option value="AUTO">Automática</option>
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowMultiSquadPlayer}
+                    onChange={(e) => setAllowMultiSquadPlayer(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-amber-400"
+                  />
+                  <span className="leading-snug text-zinc-200">
+                    Permitir jogador inscrito em mais de um esquadrão
+                    <span className="block text-[11px] text-zinc-500">
+                      Em confrontos diretos entre dois esquadrões com o mesmo jogador, quem escalar primeiro fixa o jogador para o seu lado.
+                    </span>
+                  </span>
+                </label>
+
+                {isHybrid && (
+                  <div className="space-y-2.5 border-t border-zinc-800 pt-3">
+                    <p className="text-xs font-semibold text-sky-300">
+                      Modalidade por Mesa ({boards.length} mesas)
+                    </p>
+                    <div className="space-y-2">
+                      {boards.map((board, idx) => (
+                        <div
+                          key={board.boardNumber}
+                          className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-3 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-zinc-200">
+                              Mesa {board.boardNumber}
+                            </span>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={board.battleFormat}
+                                onChange={(e) =>
+                                  setBoards((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx
+                                        ? {
+                                            ...item,
+                                            battleFormat: e.target
+                                              .value as BattleFormatCode,
+                                          }
+                                        : item
+                                    )
+                                  )
+                                }
+                                className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs"
+                              >
+                                {BATTLE_FORMATS.map((code) => (
+                                  <option key={code} value={code}>
+                                    {BATTLE_FORMAT_META[code].label}
+                                  </option>
+                                ))}
+                              </select>
+                              <span className="text-[10px] text-zinc-400">
+                                {formatBoardFormatSummary({
+                                  battleFormat: board.battleFormat,
+                                  allowedTags: board.allowedTags,
+                                  bannedTags: board.bannedTags,
+                                  customLabel: board.customLabel || null,
+                                })}
+                              </span>
+                            </div>
+                          </div>
+
+                          {board.battleFormat === "LIMITED_CUP" && (
+                            <CupRulesEditor
+                              compact
+                              defaultExpanded={false}
+                              allowedTags={board.allowedTags}
+                              bannedTags={board.bannedTags}
+                              customName={board.customLabel}
+                              customNameLabel={`Legenda da Mesa ${board.boardNumber} (opcional)`}
+                              onCustomNameChange={(val) =>
+                                setBoards((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? { ...item, customLabel: val }
+                                      : item
+                                  )
+                                )
+                              }
+                              onChange={({ allowedTags: a, bannedTags: b }) =>
+                                setBoards((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? {
+                                          ...item,
+                                          allowedTags: a,
+                                          bannedTags: b,
+                                        }
+                                      : item
+                                  )
+                                )
+                              }
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
-          {/* SEÇÃO 2: ESTRUTURA DE FASES E TEMPO */}
+          {/* SEÇÃO 2: ESTRUTURA DE FASES */}
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
-            <div className="space-y-1">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                2. Estrutura de Fases e Tempo dos Confrontos
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                2. Estrutura de Fases
               </h2>
-              <p className="text-xs text-zinc-500">
-                Em fase única, use Suíço, Liga (Pontos Corridos) ou Mata-Mata. Em 2 ou 3 fases, a separação em Grupos e o formato Play! Pokémon ficam disponíveis com distribuição equilibrada automática.
-              </p>
-            </div>
-
-            <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-950 p-1">
-              {[1, 2, 3].map((count) => {
-                const active = stages.length === count;
-                return (
+              <div className="flex items-center gap-1.5">
+                {[1, 2, 3].map((cnt) => (
                   <button
-                    key={count}
+                    key={cnt}
                     type="button"
-                    onClick={() => handleStageCountChange(count)}
-                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                      active
-                        ? "bg-amber-400 text-zinc-950"
-                        : "text-zinc-400 hover:text-zinc-200"
+                    onClick={() => handleStageCountChange(cnt)}
+                    className={`rounded-lg border px-3 py-1 text-xs font-semibold transition ${
+                      stageCount === cnt
+                        ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
-                    {count === 1 ? "Fase Única" : `${count} Fases`}
+                    {cnt} {cnt === 1 ? "Fase" : "Fases"}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
 
-            <div className="space-y-4">
+            <div className="space-y-3">
               {stages.map((st, idx) => {
                 const isLast = idx === stages.length - 1;
-                const allowedFormats = getAllowedStageFormats(
+                const allowedOptions = getAllowedStageFormats(
                   stages.length,
                   idx
                 );
-                const selectedOption = allowedFormats.find(
+                const selectedOpt = allowedOptions.find(
                   (o) => o.value === st.format
                 );
-                const isGroup = Boolean(selectedOption?.isGroupFormat);
-                const isSingleLeague =
-                  stages.length === 1 && st.format === "ROUND_ROBIN";
-                const minPerGroup =
+                const isGroup = Boolean(selectedOpt?.isGroupFormat);
+                const minGroupSize =
                   st.format === "DOUBLE_ELIM_GROUPS" ? 4 : 3;
 
                 return (
                   <div
                     key={idx}
-                    className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-4"
+                    className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 space-y-3"
                   >
-                    <span className="inline-block rounded-md border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
-                      Fase {idx + 1} de {stages.length}
-                    </span>
+                    <p className="text-xs font-bold text-zinc-200">
+                      Fase {idx + 1} {isLast && stages.length > 1 ? "(Final)" : ""}
+                    </p>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs text-zinc-400">
+                        <label className="block text-[11px] text-zinc-400">
                           Nome da Fase
                         </label>
                         <input
                           type="text"
-                          required
-                          minLength={2}
-                          maxLength={50}
                           value={st.name}
                           onChange={(e) =>
                             updateStage(idx, { name: e.target.value })
                           }
-                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
+                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs text-zinc-400">
-                          Formato da Fase
+                        <label className="block text-[11px] text-zinc-400">
+                          Formato
                         </label>
                         <select
                           value={st.format}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const nextFmt = e.target.value as StageFormatCode;
                             updateStage(idx, {
-                              format: e.target.value as StageFormatCode,
-                            })
-                          }
-                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
+                              format: nextFmt,
+                              timeControlScope:
+                                nextFmt === "ROUND_ROBIN"
+                                  ? st.timeControlScope
+                                  : "PER_ROUND",
+                              playersPerGroup:
+                                nextFmt === "DOUBLE_ELIM_GROUPS"
+                                  ? Math.max(4, st.playersPerGroup)
+                                  : Math.max(3, st.playersPerGroup),
+                            });
+                          }}
+                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs"
                         >
-                          {allowedFormats.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
+                          {allowedOptions.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
                             </option>
                           ))}
                         </select>
                       </div>
                     </div>
 
-                    {st.format === "SWISS" && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {st.format === "SWISS" && (
                         <div>
-                          <label className="block text-xs text-zinc-400">
-                            Quantidade de Rodadas (Suíço)
+                          <label className="block text-[11px] text-zinc-400">
+                            Rodadas (Suíço)
                           </label>
                           <select
                             value={st.autoRounds ? "AUTO" : "MANUAL"}
@@ -1184,153 +1068,115 @@ export default function OrgNewTournamentPage() {
                                 autoRounds: e.target.value === "AUTO",
                               })
                             }
-                            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-amber-400 focus:outline-none"
+                            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
                           >
                             <option value="AUTO">
-                              Automático (calculado ao fechar inscrições)
+                              Automático
+                              {maxParticipants
+                                ? ` (~${computeRecommendedSwissRounds(
+                                    Number(maxParticipants)
+                                  )} rod.)`
+                                : " (ao iniciar)"}
                             </option>
-                            <option value="MANUAL">
-                              Definir manualmente
-                            </option>
+                            <option value="MANUAL">Manual</option>
                           </select>
                         </div>
+                      )}
 
-                        {st.autoRounds ? (
-                          <div className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2.5 text-xs text-zinc-300 sm:mt-5">
-                            {parsedMaxParticipants ? (
-                              <>
-                                Com <strong>{parsedMaxParticipants}</strong>{" "}
-                                vagas, a estimativa é{" "}
-                                <strong className="text-amber-300">
-                                  {computeRecommendedSwissRounds(
-                                    parsedMaxParticipants
-                                  )}{" "}
-                                  rodada(s)
-                                </strong>{" "}
-                                (ajustado pelo total real na largada).
-                              </>
-                            ) : (
-                              <>
-                                O número ideal de rodadas será definido automaticamente quando as inscrições fecharem e o torneio iniciar.
-                              </>
-                            )}
-                          </div>
-                        ) : (
+                      {st.format === "SWISS" && !st.autoRounds && (
+                        <div>
+                          <label className="block text-[11px] text-zinc-400">
+                            Nº de Rodadas
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={st.maxRounds}
+                            onChange={(e) =>
+                              updateStage(idx, {
+                                maxRounds: Number(e.target.value),
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                      )}
+
+                      {isGroup && (
+                        <div>
+                          <label className="block text-[11px] text-zinc-400">
+                            Limite por Grupo (mín. {minGroupSize})
+                          </label>
+                          <input
+                            type="number"
+                            min={minGroupSize}
+                            max={64}
+                            value={st.playersPerGroup}
+                            onChange={(e) =>
+                              updateStage(idx, {
+                                playersPerGroup: Math.max(
+                                  minGroupSize,
+                                  Number(e.target.value)
+                                ),
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                      )}
+
+                      {!isLast && (
+                        <>
                           <div>
-                            <label className="block text-xs text-zinc-400">
-                              Número fixo de rodadas
+                            <label className="block text-[11px] text-zinc-400">
+                              Classificados p/ Fase {idx + 2}
                             </label>
                             <input
                               type="number"
                               min={1}
-                              max={20}
-                              value={st.maxRounds}
+                              max={256}
+                              value={st.advanceCount}
                               onChange={(e) =>
                                 updateStage(idx, {
-                                  maxRounds: Math.max(
-                                    1,
-                                    Number(e.target.value)
-                                  ),
+                                  advanceCount: Number(e.target.value),
                                 })
                               }
-                              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
+                              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
                             />
                           </div>
-                        )}
-                      </div>
-                    )}
 
-                    {isSingleLeague && (
-                      <p className="rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs text-zinc-400">
-                        Modo <strong className="text-zinc-200">Liga / Pontos Corridos</strong>: todos os inscritos disputam em tabela única, enfrentando-se entre si.
-                      </p>
-                    )}
-
-                    {(isGroup || !isLast) && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        {isGroup && (
-                          <div>
-                            <label className="block text-xs text-zinc-400">
-                              Limite de participantes por grupo
-                            </label>
-                            <input
-                              type="number"
-                              min={minPerGroup}
-                              max={64}
-                              value={st.playersPerGroup}
-                              onChange={(e) =>
-                                updateStage(idx, {
-                                  playersPerGroup: Math.max(
-                                    minPerGroup,
-                                    Number(e.target.value)
-                                  ),
-                                })
-                              }
-                              className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
-                            />
-                            <p className="mt-1 text-[10px] text-zinc-500">
-                              Mín. {minPerGroup}/grupo · distribuição equilibrada automática na largada.
-                            </p>
-                          </div>
-                        )}
-
-                        {!isLast && (
-                          <>
+                          {isGroup && (
                             <div>
-                              <label className="block text-xs text-zinc-400">
-                                Classificados para a Fase {idx + 2}
+                              <label className="block text-[11px] text-zinc-400">
+                                Critério de Classificação
                               </label>
-                              <input
-                                type="number"
-                                min={1}
-                                max={256}
-                                value={st.advanceCount}
+                              <select
+                                value={st.advanceScope}
                                 onChange={(e) =>
                                   updateStage(idx, {
-                                    advanceCount: Math.max(
-                                      1,
-                                      Number(e.target.value)
-                                    ),
+                                    advanceScope: e.target.value as
+                                      | "OVERALL"
+                                      | "PER_GROUP",
                                   })
                                 }
-                                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
-                              />
+                                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                              >
+                                <option value="PER_GROUP">Por grupo</option>
+                                <option value="OVERALL">
+                                  Tabela geral da fase
+                                </option>
+                              </select>
                             </div>
+                          )}
+                        </>
+                      )}
+                    </div>
 
-                            {isGroup && (
-                              <div>
-                                <label className="block text-xs text-zinc-400">
-                                  Critério de classificação
-                                </label>
-                                <select
-                                  value={st.advanceScope}
-                                  onChange={(e) =>
-                                    updateStage(idx, {
-                                      advanceScope: e.target.value as
-                                        | "OVERALL"
-                                        | "PER_GROUP",
-                                    })
-                                  }
-                                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
-                                >
-                                  <option value="PER_GROUP">
-                                    Melhores de cada grupo
-                                  </option>
-                                  <option value="OVERALL">
-                                    Classificação geral da fase
-                                  </option>
-                                </select>
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-zinc-800/80">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-zinc-800/70 pt-3">
                       <div>
-                        <label className="block text-xs text-zinc-400">
-                          Regra de Tempo da Fase
+                        <label className="block text-[11px] text-zinc-400">
+                          Regra de Tempo
                         </label>
                         <select
                           value={st.timeControlScope}
@@ -1341,22 +1187,20 @@ export default function OrgNewTournamentPage() {
                                 | "PER_STAGE",
                             })
                           }
-                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
+                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
                         >
-                          <option value="PER_ROUND">
-                            Por rodada (uma rodada por vez)
-                          </option>
+                          <option value="PER_ROUND">Por rodada</option>
                           {st.format === "ROUND_ROBIN" && (
                             <option value="PER_STAGE">
-                              Por fase inteira (libera todas as rodadas juntas)
+                              Fase inteira (todas as rodadas juntas)
                             </option>
                           )}
                         </select>
                       </div>
 
                       <div>
-                        <label className="block text-xs text-zinc-400">
-                          Tempo Limite (manual)
+                        <label className="block text-[11px] text-zinc-400">
+                          Tempo Limite
                         </label>
                         <input
                           type="number"
@@ -1371,12 +1215,12 @@ export default function OrgNewTournamentPage() {
                               ),
                             })
                           }
-                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
+                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs text-zinc-400">
+                        <label className="block text-[11px] text-zinc-400">
                           Unidade
                         </label>
                         <select
@@ -1386,7 +1230,7 @@ export default function OrgNewTournamentPage() {
                               durationUnit: e.target.value as TimeUnit,
                             })
                           }
-                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm"
+                          className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
                         >
                           <option value="MINUTES">Minutos</option>
                           <option value="HOURS">Horas</option>
@@ -1394,19 +1238,28 @@ export default function OrgNewTournamentPage() {
                         </select>
                       </div>
                     </div>
+
+                    <p className="text-[11px] text-zinc-500">
+                      Duração configurada:{" "}
+                      <strong className="text-zinc-300">
+                        {formatDurationMinutes(
+                          unitToMinutes(st.durationValue, st.durationUnit)
+                        )}
+                      </strong>
+                    </p>
                   </div>
                 );
               })}
             </div>
           </section>
 
-          {/* SEÇÃO 3: AGENDA, INSCRIÇÕES E INÍCIO */}
+          {/* SEÇÃO 3: AGENDA */}
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-              3. Agenda, Inscrições e Início do Torneio
+            <h2 className="text-xs font-bold uppercase tracking-wider text-amber-200">
+              3. Agenda e Início
             </h2>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs text-zinc-400">
                   Modo de Início
@@ -1416,43 +1269,25 @@ export default function OrgNewTournamentPage() {
                   onChange={(e) =>
                     setStartMode(e.target.value as "MANUAL" | "AUTOMATIC")
                   }
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
                 >
-                  <option value="MANUAL">Manual (admin inicia)</option>
-                  <option value="AUTOMATIC">
-                    Automático (na data/hora definida)
-                  </option>
+                  <option value="MANUAL">Manual pelo Organizador</option>
+                  <option value="AUTOMATIC">Automático na data agendada</option>
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs text-zinc-400">
-                  Data/Hora de Início{" "}
-                  {startMode === "AUTOMATIC" ? "(obrigatório)" : "(opcional)"}
-                </label>
+              <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 text-xs cursor-pointer self-end">
                 <input
-                  type="datetime-local"
-                  required={startMode === "AUTOMATIC"}
-                  value={startsAt}
-                  onChange={(e) => setStartsAt(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm [color-scheme:dark]"
+                  type="checkbox"
+                  checked={openImmediately}
+                  onChange={(e) => setOpenImmediately(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-500"
                 />
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400">
-                  Data/Hora de Término (opcional / indefinido)
-                </label>
-                <input
-                  type="datetime-local"
-                  value={endsAt}
-                  onChange={(e) => setEndsAt(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm [color-scheme:dark]"
-                />
-              </div>
+                <span>Abrir inscrições imediatamente ao criar</span>
+              </label>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-zinc-400">
                   Abertura das Inscrições (opcional)
@@ -1461,7 +1296,7 @@ export default function OrgNewTournamentPage() {
                   type="datetime-local"
                   value={registrationOpensAt}
                   onChange={(e) => setRegistrationOpensAt(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm [color-scheme:dark]"
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark]"
                 />
               </div>
 
@@ -1473,20 +1308,46 @@ export default function OrgNewTournamentPage() {
                   type="datetime-local"
                   value={registrationClosesAt}
                   onChange={(e) => setRegistrationClosesAt(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm [color-scheme:dark]"
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400">
+                  Data/Hora de Início{" "}
+                  {startMode === "AUTOMATIC" ? "*" : "(opcional)"}
+                </label>
+                <input
+                  type="datetime-local"
+                  required={startMode === "AUTOMATIC"}
+                  value={startsAt}
+                  onChange={(e) => setStartsAt(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400">
+                  Prazo Final (opcional)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={endsAt}
+                  onChange={(e) => setEndsAt(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs [color-scheme:dark]"
                 />
               </div>
             </div>
           </section>
 
           {/* SEÇÃO 4: SHOW 6, AUTOMAÇÃO, CHAT E DESEMPATES */}
-          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-5">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-amber-200">
               4. Show 6, Automação, Chat e Desempates
             </h2>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-3 text-sm cursor-pointer">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={requireShowSix}
@@ -1496,44 +1357,41 @@ export default function OrgNewTournamentPage() {
                 <span>Exigir cadastro de Show 6</span>
               </label>
 
-              <label
-                className={`flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-3 text-sm ${
-                  isAtomic ? "opacity-80 cursor-not-allowed" : "cursor-pointer"
-                }`}
-              >
+              <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={isAtomic ? true : autoAdvance}
                   disabled={isAtomic}
+                  checked={isAtomic ? true : autoAdvance}
                   onChange={(e) => setAutoAdvance(e.target.checked)}
                   className="mt-0.5 h-4 w-4 accent-emerald-500"
                 />
-                <span className="leading-snug">
+                <span>
                   Liberar próximas rodadas e fases automaticamente
-                  <span className="block text-[11px] text-zinc-500">
-                    Ao concluir todos os jogos; em grupos com rodadas juntas, dispara a próxima fase.
+                  <span className="block text-[10px] text-zinc-500">
+                    Ao concluir todos os jogos; a rodada final encerra o torneio automaticamente.
                   </span>
                 </span>
               </label>
 
-              <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-3 text-sm cursor-pointer">
+              <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={isAtomic}
                   onChange={(e) => {
-                    const checked = e.target.checked;
-                    setIsAtomic(checked);
-                    if (checked) {
+                    const next = e.target.checked;
+                    setIsAtomic(next);
+                    if (next) {
                       setAutoAdvance(true);
                       setRegistrationMode("OPEN_SIGNUP");
+                      setChatEnabled(true);
                     }
                   }}
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-amber-400"
                 />
                 <span>Modo Atômico (conta obrigatória + avanço dinâmico)</span>
               </label>
 
-              <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-3 text-sm cursor-pointer">
+              <label className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={chatEnabled}
@@ -1557,7 +1415,7 @@ export default function OrgNewTournamentPage() {
                         e.target.value as "OPPONENT_ONLY" | "PUBLIC"
                       )
                     }
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
                   >
                     <option value="OPPONENT_ONLY">
                       Apenas adversário da rodada
@@ -1577,7 +1435,7 @@ export default function OrgNewTournamentPage() {
                         e.target.value as "FIXED_TOURNAMENT" | "PER_ROUND"
                       )
                     }
-                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs"
                   >
                     <option value="FIXED_TOURNAMENT">
                       Fixo no torneio inteiro
@@ -1591,45 +1449,29 @@ export default function OrgNewTournamentPage() {
             )}
 
             {/* ORDEM DOS CRITÉRIOS DE DESEMPATE */}
-            <div className="space-y-2.5 pt-2 border-t border-zinc-800/80">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Ordem dos Critérios de Desempate
-                </h3>
-                {unusedTiebreakers.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {unusedTiebreakers.map((tb) => (
-                      <button
-                        key={tb.code}
-                        type="button"
-                        onClick={() => addTiebreaker(tb.code)}
-                        className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300 hover:border-amber-400 hover:text-amber-200"
-                      >
-                        + {tb.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+            <div className="space-y-2 border-t border-zinc-800/80 pt-3">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Ordem dos Critérios de Desempate
+              </p>
 
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {tiebreakerRules.map((code, idx) => {
-                  const meta = tiebreakerMetaMap.get(code);
+                  const meta = TIEBREAKER_CATALOG.find((t) => t.code === code);
                   if (!meta) return null;
                   return (
                     <div
                       key={code}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="font-mono text-xs font-bold text-emerald-400">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="font-mono font-bold text-emerald-400 shrink-0">
                           {idx + 1}º
                         </span>
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-zinc-100">
+                          <p className="font-semibold text-zinc-100 truncate">
                             {meta.label}
                           </p>
-                          <p className="text-[11px] text-zinc-500">
+                          <p className="text-[11px] text-zinc-500 truncate">
                             {meta.description}
                           </p>
                         </div>
@@ -1640,7 +1482,7 @@ export default function OrgNewTournamentPage() {
                           type="button"
                           disabled={idx === 0}
                           onClick={() => moveTiebreaker(idx, -1)}
-                          className="rounded border border-zinc-800 px-2 py-1 text-xs text-zinc-300 hover:border-zinc-600 disabled:opacity-30"
+                          className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-zinc-500 disabled:opacity-30"
                         >
                           ↑
                         </button>
@@ -1648,15 +1490,15 @@ export default function OrgNewTournamentPage() {
                           type="button"
                           disabled={idx === tiebreakerRules.length - 1}
                           onClick={() => moveTiebreaker(idx, 1)}
-                          className="rounded border border-zinc-800 px-2 py-1 text-xs text-zinc-300 hover:border-zinc-600 disabled:opacity-30"
+                          className="rounded border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-zinc-500 disabled:opacity-30"
                         >
                           ↓
                         </button>
                         <button
                           type="button"
                           disabled={tiebreakerRules.length <= 1}
-                          onClick={() => removeTiebreaker(code)}
-                          className="rounded border border-red-500/35 px-2 py-1 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-30"
+                          onClick={() => toggleTiebreaker(code)}
+                          className="rounded border border-red-500/35 px-2 py-0.5 text-[11px] text-red-300 hover:bg-red-500/10 disabled:opacity-30"
                         >
                           ✕
                         </button>
@@ -1665,32 +1507,65 @@ export default function OrgNewTournamentPage() {
                   );
                 })}
               </div>
+
+              {availableTiebreakers.some(
+                (t) => !tiebreakerRules.includes(t.code)
+              ) && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {availableTiebreakers
+                    .filter((t) => !tiebreakerRules.includes(t.code))
+                    .map((t) => (
+                      <button
+                        key={t.code}
+                        type="button"
+                        onClick={() => toggleTiebreaker(t.code)}
+                        className="rounded-lg border border-dashed border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-400 hover:border-emerald-400 hover:text-emerald-200"
+                      >
+                        + {t.label}
+                      </button>
+                    ))}
+                </div>
+              )}
             </div>
           </section>
 
           {error && (
-            <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+            <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
               {error}
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-3">
+          <div className="flex justify-end gap-3">
             <Link
               href="/org?area=tournaments"
-              className="rounded-xl border border-zinc-700 px-5 py-2.5 text-sm font-semibold text-zinc-300 hover:border-zinc-500"
+              className="rounded-xl border border-zinc-700 px-5 py-2.5 text-sm font-medium text-zinc-300 hover:border-zinc-500"
             >
               Cancelar
             </Link>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-xl bg-emerald-500 px-6 py-2.5 text-sm font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+              className="rounded-xl bg-amber-400 px-6 py-2.5 text-sm font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
             >
-              {submitting ? "Criando torneio..." : "Criar Torneio"}
+              {submitting ? "Criando..." : "Criar Torneio"}
             </button>
           </div>
         </form>
       </div>
     </main>
+  );
+}
+
+export default function OrgNewTournamentPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-zinc-950 text-zinc-100 p-8 text-center text-sm text-zinc-400">
+          Carregando criador de torneio...
+        </main>
+      }
+    >
+      <OrgNewTournamentContent />
+    </Suspense>
   );
 }

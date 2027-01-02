@@ -13,6 +13,7 @@ import { finalizeTournamentAndAwards } from "@/lib/tournament-progression";
 import { resolveExpiredMatchesForTournament } from "@/lib/match-timeouts";
 import { computeSquadIndividualRanking } from "@/lib/squad-stats";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
+import { getPrimarySquadTagsByPlayerIds } from "@/lib/primary-squad";
 import { formatCupRulesSummary } from "@/lib/battle-formats";
 
 const actionSchema = z.object({
@@ -101,17 +102,23 @@ export async function GET(
       ),
     ];
 
-    const [players, teams, bestAwards] = await Promise.all([
-      playerIds.length > 0
-        ? db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
-        : Promise.resolve([]),
-      teamIds.length > 0
-        ? db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
-        : Promise.resolve([]),
-      tournament.mode === "TEAM" && playerIds.length > 0
-        ? getBestAwardByPlayerIds(playerIds)
-        : Promise.resolve({}),
-    ]);
+    const [players, teams, bestAwards, primarySquadByPlayerId] =
+      await Promise.all([
+        playerIds.length > 0
+          ? db.orm.public.Player.where((p) => p.id.in(playerIds)).all()
+          : Promise.resolve([]),
+        teamIds.length > 0
+          ? db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
+          : Promise.resolve([]),
+        tournament.mode === "TEAM" && playerIds.length > 0
+          ? getBestAwardByPlayerIds(playerIds)
+          : Promise.resolve({}),
+        tournament.mode === "SOLO" && playerIds.length > 0
+          ? getPrimarySquadTagsByPlayerIds(playerIds)
+          : Promise.resolve(
+              {} as Record<string, { teamId: string; tag: string; name: string }>
+            ),
+      ]);
 
     const teamMap: Record<string, (typeof teams)[number]> = {};
     for (const tm of teams) teamMap[tm.id] = tm;
@@ -122,6 +129,10 @@ export async function GET(
     const participantById: Record<string, (typeof participantsRaw)[number]> = {};
     const nickByParticipantId: Record<string, string> = {};
     const countryCodeByParticipantId: Record<string, string | null> = {};
+    const primarySquadByParticipantId: Record<
+      string,
+      { teamId: string; tag: string; name: string } | null
+    > = {};
 
     for (const p of participantsRaw) {
       participantById[p.id] = p;
@@ -135,13 +146,16 @@ export async function GET(
         : p.playerId
         ? (playerById[p.playerId]?.countryCode ?? null)
         : null;
+      primarySquadByParticipantId[p.id] =
+        tournament.mode === "SOLO" && p.playerId
+          ? (primarySquadByPlayerId[p.playerId] ?? null)
+          : null;
     }
 
     const myParticipant = session
       ? participantsRaw.find((p) => p.playerId === session.player.id) ?? null
       : null;
 
-    // Identifica todos os Participant.id vinculados ao usuário logado (Solo ou Esquadrão)
     const myParticipantIdSet = new Set<string>();
     if (myParticipant) {
       myParticipantIdSet.add(myParticipant.id);
@@ -170,14 +184,6 @@ export async function GET(
     const stages = stagesRaw.sort((a, b) => a.order - b.order);
     const stageById = new Map(stages.map((s) => [s.id, s]));
 
-    // =========================================================
-    // PRIVACIDADE ESTRITA DE SHOW 6 (SOLO):
-    // - requireShowSix === false → tudo vazio.
-    // - PUBLIC: todos veem após início (e em PER_ROUND, só após revelação dupla ou fim do confronto).
-    // - OPPONENT_ONLY: NINGUÉM (nem Master/Admin) vê o time fora do confronto específico em que joga.
-    //   - Em FIXED_TOURNAMENT: vê o time do adversário apenas dentro do confronto contra ele após o início.
-    //   - Em PER_ROUND: vê o próprio time sempre; o do adversário SOMENTE após revelação dupla.
-    // =========================================================
     const showSixByMatchKey: Record<
       string,
       Array<{
@@ -253,13 +259,11 @@ export async function GET(
         (typeof showSixEntries)[number]
       >();
 
-      // Próprio time (em torneio fixo) sempre visível para o próprio jogador
       if (!isPerRound && myParticipant?.playerId) {
         const myFixed = pickEntryForMatch(myParticipant.playerId, 0, 0);
         if (myFixed) allowedParticipantEntries.set(myParticipant.id, myFixed);
       }
 
-      // Mapa global por participante SÓ existe quando showSixVisibility === "PUBLIC" (e fixo após início)
       if (!isPerRound && isPublic && isStartedOrEnded) {
         for (const p of participantsRaw) {
           if (!p.playerId) continue;
@@ -390,6 +394,7 @@ export async function GET(
       }).map((s) => ({
         ...s,
         countryCode: countryCodeByParticipantId[s.participantId] ?? null,
+        primarySquad: primarySquadByParticipantId[s.participantId] ?? null,
       }));
 
       const projectedMatches =
@@ -478,6 +483,7 @@ export async function GET(
     }).map((s) => ({
       ...s,
       countryCode: countryCodeByParticipantId[s.participantId] ?? null,
+      primarySquad: primarySquadByParticipantId[s.participantId] ?? null,
     }));
 
     const individualRanking =

@@ -26,13 +26,15 @@ export async function GET(
     const session = await getCurrentUser();
     const isOwner = Boolean(session && session.player.id === player.id);
 
-    const [participations, awardsRaw, subMatchesAsA, subMatchesAsB] =
-      await Promise.all([
-        db.orm.public.Participant.where({ playerId: player.id }).all(),
-        db.orm.public.Award.where({ playerId: player.id }).all(),
-        db.orm.public.SubMatch.where({ playerAId: player.id }).all(),
-        db.orm.public.SubMatch.where({ playerBId: player.id }).all(),
-      ]);
+    const [participations, awardsRaw, teamMemberships] = await Promise.all([
+      db.orm.public.Participant.where({ playerId: player.id }).all(),
+      db.orm.public.Award.where({ playerId: player.id }).all(),
+      db.orm.public.TeamMember
+        .where({ playerId: player.id, status: "ACCEPTED" })
+        .all(),
+    ]);
+
+    const squadIds = teamMemberships.map((m) => m.teamId);
 
     const tournamentIds = [
       ...new Set(
@@ -53,26 +55,46 @@ export async function GET(
 
     const participantIds = participations.map((p) => p.id);
 
-    const [tournaments, leagues, matchesAsA, matchesAsB] = await Promise.all([
-      tournamentIds.length > 0
-        ? db.orm.public.Tournament
-            .where((t) => t.id.in(tournamentIds))
-            .all()
-        : Promise.resolve([]),
-      leagueIds.length > 0
-        ? db.orm.public.League.where((l) => l.id.in(leagueIds)).all()
-        : Promise.resolve([]),
-      participantIds.length > 0
-        ? db.orm.public.Match
-            .where((m) => m.participantAId.in(participantIds))
-            .all()
-        : Promise.resolve([]),
-      participantIds.length > 0
-        ? db.orm.public.Match
-            .where((m) => m.participantBId.in(participantIds))
-            .all()
-        : Promise.resolve([]),
-    ]);
+    const [tournaments, leagues, matchesAsA, matchesAsB, squadsRaw] =
+      await Promise.all([
+        tournamentIds.length > 0
+          ? db.orm.public.Tournament
+              .where((t) => t.id.in(tournamentIds))
+              .all()
+          : Promise.resolve([]),
+        leagueIds.length > 0
+          ? db.orm.public.League.where((l) => l.id.in(leagueIds)).all()
+          : Promise.resolve([]),
+        participantIds.length > 0
+          ? db.orm.public.Match
+              .where((m) => m.participantAId.in(participantIds))
+              .all()
+          : Promise.resolve([]),
+        participantIds.length > 0
+          ? db.orm.public.Match
+              .where((m) => m.participantBId.in(participantIds))
+              .all()
+          : Promise.resolve([]),
+        squadIds.length > 0
+          ? db.orm.public.Team.where((t) => t.id.in(squadIds)).all()
+          : Promise.resolve([]),
+      ]);
+
+    const mySquads = squadsRaw
+      .filter((t) => !t.deletedAt)
+      .sort((a, b) => a.tag.localeCompare(b.tag, "pt-BR"))
+      .map((t) => ({ id: t.id, tag: t.tag, name: t.name }));
+
+    let primarySquad: { id: string; tag: string; name: string } | null = null;
+    if (player.showPrimarySquadTag && mySquads.length > 0) {
+      if (player.primarySquadId) {
+        primarySquad =
+          mySquads.find((s) => s.id === player.primarySquadId) ?? null;
+      }
+      if (!primarySquad && mySquads.length === 1) {
+        primarySquad = mySquads[0];
+      }
+    }
 
     const tournamentMap: Record<string, (typeof tournaments)[number]> = {};
     for (const t of tournaments) tournamentMap[t.id] = t;
@@ -91,15 +113,6 @@ export async function GET(
       if (m.status !== "COMPLETED" || !m.winnerId) continue;
 
       if (myParticipantIdSet.has(m.winnerId)) wins++;
-      else losses++;
-    }
-
-    const seenSubMatches = new Set<string>();
-    for (const sm of [...subMatchesAsA, ...subMatchesAsB]) {
-      if (seenSubMatches.has(sm.id)) continue;
-      seenSubMatches.add(sm.id);
-      if (sm.status !== "COMPLETED" || !sm.winnerPlayerId) continue;
-      if (sm.winnerPlayerId === player.id) wins++;
       else losses++;
     }
 
@@ -164,7 +177,11 @@ export async function GET(
         friendCode: player.friendCode,
         countryCode: player.countryCode,
         region: player.region,
+        showPrimarySquadTag: player.showPrimarySquadTag,
+        primarySquadId: player.primarySquadId,
       },
+      primarySquad,
+      mySquads,
       isOwner,
       bestAward,
       trophyCounts,

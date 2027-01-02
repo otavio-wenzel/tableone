@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { normalizeNick } from "@/lib/auth/nick";
 import { awardLeaguePodium, getLeagueAdminRole } from "@/lib/leagues";
 import { getBestAwardByPlayerIds } from "@/lib/awards";
+import { getPrimarySquadTagsByPlayerIds } from "@/lib/primary-squad";
 import { isValidCountryInput, normalizeCountryCode } from "@/lib/countries";
 
 const leagueActionSchema = z.discriminatedUnion("action", [
@@ -88,18 +89,20 @@ export async function GET(
     const adminUserIds = [...new Set(adminsRaw.map((a) => a.userId))];
     const adminUserIdSet = new Set(adminUserIds);
 
-    const [players, adminPlayers, teams, bestAwards] = await Promise.all([
-      allPlayerIds.length > 0
-        ? db.orm.public.Player.where((p) => p.id.in(allPlayerIds)).all()
-        : Promise.resolve([]),
-      adminUserIds.length > 0
-        ? db.orm.public.Player.where((p) => p.userId.in(adminUserIds)).all()
-        : Promise.resolve([]),
-      teamIds.length > 0
-        ? db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
-        : Promise.resolve([]),
-      getBestAwardByPlayerIds(allPlayerIds),
-    ]);
+    const [players, adminPlayers, teams, bestAwards, primarySquadByPlayerId] =
+      await Promise.all([
+        allPlayerIds.length > 0
+          ? db.orm.public.Player.where((p) => p.id.in(allPlayerIds)).all()
+          : Promise.resolve([]),
+        adminUserIds.length > 0
+          ? db.orm.public.Player.where((p) => p.userId.in(adminUserIds)).all()
+          : Promise.resolve([]),
+        teamIds.length > 0
+          ? db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
+          : Promise.resolve([]),
+        getBestAwardByPlayerIds(allPlayerIds),
+        getPrimarySquadTagsByPlayerIds(allPlayerIds),
+      ]);
 
     const playerMap: Record<string, (typeof players)[number]> = {};
     for (const pl of players) playerMap[pl.id] = pl;
@@ -129,6 +132,9 @@ export async function GET(
           playerId: s.playerId,
           teamId: s.teamId,
           teamTag: tm?.tag ?? null,
+          primarySquad: s.playerId
+            ? (primarySquadByPlayerId[s.playerId] ?? null)
+            : null,
           displayName:
             pl?.displayNick ?? (tm ? `${tm.tag} ${tm.name}` : "Competidor"),
           profileNick: pl?.displayNick ?? null,
@@ -150,6 +156,7 @@ export async function GET(
           playerId: m.playerId,
           displayNick: pl?.displayNick ?? "Treinador",
           countryCode: pl?.countryCode ?? null,
+          primarySquad: primarySquadByPlayerId[m.playerId] ?? null,
           hasAccount: Boolean(pl?.userId),
           isAdmin: Boolean(pl?.userId && adminUserIdSet.has(pl.userId)),
           viaTournament: m.viaTournament,
@@ -165,7 +172,6 @@ export async function GET(
           userId: canSeeMasterRole ? a.userId : undefined,
           displayNick: pl?.displayNick ?? "Organizador",
           countryCode: pl?.countryCode ?? null,
-          // Somente admins da liga veem a tag MASTER; visitantes e participantes veem apenas ADMIN
           role: canSeeMasterRole ? a.role : ("ADMIN" as const),
           isSelf: session ? a.userId === session.user.id : false,
         };
@@ -251,7 +257,6 @@ export async function POST(
 
     const d = parsed.data;
 
-    // 1. PARTICIPAR DA LIGA (QUALQUER USUÁRIO LOGADO)
     if (d.action === "join_league") {
       const existing = await db.orm.public.LeagueMember
         .where({ leagueId: league.id, playerId: session.player.id })
@@ -290,7 +295,6 @@ export async function POST(
       );
     }
 
-    // 2. DEIXAR DE SER ADMIN (NÃO-MASTER)
     if (d.action === "step_down_admin") {
       if (myAdminRow.role === "MASTER") {
         return NextResponse.json(
@@ -320,7 +324,6 @@ export async function POST(
       });
     }
 
-    // 3. GESTÃO DE ADMINS (EXCLUSIVO MASTER)
     if (
       d.action === "add_admin" ||
       d.action === "remove_admin" ||
@@ -474,7 +477,6 @@ export async function POST(
       });
     }
 
-    // 4. PREMIAR TOP 4 DA LIGA
     const awarded = await awardLeaguePodium(league.id);
     await db.orm.public.AuditLog.create({
       actorUserId: session.user.id,

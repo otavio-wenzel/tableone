@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { AwardBadge } from "@/components/AwardBadge";
 import { CountryBadge } from "@/components/CountryBadge";
+import { SquadTagBadge } from "@/components/SquadTagBadge";
 import { ActionToast, type ToastMessage } from "@/components/ActionToast";
 import { OrgContextButton } from "@/components/OrgContextButton";
 import type { BestAwardBadge } from "@/lib/awards-constants";
@@ -13,6 +14,12 @@ import {
   getBattleFormatBadgeClass,
   TOURNAMENT_STATUS_LABELS,
 } from "@/lib/tournament-constants";
+
+interface PrimarySquadRef {
+  teamId: string;
+  tag: string;
+  name: string;
+}
 
 interface LeagueDetailData {
   league: {
@@ -34,6 +41,7 @@ interface LeagueDetailData {
     id: string;
     rank: number | null;
     teamTag: string | null;
+    primarySquad?: PrimarySquadRef | null;
     displayName: string;
     profileNick: string | null;
     countryCode: string | null;
@@ -47,6 +55,7 @@ interface LeagueDetailData {
     playerId: string;
     displayNick: string;
     countryCode: string | null;
+    primarySquad?: PrimarySquadRef | null;
     viaTournament: boolean;
     joinedAt: string;
     bestAward: BestAwardBadge | null;
@@ -304,6 +313,12 @@ function LeagueDetailContent() {
                             </span>
                           )}
                           <CountryBadge countryCode={row.countryCode} />
+                          {row.primarySquad && (
+                            <SquadTagBadge
+                              tag={row.primarySquad.tag}
+                              name={row.primarySquad.name}
+                            />
+                          )}
                           <AwardBadge award={row.bestAward} />
                         </div>
                       </td>
@@ -350,7 +365,7 @@ function LeagueDetailContent() {
                           )}`}
                         >
                           {t.isHybridFormat
-                            ? "Esquadrões Híbrido"
+                            ? "Híbrido"
                             : BATTLE_FORMAT_LABELS[t.battleFormat] ??
                               t.battleFormat}
                         </span>
@@ -366,7 +381,7 @@ function LeagueDetailContent() {
           </section>
         )}
 
-        {/* ABA 3: COMUNIDADE (PARTICIPANTES + ORGANIZADORES) */}
+        {/* ABA 3: COMUNIDADE */}
         {activeTab === "community" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <section className="lg:col-span-8 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
@@ -398,6 +413,12 @@ function LeagueDetailContent() {
                           {m.displayNick}
                         </Link>
                         <CountryBadge countryCode={m.countryCode} />
+                        {m.primarySquad && (
+                          <SquadTagBadge
+                            tag={m.primarySquad.tag}
+                            name={m.primarySquad.name}
+                          />
+                        )}
                         <AwardBadge award={m.bestAward} />
                       </div>
                       <span className="text-[11px] text-zinc-500">

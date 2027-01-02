@@ -8,7 +8,10 @@ import {
   validateBestOfScore,
 } from "@/lib/bracket-engine";
 import { recalculateTeamMatchFromSubMatches } from "@/lib/squads";
-import { tryAutoAdvanceTournament } from "@/lib/tournament-progression";
+import {
+  finalizeTournamentAndAwards,
+  tryAutoAdvanceTournament,
+} from "@/lib/tournament-progression";
 
 const reportSubMatchSchema = z.object({
   scoreA: z.number().int().min(-1).max(7),
@@ -79,6 +82,23 @@ export async function POST(
       );
     }
 
+    if (asAdmin) {
+      if (
+        tournament.status !== "IN_PROGRESS" &&
+        tournament.status !== "COMPLETED"
+      ) {
+        return NextResponse.json(
+          { error: "Não é possível alterar placares neste status do torneio." },
+          { status: 409 }
+        );
+      }
+    } else if (tournament.status !== "IN_PROGRESS") {
+      return NextResponse.json(
+        { error: "O torneio não está em andamento." },
+        { status: 409 }
+      );
+    }
+
     const scoreErr = validateBestOfScore(scoreA, scoreB, tournament.bestOf, {
       isAdmin: asAdmin,
     });
@@ -95,8 +115,10 @@ export async function POST(
       ? subMatch.playerAId
       : subMatch.playerBId;
 
-    // 1. OVERRIDE ADMIN
+    // 1. OVERRIDE ADMIN (INCLUSIVE PÓS-FINALIZAÇÃO COM REAVALIAÇÃO AUTOMÁTICA)
     if (asAdmin) {
+      const wasCompleted = tournament.status === "COMPLETED";
+
       await db.orm.public.SubMatch
         .where({ id: subMatch.id })
         .updateFirst({
@@ -109,7 +131,31 @@ export async function POST(
           version: subMatch.version + 1,
         });
 
-      const recalc = await recalculateTeamMatchFromSubMatches(match.id);
+      const recalc = await recalculateTeamMatchFromSubMatches(match.id, {
+        allowTiebreakerBoard: !wasCompleted,
+      });
+
+      if (wasCompleted) {
+        const reeval =
+          recalc?.status === "COMPLETED"
+            ? await finalizeTournamentAndAwards(
+                tournament.id,
+                session.user.id,
+                { isReevaluation: true }
+              )
+            : null;
+
+        return NextResponse.json({
+          ok: true,
+          status: "COMPLETED",
+          matchRecalc: recalc,
+          autoAdvance: { advanced: true, finalized: Boolean(reeval?.ok) },
+          message: reeval?.ok
+            ? `Mesa corrigida pelo administrador. ${reeval.message}`
+            : "Mesa corrigida pelo administrador. Verifique o placar do confronto.",
+        });
+      }
+
       const autoRes =
         recalc?.status === "COMPLETED"
           ? await tryAutoAdvanceTournament(tournament.id, session.user.id)

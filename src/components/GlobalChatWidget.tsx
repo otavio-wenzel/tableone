@@ -29,12 +29,14 @@ interface ActiveChatSummary {
 interface ChatMessageItem {
   id: string;
   content: string;
+  isSystem?: boolean;
   mentionedPlayerIds: string[];
   createdAt: string;
   sender: {
-    playerId: string;
+    playerId: string | null;
     displayNick: string;
     isAdmin: boolean;
+    isSystem?: boolean;
     bestAward: BestAwardBadge | null;
   };
 }
@@ -266,7 +268,7 @@ export function GlobalChatWidget() {
         map[c.tournamentId] = false;
         continue;
       }
-      if (myId && c.lastMessageSenderId === myId) {
+      if (myId && c.lastMessageSenderId && c.lastMessageSenderId === myId) {
         map[c.tournamentId] = false;
         continue;
       }
@@ -393,7 +395,6 @@ export function GlobalChatWidget() {
 
   return (
     <>
-      {/* BALÃO FLUTUANTE ARRASTÁVEL */}
       {!drawerOpen && prefs.chatBubbleVisible && pos && (
         <div
           style={{ left: pos.x, top: pos.y }}
@@ -447,14 +448,12 @@ export function GlobalChatWidget() {
         </div>
       )}
 
-      {/* JANELA FLUTUANTE MULTI-CHAT */}
       {drawerOpen && (
         <div
           role="dialog"
           aria-label="Chats ativos de torneios"
           className="fixed bottom-20 right-3 left-3 sm:left-auto sm:right-5 sm:bottom-5 z-50 flex h-[70vh] max-h-[540px] sm:w-[600px] flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950/95 shadow-2xl backdrop-blur-md"
         >
-          {/* TOPO DA JANELA */}
           <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-sm font-bold text-emerald-300">
@@ -497,7 +496,6 @@ export function GlobalChatWidget() {
             </div>
           ) : (
             <div className="flex flex-1 min-h-0 flex-col sm:flex-row">
-              {/* BARRA LATERAL DE TORNEIOS ATIVOS */}
               <aside className="flex sm:w-44 shrink-0 gap-1 overflow-x-auto sm:overflow-y-auto sm:flex-col border-b sm:border-b-0 sm:border-r border-zinc-800 bg-zinc-900/50 p-2 [color-scheme:dark]">
                 {activeChats.map((c) => {
                   const selected = c.slug === selectedSlug;
@@ -535,7 +533,6 @@ export function GlobalChatWidget() {
                 })}
               </aside>
 
-              {/* ÁREA DE MENSAGENS DA SALA ATIVA */}
               <div className="flex flex-1 min-w-0 min-h-0 flex-col">
                 {selectedChatSummary && (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 px-3 py-2 text-xs">
@@ -597,6 +594,33 @@ export function GlobalChatWidget() {
                         </p>
                       ) : (
                         room.messages.map((m) => {
+                          if (m.isSystem || m.sender.isSystem || !m.sender.playerId) {
+                            return (
+                              <div
+                                key={m.id}
+                                className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
+                                    <span>⚡ Table One</span>
+                                    <span className="rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold uppercase text-emerald-200">
+                                      Sistema
+                                    </span>
+                                  </span>
+                                  <span className="text-[10px] text-emerald-300/70 shrink-0">
+                                    {new Date(m.createdAt).toLocaleTimeString(
+                                      "pt-BR",
+                                      { hour: "2-digit", minute: "2-digit" }
+                                    )}
+                                  </span>
+                                </div>
+                                <p className="text-emerald-100 whitespace-pre-wrap break-words">
+                                  {m.content}
+                                </p>
+                              </div>
+                            );
+                          }
+
                           const mentionsMe =
                             room.myPlayerId !== null &&
                             m.mentionedPlayerIds.includes(room.myPlayerId);

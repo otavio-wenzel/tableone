@@ -5,6 +5,7 @@ import type { CatalogMove, CatalogSpecies } from "./ShowSixBuilder";
 import { ShowSixTeamCard, type TeamCardSlot } from "./ShowSixTeamCard";
 import { SquadSubMatchPanel } from "./SquadSubMatchPanel";
 import { CountryBadge } from "./CountryBadge";
+import { SquadTagBadge } from "./SquadTagBadge";
 import {
   EliminationFunnelBracket,
   type ProjectedFunnelSlot,
@@ -17,6 +18,12 @@ import {
 import { SquadIndividualRankingPanel } from "./SquadIndividualRankingPanel";
 import type { IndividualPlayerStatRow } from "@/lib/squad-stats";
 import type { BattleFormatCode } from "@/lib/battle-formats";
+
+interface PrimarySquadRef {
+  teamId: string;
+  tag: string;
+  name: string;
+}
 
 interface MatchParty {
   id: string;
@@ -55,6 +62,7 @@ interface StandingItem {
   participantId: string;
   displayNick: string;
   countryCode?: string | null;
+  primarySquad?: PrimarySquadRef | null;
   groupNumber: number | null;
   wins: number;
   technicalWins?: number;
@@ -94,6 +102,8 @@ interface TournamentBracketPanelProps {
   tournamentStatus: string;
   tournamentMode?: string;
   isAdmin: boolean;
+  hideAdminStageActions?: boolean;
+  refreshKey?: number;
   catalog: {
     species: CatalogSpecies[];
     moves: Record<string, CatalogMove>;
@@ -153,6 +163,8 @@ export function TournamentBracketPanel({
   tournamentStatus,
   tournamentMode = "SOLO",
   isAdmin,
+  hideAdminStageActions = false,
+  refreshKey = 0,
   catalog,
   onTournamentUpdated,
 }: TournamentBracketPanelProps) {
@@ -197,7 +209,6 @@ export function TournamentBracketPanel({
   const [activeSoloMatchId, setActiveSoloMatchId] = useState<string | null>(
     null
   );
-  // Controle de expansão sob demanda para confrontos de Esquadrão (matchId -> expanded)
   const [expandedTeamMatches, setExpandedTeamMatches] = useState<
     Record<string, boolean>
   >({});
@@ -266,7 +277,7 @@ export function TournamentBracketPanel({
 
   useEffect(() => {
     loadMatches();
-  }, [loadMatches]);
+  }, [loadMatches, refreshKey]);
 
   const myParticipantIdSet = useMemo(
     () => new Set(myParticipantIds),
@@ -412,7 +423,12 @@ export function TournamentBracketPanel({
         ),
       },
       canReportPlayer: Boolean(isOpen && (isA || isB)),
-      canAdminSet: Boolean(isAdmin && tournamentStatus === "IN_PROGRESS"),
+      // Admin pode ajustar placares durante o torneio ou após COMPLETED (com reavaliação automática)
+      canAdminSet: Boolean(
+        isAdmin &&
+          (tournamentStatus === "IN_PROGRESS" ||
+            tournamentStatus === "COMPLETED")
+      ),
       canSelectShowSix,
     };
   }, [
@@ -514,8 +530,10 @@ export function TournamentBracketPanel({
       }
       setNotice({ type: "ok", text: json.message ?? "Placar enviado!" });
       await loadMatches();
-      if (json.autoAdvance?.finalized) {
-        setActiveTopView("overall");
+      if (json.autoAdvance?.finalized || tournamentStatus === "COMPLETED") {
+        if (json.autoAdvance?.finalized && tournamentStatus !== "COMPLETED") {
+          setActiveTopView("overall");
+        }
         onTournamentUpdated?.();
       }
     } finally {
@@ -567,7 +585,6 @@ export function TournamentBracketPanel({
       m.resolution === "VOIDED";
     const badge = getMatchBadge(m);
 
-    // Destaca se o jogador faz parte do confronto (tanto em Solo quanto em Esquadrões)
     const isMyMatch = Boolean(
       (m.participantA && myParticipantIdSet.has(m.participantA.id)) ||
         (m.participantB && myParticipantIdSet.has(m.participantB.id))
@@ -576,8 +593,6 @@ export function TournamentBracketPanel({
     const hasBothSides = Boolean(m.participantA && m.participantB);
     const canOpenSoloModal = !isTeamMode && hasBothSides;
 
-    // Em Esquadrões: seu próprio confronto (ou quando clicado no funil) já abre expandido;
-    // confrontos externos abrem super compactos e expandem ao clicar!
     const isTeamExpanded = Boolean(
       isTeamMode &&
         hasBothSides &&
@@ -597,7 +612,8 @@ export function TournamentBracketPanel({
       isAdmin &&
       m.status !== "BYE" &&
       hasBothSides &&
-      tournamentStatus === "IN_PROGRESS";
+      (tournamentStatus === "IN_PROGRESS" ||
+        tournamentStatus === "COMPLETED");
 
     const isPerRound =
       tournamentMeta.requireShowSix &&
@@ -612,7 +628,11 @@ export function TournamentBracketPanel({
       : Boolean(m.revealReadyB);
 
     const needsMyShowSix = Boolean(
-      !isTeamMode && isMyMatch && isPerRound && m.status === "SCHEDULED" && !myHasTeam
+      !isTeamMode &&
+        isMyMatch &&
+        isPerRound &&
+        m.status === "SCHEDULED" &&
+        !myHasTeam
     );
     const needsMyReveal = Boolean(
       !isTeamMode &&
@@ -638,9 +658,6 @@ export function TournamentBracketPanel({
       b: m.status === "COMPLETED" && !isTechOrVoid ? String(m.scoreB) : "",
     };
 
-    // =========================================================
-    // CARD ULTRA-COMPACTO PARA CONFRONTOS EXTERNOS (NÃO É SEU MATCH E NÃO ESTÁ EXPANDIDO)
-    // =========================================================
     if (!isMyMatch && !isAdmin && !isTeamExpanded) {
       return (
         <button
@@ -720,9 +737,6 @@ export function TournamentBracketPanel({
       );
     }
 
-    // =========================================================
-    // CARD COMPLETO (SEU CONFRONTO EM DESTAQUE, ADMIN OU CONFRONTO EXPANDIDO)
-    // =========================================================
     return (
       <div
         key={m.id}
@@ -926,7 +940,9 @@ export function TournamentBracketPanel({
               onClick={() => handleReportScore(m.id, true)}
               className="rounded-lg border border-amber-400/50 bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40"
             >
-              Confirmar (Admin)
+              {tournamentStatus === "COMPLETED"
+                ? "Corrigir (Admin)"
+                : "Confirmar (Admin)"}
             </button>
           </div>
         )}
@@ -938,7 +954,10 @@ export function TournamentBracketPanel({
             matchId={m.id}
             tournamentStatus={tournamentStatus}
             isAdmin={isAdmin}
-            onUpdated={loadMatches}
+            onUpdated={async () => {
+              await loadMatches();
+              onTournamentUpdated?.();
+            }}
           />
         )}
       </div>
@@ -1013,6 +1032,12 @@ export function TournamentBracketPanel({
                       {s.displayNick}
                     </span>
                     <CountryBadge countryCode={s.countryCode} />
+                    {!isTeamMode && s.primarySquad && (
+                      <SquadTagBadge
+                        tag={s.primarySquad.tag}
+                        name={s.primarySquad.name}
+                      />
+                    )}
                     {s.disqualified && (
                       <span className="rounded bg-red-500/20 px-1 py-0.5 text-[9px] font-bold text-red-300 no-underline">
                         DQ
@@ -1052,7 +1077,6 @@ export function TournamentBracketPanel({
     </div>
   );
 
-  // Ordena confrontos da rodada colocando os do próprio usuário no topo
   const filteredStageMatches = currentStage
     ? currentStage.matches
         .filter((m) => {
@@ -1142,26 +1166,28 @@ export function TournamentBracketPanel({
           )}
         </div>
 
-        {isAdmin && tournamentStatus === "IN_PROGRESS" && (
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleStageAction("generate_next")}
-              className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-            >
-              Avançar Rodada / Fase
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => handleStageAction("finalize_tournament")}
-              className="rounded-lg border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
-            >
-              🏆 Finalizar e Premiar
-            </button>
-          </div>
-        )}
+        {!hideAdminStageActions &&
+          isAdmin &&
+          tournamentStatus === "IN_PROGRESS" && (
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleStageAction("generate_next")}
+                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+              >
+                Avançar Rodada / Fase
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleStageAction("finalize_tournament")}
+                className="rounded-lg border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+              >
+                🏆 Finalizar
+              </button>
+            </div>
+          )}
       </div>
 
       {notice && (
@@ -1258,6 +1284,12 @@ export function TournamentBracketPanel({
                             {row.displayNick}
                           </span>
                           <CountryBadge countryCode={row.countryCode} />
+                          {!isTeamMode && row.primarySquad && (
+                            <SquadTagBadge
+                              tag={row.primarySquad.tag}
+                              name={row.primarySquad.name}
+                            />
+                          )}
                           {row.disqualified && (
                             <span className="rounded bg-red-500/20 px-1 py-0.5 text-[9px] font-bold text-red-300 no-underline">
                               DQ

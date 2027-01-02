@@ -1962,10 +1962,24 @@
                   "kind": "scalar"
                 }
               },
+              "primarySquadId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/uuid@1",
+                  "kind": "scalar"
+                }
+              },
               "region": {
                 "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "showPrimarySquadTag": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
                   "kind": "scalar"
                 }
               },
@@ -2208,8 +2222,14 @@
                 "normalizedNick": {
                   "column": "normalizedNick"
                 },
+                "primarySquadId": {
+                  "column": "primarySquadId"
+                },
                 "region": {
                   "column": "region"
+                },
+                "showPrimarySquadTag": {
+                  "column": "showPrimarySquadTag"
                 },
                 "updatedAt": {
                   "column": "updatedAt"
@@ -4216,6 +4236,13 @@
                   }
                 }
               },
+              "description": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "endsAt": {
                 "nullable": true,
                 "type": {
@@ -4673,6 +4700,9 @@
                 "deletedAt": {
                   "column": "deletedAt"
                 },
+                "description": {
+                  "column": "description"
+                },
                 "endsAt": {
                   "column": "endsAt"
                 },
@@ -5005,6 +5035,13 @@
                   "kind": "scalar"
                 }
               },
+              "isSystem": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/bool@1",
+                  "kind": "scalar"
+                }
+              },
               "mentionedPlayerIds": {
                 "many": {
                   "elementNullable": false
@@ -5016,7 +5053,7 @@
                 }
               },
               "playerId": {
-                "nullable": false,
+                "nullable": true,
                 "type": {
                   "codecId": "pg/uuid@1",
                   "kind": "scalar"
@@ -5033,7 +5070,7 @@
             "relations": {
               "player": {
                 "cardinality": "N:1",
-                "nullable": false,
+                "nullable": true,
                 "on": {
                   "localFields": [
                     "playerId"
@@ -5074,6 +5111,9 @@
                 },
                 "id": {
                   "column": "id"
+                },
+                "isSystem": {
+                  "column": "isSystem"
                 },
                 "mentionedPlayerIds": {
                   "column": "mentionedPlayerIds"
@@ -6907,10 +6947,24 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "primarySquadId": {
+                  "codecId": "pg/uuid@1",
+                  "dataType": "pg/uuid",
+                  "nullable": true
+                },
                 "region": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": true
+                },
+                "showPrimarySquadTag": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
                 },
                 "updatedAt": {
                   "codecId": "pg/timestamptz-date@1",
@@ -8863,6 +8917,11 @@
                     "precision": 3
                   }
                 },
+                "description": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "endsAt": {
                   "codecId": "pg/timestamptz-date@1",
                   "dataType": "pg/timestamptz",
@@ -9504,6 +9563,15 @@
                   "dataType": "pg/uuid",
                   "nullable": false
                 },
+                "isSystem": {
+                  "codecId": "pg/bool@1",
+                  "dataType": "pg/bool",
+                  "default": {
+                    "kind": "literal",
+                    "value": false
+                  },
+                  "nullable": false
+                },
                 "mentionedPlayerIds": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -9515,7 +9583,7 @@
                 "playerId": {
                   "codecId": "pg/uuid@1",
                   "dataType": "pg/uuid",
-                  "nullable": false
+                  "nullable": true
                 },
                 "tournamentId": {
                   "codecId": "pg/uuid@1",
@@ -10086,7 +10154,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "06edebc46dd31a84b4cc3960b640818696c49e3072e8d8670611eaa6ebbab916"
+    "storageHash": "72e412c0bba00ae00b5f22ad98889ac67d650387c64a50a10b03deae627a2bad"
   },
   "execution": {
     "executionHash": "6bd0e4407b7c4273daec23fb76286ee79ebc9d43a6e1f1a43c67a16b8cbf11f7",
