@@ -106,10 +106,25 @@ export async function GET() {
     }
 
     const ids = active.map((t) => t.id);
-    const [participants, stages] = await Promise.all([
+    const leagueIds = [
+      ...new Set(
+        active
+          .map((t) => t.leagueId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
+
+    const [participants, stages, leagues] = await Promise.all([
       db.orm.public.Participant.where((p) => p.tournamentId.in(ids)).all(),
       db.orm.public.TournamentStage.where((s) => s.tournamentId.in(ids)).all(),
+      leagueIds.length > 0
+        ? db.orm.public.League.where((l) => l.id.in(leagueIds)).all()
+        : Promise.resolve([]),
     ]);
+
+    const leagueById = new Map(
+      leagues.filter((l) => !l.deletedAt).map((l) => [l.id, l])
+    );
 
     const countByTournament = new Map<string, number>();
     for (const p of participants) {
@@ -130,9 +145,12 @@ export async function GET() {
       const tStages = (stagesByTournament.get(t.id) ?? []).sort(
         (a, b) => a.order - b.order
       );
+      const lg = t.leagueId ? (leagueById.get(t.leagueId) ?? null) : null;
+
       return {
         id: t.id,
         leagueId: t.leagueId,
+        league: lg ? { id: lg.id, name: lg.name, slug: lg.slug } : null,
         name: t.name,
         slug: t.slug,
         status: t.status,
@@ -223,7 +241,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Validação por fase seguindo o catálogo permitido para (totalStages, idx)
     const totalStages = d.stages.length;
     for (let i = 0; i < totalStages; i++) {
       const stage = d.stages[i];
@@ -286,7 +303,6 @@ export async function POST(request: Request) {
         ? "RANDOM"
         : d.seedingMode;
 
-    // Regras de Copa Temática e Megas 100% automáticas pelo meta
     const cleanAllowedTags =
       !isHybridFormat && d.battleFormat === "LIMITED_CUP"
         ? sanitizeCupTags(d.allowedTags)

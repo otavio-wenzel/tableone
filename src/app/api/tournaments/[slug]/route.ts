@@ -69,7 +69,6 @@ const patchTournamentSchema = z.object({
   chatEnabled: z.boolean().optional(),
   autoAdvanceRound: z.boolean().optional(),
   autoAdvancePhase: z.boolean().optional(),
-  // Travados estritamente após iniciar
   registrationOpensAt: z.string().datetime().nullable().optional(),
   registrationClosesAt: z.string().datetime().nullable().optional(),
   name: z.string().trim().min(3).max(80).optional(),
@@ -111,12 +110,16 @@ export async function GET(
       : null;
 
     const [
+      linkedLeague,
       stagesRaw,
       boardConfigsRaw,
       participants,
       showSixEntries,
       matchesRaw,
     ] = await Promise.all([
+      tournament.leagueId
+        ? db.orm.public.League.where({ id: tournament.leagueId }).first()
+        : Promise.resolve(null),
       db.orm.public.TournamentStage
         .where({ tournamentId: tournament.id })
         .all(),
@@ -205,7 +208,7 @@ export async function GET(
       .filter((p) => Boolean(p.teamId))
       .map((p) => p.id);
 
-    const [teams, rostersRaw] = await Promise.all([
+    const [teams, rostersRaw, viewerSquadMemberships] = await Promise.all([
       teamIds.length > 0
         ? db.orm.public.Team.where((t) => t.id.in(teamIds)).all()
         : Promise.resolve([]),
@@ -214,7 +217,17 @@ export async function GET(
             .where((r) => r.participantId.in(teamParticipantIds))
             .all()
         : Promise.resolve([]),
+      session && teamIds.length > 0
+        ? db.orm.public.TeamMember
+            .where((m) => m.teamId.in(teamIds))
+            .where({ playerId: session.player.id, status: "ACCEPTED" })
+            .all()
+        : Promise.resolve([]),
     ]);
+
+    const hasRegisteredSquad = viewerSquadMemberships.some(
+      (m) => m.role === "MASTER" || m.role === "ADMIN" || m.isCaptain
+    );
 
     const teamMap: Record<string, (typeof teams)[number]> = {};
     for (const tm of teams) teamMap[tm.id] = tm;
@@ -245,9 +258,6 @@ export async function GET(
       ? getRequiredShowSixSlots(tournament, boardConfigsRaw)
       : [];
 
-    // Regra de liberação:
-    // - SOLO: precisa ter o único slot cadastrado (count >= 1).
-    // - TEAM (mesmo híbrido com vários metas): >= 1 time já libera da obrigatoriedade dos demais!
     const hasShowSixByPlayerId = new Map<string, boolean>();
     const fixedSubmittedCountByPlayerId = new Map<string, number>();
 
@@ -443,7 +453,6 @@ export async function GET(
         };
       });
 
-    // Pendentes = apenas jogadores com 0 times cadastrados
     const missingShowSixCount = !requiresFixedShowSix
       ? 0
       : tournament.mode === "TEAM"
@@ -622,6 +631,17 @@ export async function GET(
           )
         : null;
 
+    const leagueInfo =
+      linkedLeague && !linkedLeague.deletedAt
+        ? {
+            id: linkedLeague.id,
+            name: linkedLeague.name,
+            slug: linkedLeague.slug,
+            region: linkedLeague.region,
+            countryCode: linkedLeague.countryCode,
+          }
+        : null;
+
     return NextResponse.json({
       tournament: {
         id: tournament.id,
@@ -663,6 +683,7 @@ export async function GET(
         registrationClosesAt: tournament.registrationClosesAt,
         startMode: tournament.startMode,
       },
+      league: leagueInfo,
       activeStage: activeStageObj
         ? {
             id: activeStageObj.id,
@@ -705,6 +726,7 @@ export async function GET(
         adminRole,
         isRegistered: Boolean(myParticipant),
         isInSquadRoster: Boolean(mySquadRosterEntry),
+        hasRegisteredSquad,
         mySquadTags: mySquadRosterEntry?.teams ?? [],
         myShowSix,
         myShowSixBySlotKey,
@@ -770,7 +792,6 @@ export async function PATCH(
       );
     }
 
-    // 1. ATUALIZAÇÃO DE PRAZO DE RODADA EM ANDAMENTO
     if (d.roundDeadlineUpdate) {
       if (!isInProgress) {
         return NextResponse.json(
@@ -834,7 +855,6 @@ export async function PATCH(
       });
     }
 
-    // 2. ATUALIZAÇÃO DA DURAÇÃO PADRÃO DAS PRÓXIMAS RODADAS DA FASE ATIVA
     if (d.activeStageDurationUpdate) {
       if (isEnded) {
         return NextResponse.json(
@@ -883,7 +903,6 @@ export async function PATCH(
       });
     }
 
-    // 3. EDIÇÃO DE FASE FUTURA (PERMITIDA SOMENTE SE A FASE TEM 0 PARTIDAS)
     if (d.stageUpdate) {
       const stagesAll = (
         await db.orm.public.TournamentStage
@@ -994,7 +1013,6 @@ export async function PATCH(
       });
     }
 
-    // 4. BLOQUEIO CONTRA INJECT DE CAMPOS PRÉ-INÍCIO APÓS INICIAR
     const touchesPreStartFields =
       d.name !== undefined ||
       d.bestOf !== undefined ||
@@ -1087,7 +1105,6 @@ export async function PATCH(
           tournament.showSixLockPolicy === "FIXED_TOURNAMENT";
 
         if (requiresFixedShowSix && tournament.mode === "SOLO") {
-          // SOLO + SHOW 6 FIXO: rejeita automaticamente quem não cadastrou o time
           const requiredSlots = getRequiredShowSixSlots(
             tournament,
             boardConfigsRaw
@@ -1134,9 +1151,6 @@ export async function PATCH(
             .where({ tournamentId: tournament.id })
             .updateAll({ lockedAt: now });
         } else {
-          // TEAM (mesmo com Show 6 Fixo) ou SOLO sem Show 6 Fixo:
-          // Inicia livremente com >= 2 inscritos; em TEAM + Fixo, jogadores sem time são mantidos
-          // (não podem mais registrar time e geram W.O. automático se escalados)
           if (allParticipants.length < 2) {
             return NextResponse.json(
               {

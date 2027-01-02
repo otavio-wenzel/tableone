@@ -1,44 +1,17 @@
 import { NextResponse } from "next/server";
 import { db } from "@/prisma/db";
-import { METAGAME_ENABLED } from "@/lib/feature-flags";
-
-interface MovesetAcc {
-  movesetKey: string;
-  fastMoveId: string;
-  chargedIds: string[];
-  chargedMove3Id: string | null;
-  count: number;
-}
-
-interface SpeciesAcc {
-  speciesId: string;
-  entryIds: Set<string>;
-  shadowCount: number;
-  normalCount: number;
-  movesets: Record<string, MovesetAcc>;
-}
 
 export async function GET(request: Request) {
-  if (!METAGAME_ENABLED) {
-    return NextResponse.json(
-      {
-        disabled: true,
-        error: "As estatísticas de metagame estão temporariamente desativadas.",
-      },
-      { status: 503 }
-    );
-  }
-
   try {
     const url = new URL(request.url);
-    const tournamentIdParam = url.searchParams.get("tournamentId") || "";
-    const tournamentSlugParam = url.searchParams.get("tournament") || "";
-    const leagueIdParam = url.searchParams.get("leagueId") || "";
-    const seasonIdParam = url.searchParams.get("seasonId") || "";
-    const battleFormatParam = url.searchParams.get("battleFormat") || "ALL";
-    const megaFilterParam = url.searchParams.get("megaFilter") || "ALL"; // ALL | ONLY_MEGA | NO_MEGA
-    const dateFromParam = url.searchParams.get("dateFrom") || "";
-    const dateToParam = url.searchParams.get("dateTo") || "";
+    const tournamentIdParam = url.searchParams.get("tournamentId")?.trim() || "";
+    const tournamentSlugParam = url.searchParams.get("tournament")?.trim() || "";
+    const leagueIdParam = url.searchParams.get("leagueId")?.trim() || "";
+    const seasonIdParam = url.searchParams.get("seasonId")?.trim() || "";
+    const battleFormatParam = url.searchParams.get("battleFormat")?.trim() || "ALL";
+    const megaFilterParam = url.searchParams.get("megaFilter")?.trim() || "ALL";
+    const dateFromParam = url.searchParams.get("dateFrom")?.trim() || "";
+    const dateToParam = url.searchParams.get("dateTo")?.trim() || "";
 
     const [allTournaments, allLeagues, allSeasons] = await Promise.all([
       db.orm.public.Tournament.all(),
@@ -46,132 +19,117 @@ export async function GET(request: Request) {
       db.orm.public.Season.all(),
     ]);
 
-    // Privacidade: apenas torneios concluídos ou em andamento com Show 6 PÚBLICO
-    const publicTournaments = allTournaments
-      .filter(
-        (t) =>
-          !t.deletedAt &&
-          (t.status === "COMPLETED" ||
-            (t.status === "IN_PROGRESS" && t.showSixVisibility === "PUBLIC"))
-      )
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-
-    const activeLeagues = allLeagues
-      .filter((l) => !l.deletedAt)
-      .sort((a, b) => a.name.localeCompare(b.name));
-
-    const sortedSeasons = [...allSeasons].sort(
-      (a, b) => b.startsAt.getTime() - a.startsAt.getTime()
+    // BLINDAGEM DE PRIVACIDADE:
+    // - Exclui torneios deletados, sem Show 6, ou ainda não iniciados (DRAFT / REGISTRATION_OPEN / CANCELLED).
+    // - Exclui QUALQUER torneio com showSixVisibility === "OPPONENT_ONLY" para nunca vazar times privados.
+    const publicEligibleTournaments = allTournaments.filter(
+      (t) =>
+        !t.deletedAt &&
+        t.requireShowSix &&
+        t.showSixVisibility === "PUBLIC" &&
+        (t.status === "IN_PROGRESS" || t.status === "COMPLETED")
     );
 
-    const dateFrom = dateFromParam
-      ? new Date(`${dateFromParam}T00:00:00`)
-      : null;
-    const dateTo = dateToParam
-      ? new Date(`${dateToParam}T23:59:59.999`)
+    const dateFromMs = dateFromParam ? new Date(dateFromParam).getTime() : null;
+    const dateToMs = dateToParam
+      ? new Date(`${dateToParam}T23:59:59.999Z`).getTime()
       : null;
 
-    // 1. Filtra os torneios públicos elegíveis que compõem o escopo
-    const filteredTournaments = publicTournaments.filter((t) => {
+    const matchedTournaments = publicEligibleTournaments.filter((t) => {
       if (tournamentIdParam && t.id !== tournamentIdParam) return false;
       if (tournamentSlugParam && t.slug !== tournamentSlugParam) return false;
       if (leagueIdParam && t.leagueId !== leagueIdParam) return false;
       if (seasonIdParam && t.seasonId !== seasonIdParam) return false;
-
       if (megaFilterParam === "ONLY_MEGA" && !t.allowMegas) return false;
       if (megaFilterParam === "NO_MEGA" && t.allowMegas) return false;
 
       const refDate = t.startsAt ?? t.createdAt;
-      if (dateFrom && !Number.isNaN(dateFrom.getTime()) && refDate < dateFrom) {
-        return false;
-      }
-      if (dateTo && !Number.isNaN(dateTo.getTime()) && refDate > dateTo) {
-        return false;
-      }
-
+      if (dateFromMs && refDate.getTime() < dateFromMs) return false;
+      if (dateToMs && refDate.getTime() > dateToMs) return false;
       return true;
     });
 
-    const filterOptions = {
-      tournaments: publicTournaments.map((t) => ({
-        id: t.id,
-        name: t.name,
-        slug: t.slug,
-        battleFormat: t.battleFormat,
-        allowMegas: t.allowMegas,
-      })),
-      leagues: activeLeagues.map((l) => ({
-        id: l.id,
-        name: l.name,
-        slug: l.slug,
-      })),
-      seasons: sortedSeasons.map((s) => ({
-        id: s.id,
-        name: s.name,
-      })),
+    const filtersPayload = {
+      tournaments: publicEligibleTournaments
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          slug: t.slug,
+          battleFormat: t.battleFormat,
+          allowMegas: t.allowMegas,
+        })),
+      leagues: allLeagues
+        .filter((l) => !l.deletedAt)
+        .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+        .map((l) => ({ id: l.id, name: l.name, slug: l.slug })),
+      seasons: allSeasons
+        .sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime())
+        .map((s) => ({ id: s.id, name: s.name })),
     };
 
-    if (filteredTournaments.length === 0) {
+    if (matchedTournaments.length === 0) {
       return NextResponse.json({
         sample: { teamsCount: 0, tournamentsCount: 0 },
         pokemon: [],
-        filters: filterOptions,
+        filters: filtersPayload,
       });
     }
 
-    const filteredTournamentIds = filteredTournaments.map((t) => t.id);
+    const tournamentById = new Map(matchedTournaments.map((t) => [t.id, t]));
+    const matchedIds = matchedTournaments.map((t) => t.id);
 
-    // 2. Busca ShowSixEntry e deduplica por (torneio, jogador, formato, mesa) para evitar inflar N em PER_ROUND
-    const entriesRaw = await db.orm.public.ShowSixEntry
-      .where((e) => e.tournamentId.in(filteredTournamentIds))
+    const rawEntries = await db.orm.public.ShowSixEntry
+      .where((e) => e.tournamentId.in(matchedIds))
       .all();
 
-    const formatFiltered =
-      battleFormatParam !== "ALL"
-        ? entriesRaw.filter((e) => e.battleFormat === battleFormatParam)
-        : entriesRaw;
-
-    const latestByUnit = new Map<string, (typeof formatFiltered)[number]>();
-    for (const e of formatFiltered) {
-      const unitKey = `${e.tournamentId}:${e.playerId}:${e.battleFormat}:${e.boardNumber}`;
-      const prev = latestByUnit.get(unitKey);
-      if (
-        !prev ||
-        e.stageOrder > prev.stageOrder ||
-        (e.stageOrder === prev.stageOrder && e.roundNumber > prev.roundNumber)
-      ) {
-        latestByUnit.set(unitKey, e);
+    // Filtra entradas:
+    // - Respeita battleFormat selecionado
+    // - Em torneios PER_ROUND ainda IN_PROGRESS, só conta entradas já reveladas/travadas (lockedAt !== null)
+    const eligibleEntries = rawEntries.filter((e) => {
+      const t = tournamentById.get(e.tournamentId);
+      if (!t) return false;
+      if (battleFormatParam !== "ALL" && e.battleFormat !== battleFormatParam) {
+        return false;
       }
-    }
+      if (
+        t.status === "IN_PROGRESS" &&
+        t.showSixLockPolicy === "PER_ROUND" &&
+        e.lockedAt === null
+      ) {
+        return false;
+      }
+      return true;
+    });
 
-    const entries = [...latestByUnit.values()];
-
-    if (entries.length === 0) {
+    if (eligibleEntries.length === 0) {
       return NextResponse.json({
-        sample: { teamsCount: 0, tournamentsCount: 0 },
+        sample: { teamsCount: 0, tournamentsCount: matchedTournaments.length },
         pokemon: [],
-        filters: filterOptions,
+        filters: filtersPayload,
       });
     }
 
-    const entryIds = entries.map((e) => e.id);
-    const tournamentsWithData = new Set(entries.map((e) => e.tournamentId));
-
-    const slots = await db.orm.public.ShowSixPokemon
-      .where((p) => p.showSixEntryId.in(entryIds))
+    const entryIds = eligibleEntries.map((e) => e.id);
+    const allSlots = await db.orm.public.ShowSixPokemon
+      .where((pk) => pk.showSixEntryId.in(entryIds))
       .all();
 
-    const speciesIds = [...new Set(slots.map((s) => s.speciesId))];
-    const moveIdsSet = new Set<string>();
-    for (const s of slots) {
-      moveIdsSet.add(s.fastMoveId);
-      moveIdsSet.add(s.chargedMove1Id);
-      if (s.chargedMove2Id) moveIdsSet.add(s.chargedMove2Id);
-      if (s.chargedMove3Id) moveIdsSet.add(s.chargedMove3Id);
-    }
-    const moveIds = Array.from(moveIdsSet);
+    const speciesIds = [...new Set(allSlots.map((s) => s.speciesId))];
+    const moveIds = [
+      ...new Set(
+        allSlots
+          .flatMap((s) => [
+            s.fastMoveId,
+            s.chargedMove1Id,
+            s.chargedMove2Id,
+            s.chargedMove3Id,
+          ])
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
 
-    const [speciesRows, moveRows] = await Promise.all([
+    const [speciesList, movesList] = await Promise.all([
       speciesIds.length > 0
         ? db.orm.public.PokemonSpecies
             .where((sp) => sp.id.in(speciesIds))
@@ -182,72 +140,92 @@ export async function GET(request: Request) {
         : Promise.resolve([]),
     ]);
 
-    const speciesById: Record<string, (typeof speciesRows)[number]> = {};
-    for (const sp of speciesRows) speciesById[sp.id] = sp;
+    const speciesById = new Map(speciesList.map((s) => [s.id, s]));
+    const moveById = new Map(movesList.map((m) => [m.id, m]));
 
-    const moveById: Record<string, (typeof moveRows)[number]> = {};
-    for (const mv of moveRows) moveById[mv.id] = mv;
+    const teamsCount = eligibleEntries.length;
+    const activeTournamentIds = new Set(
+      eligibleEntries.map((e) => e.tournamentId)
+    );
 
-    // 3. Agrega uso por espécie, Shadow vs. Normal e distribuição de movesets
-    const accBySpecies: Record<string, SpeciesAcc> = {};
-
-    for (const slot of slots) {
-      if (!accBySpecies[slot.speciesId]) {
-        accBySpecies[slot.speciesId] = {
-          speciesId: slot.speciesId,
-          entryIds: new Set<string>(),
-          shadowCount: 0,
-          normalCount: 0,
-          movesets: {},
-        };
-      }
-
-      const acc = accBySpecies[slot.speciesId];
-      acc.entryIds.add(slot.showSixEntryId);
-      if (slot.isShadow) acc.shadowCount++;
-      else acc.normalCount++;
-
-      const fullKey = slot.chargedMove3Id
-        ? `${slot.movesetKey}|${slot.chargedMove3Id}`
-        : slot.movesetKey;
-
-      if (!acc.movesets[fullKey]) {
-        const chargedIds = [slot.chargedMove1Id, slot.chargedMove2Id]
-          .filter((id): id is string => Boolean(id))
-          .sort();
-
-        acc.movesets[fullKey] = {
-          movesetKey: fullKey,
-          fastMoveId: slot.fastMoveId,
-          chargedIds,
-          chargedMove3Id: slot.chargedMove3Id,
-          count: 0,
-        };
-      }
-      acc.movesets[fullKey].count++;
+    interface AccPokemon {
+      speciesId: string;
+      teamIds: Set<string>;
+      shadowCount: number;
+      normalCount: number;
+      movesets: Map<
+        string,
+        {
+          fastMoveId: string;
+          chargedMoveIds: string[];
+          megaMoveId: string | null;
+          count: number;
+        }
+      >;
     }
 
-    const totalTeams = entries.length;
+    const accBySpecies = new Map<string, AccPokemon>();
 
-    const pokemonStats = Object.values(accBySpecies)
+    for (const slot of allSlots) {
+      let acc = accBySpecies.get(slot.speciesId);
+      if (!acc) {
+        acc = {
+          speciesId: slot.speciesId,
+          teamIds: new Set(),
+          shadowCount: 0,
+          normalCount: 0,
+          movesets: new Map(),
+        };
+        accBySpecies.set(slot.speciesId, acc);
+      }
+
+      acc.teamIds.add(slot.showSixEntryId);
+      if (slot.isShadow) acc.shadowCount += 1;
+      else acc.normalCount += 1;
+
+      const charged = [slot.chargedMove1Id, slot.chargedMove2Id]
+        .filter((id): id is string => Boolean(id))
+        .sort();
+      const msKey = `${slot.fastMoveId}|${charged.join("+")}${
+        slot.chargedMove3Id ? `|${slot.chargedMove3Id}` : ""
+      }`;
+
+      const prevMs = acc.movesets.get(msKey);
+      if (prevMs) {
+        prevMs.count += 1;
+      } else {
+        acc.movesets.set(msKey, {
+          fastMoveId: slot.fastMoveId,
+          chargedMoveIds: charged,
+          megaMoveId: slot.chargedMove3Id,
+          count: 1,
+        });
+      }
+    }
+
+    const pokemon = [...accBySpecies.values()]
       .map((acc) => {
-        const sp = speciesById[acc.speciesId];
-        const totalUses = acc.shadowCount + acc.normalCount;
-        const teamCount = acc.entryIds.size;
+        const sp = speciesById.get(acc.speciesId);
+        const teamCount = acc.teamIds.size;
+        const totalInstances = acc.shadowCount + acc.normalCount;
 
-        const movesets = Object.values(acc.movesets)
-          .sort((a, b) => b.count - a.count)
-          .map((ms) => ({
-            key: ms.movesetKey,
-            fastMoveName: moveById[ms.fastMoveId]?.name ?? ms.fastMoveId,
-            chargedMoveNames: ms.chargedIds.map(
-              (id) => moveById[id]?.name ?? id
+        const movesets = [...acc.movesets.entries()]
+          .sort((a, b) => b[1].count - a[1].count)
+          .slice(0, 6)
+          .map(([key, ms]) => ({
+            key,
+            fastMoveName: moveById.get(ms.fastMoveId)?.name ?? ms.fastMoveId,
+            chargedMoveNames: ms.chargedMoveIds.map(
+              (id) => moveById.get(id)?.name ?? id
             ),
-            megaMoveName: ms.chargedMove3Id
-              ? (moveById[ms.chargedMove3Id]?.name ?? ms.chargedMove3Id)
+            megaMoveName: ms.megaMoveId
+              ? (moveById.get(ms.megaMoveId)?.name ?? ms.megaMoveId)
               : null,
             count: ms.count,
-            pct: Number(((ms.count / totalUses) * 100).toFixed(1)),
+            pct:
+              totalInstances > 0
+                ? Number(((ms.count / totalInstances) * 100).toFixed(1))
+                : 0,
           }));
 
         return {
@@ -256,31 +234,32 @@ export async function GET(request: Request) {
           name: sp?.name ?? acc.speciesId,
           spriteUrl: sp?.spriteUrl ?? null,
           types: sp ? [...sp.types] : [],
-          isMega: sp?.isMega ?? false,
-          shadowEligible: sp?.shadowEligible ?? false,
+          isMega: Boolean(sp?.isMega),
+          shadowEligible: Boolean(sp?.shadowEligible),
           teamCount,
-          usagePct: Number(((teamCount / totalTeams) * 100).toFixed(1)),
+          usagePct: Number(((teamCount / teamsCount) * 100).toFixed(1)),
           shadowCount: acc.shadowCount,
           normalCount: acc.normalCount,
-          shadowPct: Number(((acc.shadowCount / totalUses) * 100).toFixed(1)),
-          normalPct: Number(((acc.normalCount / totalUses) * 100).toFixed(1)),
+          shadowPct:
+            totalInstances > 0
+              ? Number(((acc.shadowCount / totalInstances) * 100).toFixed(1))
+              : 0,
+          normalPct:
+            totalInstances > 0
+              ? Number(((acc.normalCount / totalInstances) * 100).toFixed(1))
+              : 0,
           movesets,
         };
       })
-      .sort(
-        (a, b) =>
-          b.teamCount - a.teamCount ||
-          b.shadowCount - a.shadowCount ||
-          a.name.localeCompare(b.name)
-      );
+      .sort((a, b) => b.teamCount - a.teamCount || a.dex - b.dex);
 
     return NextResponse.json({
       sample: {
-        teamsCount: totalTeams,
-        tournamentsCount: tournamentsWithData.size,
+        teamsCount,
+        tournamentsCount: activeTournamentIds.size,
       },
-      pokemon: pokemonStats,
-      filters: filterOptions,
+      pokemon,
+      filters: filtersPayload,
     });
   } catch (err) {
     console.error("Erro em GET /api/metagame:", err);

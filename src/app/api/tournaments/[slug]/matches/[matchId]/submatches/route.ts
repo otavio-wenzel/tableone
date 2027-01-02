@@ -112,7 +112,9 @@ export async function GET(
       db.orm.public.TournamentRoster
         .where({ participantId: match.participantBId })
         .all(),
-      db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
+      tournament.requireShowSix
+        ? db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all()
+        : Promise.resolve([]),
     ]);
 
     const playerIds = [
@@ -265,7 +267,9 @@ export async function GET(
 
     const stageOrder = stage?.order ?? 1;
     const roundNumber = match.roundNumber;
-    const isPerRound = tournament.showSixLockPolicy === "PER_ROUND";
+    const isPerRound =
+      tournament.requireShowSix &&
+      tournament.showSixLockPolicy === "PER_ROUND";
     const isFixedRequired =
       tournament.requireShowSix &&
       tournament.showSixLockPolicy === "FIXED_TOURNAMENT";
@@ -282,6 +286,8 @@ export async function GET(
       boardNumber: number,
       boardBattleFormat: string
     ) => {
+      if (!tournament.requireShowSix) return null;
+
       if (isPerRound) {
         return (
           showSixEntries.find(
@@ -315,78 +321,6 @@ export async function GET(
       );
     };
 
-    const showSixKeyEntries: Array<{
-      key: string;
-      entry: (typeof showSixEntries)[number];
-    }> = [];
-
-    for (const sm of subMatchesRaw) {
-      const cfg = boardConfigByNum[sm.boardNumber];
-      const bFormat = cfg?.battleFormat ?? sm.battleFormat;
-      const entryA = sm.playerAId
-        ? pickEntry(sm.playerAId, sm.boardNumber, bFormat)
-        : null;
-      const entryB = sm.playerBId
-        ? pickEntry(sm.playerBId, sm.boardNumber, bFormat)
-        : null;
-
-      const viewerIsA = Boolean(session && sm.playerAId === session.player.id);
-      const viewerIsB = Boolean(session && sm.playerBId === session.player.id);
-      const revealedOrDone =
-        sm.teamsRevealedAt !== null || sm.status === "COMPLETED";
-
-      const canSeeA = Boolean(
-        entryA &&
-          (viewerIsA ||
-            (isPublic &&
-              isStartedOrEnded &&
-              (!isPerRound || revealedOrDone)) ||
-            (viewerIsB &&
-              isStartedOrEnded &&
-              (!isPerRound || revealedOrDone)))
-      );
-
-      const canSeeB = Boolean(
-        entryB &&
-          (viewerIsB ||
-            (isPublic &&
-              isStartedOrEnded &&
-              (!isPerRound || revealedOrDone)) ||
-            (viewerIsA &&
-              isStartedOrEnded &&
-              (!isPerRound || revealedOrDone)))
-      );
-
-      if (canSeeA && entryA) {
-        showSixKeyEntries.push({
-          key: `${sm.boardNumber}:${sm.playerAId}`,
-          entry: entryA,
-        });
-      }
-      if (canSeeB && entryB) {
-        showSixKeyEntries.push({
-          key: `${sm.boardNumber}:${sm.playerBId}`,
-          entry: entryB,
-        });
-      }
-    }
-
-    const entryIds = [...new Set(showSixKeyEntries.map((x) => x.entry.id))];
-    const showSixPokemonRaw =
-      entryIds.length > 0
-        ? await db.orm.public.ShowSixPokemon
-            .where((pk) => pk.showSixEntryId.in(entryIds))
-            .all()
-        : [];
-
-    const pokemonByEntry: Record<string, typeof showSixPokemonRaw> = {};
-    for (const pk of showSixPokemonRaw) {
-      if (!pokemonByEntry[pk.showSixEntryId]) {
-        pokemonByEntry[pk.showSixEntryId] = [];
-      }
-      pokemonByEntry[pk.showSixEntryId].push(pk);
-    }
-
     const showSixByBoardPlayer: Record<
       string,
       Array<{
@@ -400,18 +334,97 @@ export async function GET(
       }>
     > = {};
 
-    for (const item of showSixKeyEntries) {
-      showSixByBoardPlayer[item.key] = (pokemonByEntry[item.entry.id] ?? [])
-        .sort((a, b) => a.slot - b.slot)
-        .map((pk) => ({
-          slot: pk.slot,
-          speciesId: pk.speciesId,
-          isShadow: pk.isShadow,
-          fastMoveId: pk.fastMoveId,
-          chargedMove1Id: pk.chargedMove1Id,
-          chargedMove2Id: pk.chargedMove2Id,
-          chargedMove3Id: pk.chargedMove3Id,
-        }));
+    if (tournament.requireShowSix) {
+      const showSixKeyEntries: Array<{
+        key: string;
+        entry: (typeof showSixEntries)[number];
+      }> = [];
+
+      for (const sm of subMatchesRaw) {
+        const cfg = boardConfigByNum[sm.boardNumber];
+        const bFormat = cfg?.battleFormat ?? sm.battleFormat;
+        const entryA = sm.playerAId
+          ? pickEntry(sm.playerAId, sm.boardNumber, bFormat)
+          : null;
+        const entryB = sm.playerBId
+          ? pickEntry(sm.playerBId, sm.boardNumber, bFormat)
+          : null;
+
+        const viewerIsA = Boolean(
+          session && sm.playerAId === session.player.id
+        );
+        const viewerIsB = Boolean(
+          session && sm.playerBId === session.player.id
+        );
+        const revealedOrDone =
+          sm.teamsRevealedAt !== null || sm.status === "COMPLETED";
+
+        // Privacidade estrita: em OPPONENT_ONLY nem Master/Admin nem colegas fora da mesa veem o time
+        const canSeeA = Boolean(
+          entryA &&
+            (viewerIsA ||
+              (isPublic &&
+                isStartedOrEnded &&
+                (!isPerRound || revealedOrDone)) ||
+              (viewerIsB &&
+                isStartedOrEnded &&
+                (!isPerRound || revealedOrDone)))
+        );
+
+        const canSeeB = Boolean(
+          entryB &&
+            (viewerIsB ||
+              (isPublic &&
+                isStartedOrEnded &&
+                (!isPerRound || revealedOrDone)) ||
+              (viewerIsA &&
+                isStartedOrEnded &&
+                (!isPerRound || revealedOrDone)))
+        );
+
+        if (canSeeA && entryA) {
+          showSixKeyEntries.push({
+            key: `${sm.boardNumber}:${sm.playerAId}`,
+            entry: entryA,
+          });
+        }
+        if (canSeeB && entryB) {
+          showSixKeyEntries.push({
+            key: `${sm.boardNumber}:${sm.playerBId}`,
+            entry: entryB,
+          });
+        }
+      }
+
+      const entryIds = [...new Set(showSixKeyEntries.map((x) => x.entry.id))];
+      const showSixPokemonRaw =
+        entryIds.length > 0
+          ? await db.orm.public.ShowSixPokemon
+              .where((pk) => pk.showSixEntryId.in(entryIds))
+              .all()
+          : [];
+
+      const pokemonByEntry: Record<string, typeof showSixPokemonRaw> = {};
+      for (const pk of showSixPokemonRaw) {
+        if (!pokemonByEntry[pk.showSixEntryId]) {
+          pokemonByEntry[pk.showSixEntryId] = [];
+        }
+        pokemonByEntry[pk.showSixEntryId].push(pk);
+      }
+
+      for (const item of showSixKeyEntries) {
+        showSixByBoardPlayer[item.key] = (pokemonByEntry[item.entry.id] ?? [])
+          .sort((a, b) => a.slot - b.slot)
+          .map((pk) => ({
+            slot: pk.slot,
+            speciesId: pk.speciesId,
+            isShadow: pk.isShadow,
+            fastMoveId: pk.fastMoveId,
+            chargedMove1Id: pk.chargedMove1Id,
+            chargedMove2Id: pk.chargedMove2Id,
+            chargedMove3Id: pk.chargedMove3Id,
+          }));
+      }
     }
 
     const allBoardNumbers = boards.map((b) => b.boardNumber);
@@ -507,10 +520,14 @@ export async function GET(
             reportedScoreAByB: sm.reportedScoreAByB,
             reportedScoreBByB: sm.reportedScoreBByB,
             hasShowSixA: Boolean(
-              sm.playerAId && pickEntry(sm.playerAId, sm.boardNumber, bFormat)
+              tournament.requireShowSix &&
+                sm.playerAId &&
+                pickEntry(sm.playerAId, sm.boardNumber, bFormat)
             ),
             hasShowSixB: Boolean(
-              sm.playerBId && pickEntry(sm.playerBId, sm.boardNumber, bFormat)
+              tournament.requireShowSix &&
+                sm.playerBId &&
+                pickEntry(sm.playerBId, sm.boardNumber, bFormat)
             ),
           };
         }),
@@ -613,7 +630,11 @@ export async function POST(
         db.orm.public.TournamentBoardConfig
           .where({ tournamentId: tournament.id })
           .all(),
-        db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
+        tournament.requireShowSix
+          ? db.orm.public.ShowSixEntry
+              .where({ tournamentId: tournament.id })
+              .all()
+          : Promise.resolve([]),
       ]);
 
     const baseBoardCount = tournament.teamMatchSize ?? 6;
@@ -653,7 +674,6 @@ export async function POST(
       ? getRequiredShowSixSlots(tournament, boardConfigsRaw)
       : [];
 
-    // Aplica W.O. automático em mesas (SCHEDULED) com ambos escalados onde um ou ambos têm 0 Show 6 fixos
     const applyAutoWalkoversForMissingTeams = async () => {
       if (!isFixedRequired) return { autoWoCount: 0, autoVoidCount: 0 };
 
@@ -809,9 +829,6 @@ export async function POST(
           };
         }
 
-        // Regra de Show 6 Fixo por meta:
-        // - Se o jogador cadastrou >= 1 time, ele NÃO pode ser escalado em mesa de meta sem time cadastrado.
-        // - Se o jogador cadastrou 0 times, pode ser escalado (e gera W.O. automático na mesa).
         if (isFixedRequired) {
           const totalFixed = countPlayerFixedShowSix(
             showSixEntries,
@@ -876,7 +893,6 @@ export async function POST(
       return { ok: true as const, count: assignments.length };
     };
 
-    // Helper para sorteio automático respeitando a elegibilidade de meta de cada mesa
     const buildSmartAutoAssignments = (
       roster: ReadonlyArray<{ playerId: string }>,
       blockedIds: ReadonlySet<string>
@@ -904,7 +920,6 @@ export async function POST(
               }))
         );
 
-        // Fallback apenas para jogadores com 0 Show 6 (nunca põe jogador de outro meta na mesa errada)
         if (!picked && isFixedRequired) {
           picked = pool.find(
             (r) =>
@@ -926,10 +941,15 @@ export async function POST(
       return assignments;
     };
 
-    const formatWoSuffix = (wo: { autoWoCount: number; autoVoidCount: number }) => {
+    const formatWoSuffix = (wo: {
+      autoWoCount: number;
+      autoVoidCount: number;
+    }) => {
       const parts: string[] = [];
       if (wo.autoWoCount > 0) {
-        parts.push(`${wo.autoWoCount} mesa(s) encerrada(s) por W.O. automático (jogador sem Show 6)`);
+        parts.push(
+          `${wo.autoWoCount} mesa(s) encerrada(s) por W.O. automático (jogador sem Show 6)`
+        );
       }
       if (wo.autoVoidCount > 0) {
         parts.push(`${wo.autoVoidCount} mesa(s) anulada(s) (ambos sem Show 6)`);

@@ -6,9 +6,9 @@ import Link from "next/link";
 import {
   BATTLE_FORMAT_LABELS,
   getBattleFormatBadgeClass,
-  STAGE_FORMAT_LABELS,
+  getStageFormatLabel,
   TOURNAMENT_STATUS_LABELS,
-  formatBestOfShort,
+  formatBestOfLabel,
   formatDurationMinutes,
 } from "@/lib/tournament-constants";
 import {
@@ -30,7 +30,13 @@ import type { BattleFormatCode } from "@/lib/battle-formats";
 import { CountryBadge } from "@/components/CountryBadge";
 import { METAGAME_ENABLED } from "@/lib/feature-flags";
 
-type PublicPageTab = "bracket" | "participants" | "players";
+type PublicPageTab =
+  | "info"
+  | "registration"
+  | "bracket"
+  | "participants"
+  | "players"
+  | "my_teams";
 
 interface RequiredShowSixSlotItem {
   slotKey: string;
@@ -113,14 +119,33 @@ interface TournamentDetailResponse {
     chatEnabled: boolean;
     teamMatchSize?: number | null;
     teamMaxRosterSize?: number | null;
+    teamLineupMode?: string | null;
+    allowMultiSquadPlayer?: boolean;
     cupRulesSummary?: string | null;
+    startMode?: string;
+    startsAt?: string | null;
+    endsAt?: string | null;
+    registrationOpensAt?: string | null;
+    registrationClosesAt?: string | null;
   };
+  league?: {
+    id: string;
+    name: string;
+    slug: string;
+    region: string | null;
+    countryCode: string | null;
+  } | null;
   stages: Array<{
     id: string;
     order: number;
     name: string;
     format: string;
     maxRounds: number | null;
+    autoRounds?: boolean;
+    durationMinutes?: number;
+    timeControlScope?: string;
+    advanceCount?: number | null;
+    advanceScope?: string;
   }>;
   boardConfigs: Array<{
     boardNumber: number;
@@ -151,6 +176,7 @@ interface TournamentDetailResponse {
     adminRole: "MASTER" | "ADMIN" | null;
     isRegistered: boolean;
     isInSquadRoster?: boolean;
+    hasRegisteredSquad?: boolean;
     mySquadTags?: RosterPlayerSquadTag[];
     myShowSix: {
       entryId: string;
@@ -196,6 +222,13 @@ function toSlotDrafts(pokemon: ShowSixSlotPokemon[]): SlotDraft[] {
   }));
 }
 
+function formatDateTimePt(iso: string | null | undefined): string {
+  if (!iso) return "Não definido";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Não definido";
+  return d.toLocaleString("pt-BR");
+}
+
 async function safeJson(res: Response) {
   const raw = await res.text();
   try {
@@ -216,7 +249,7 @@ function TournamentDetailContent() {
     moves: Record<string, CatalogMove>;
   } | null>(null);
 
-  const [pageTab, setPageTab] = useState<PublicPageTab>("bracket");
+  const [pageTab, setPageTab] = useState<PublicPageTab>("info");
   const [tabInitialized, setTabInitialized] = useState(false);
   const [playerSearch, setPlayerSearch] = useState("");
   const [squadFilter, setSquadFilter] = useState("ALL");
@@ -251,7 +284,25 @@ function TournamentDetailContent() {
           const started =
             tJson.tournament.status === "IN_PROGRESS" ||
             tJson.tournament.status === "COMPLETED";
-          setPageTab(started ? "bracket" : "participants");
+          const isPreStartNow =
+            tJson.tournament.status === "DRAFT" ||
+            tJson.tournament.status === "REGISTRATION_OPEN";
+          const isCompeting = Boolean(
+            tJson.viewer.isRegistered ||
+              tJson.viewer.isInSquadRoster ||
+              tJson.viewer.hasRegisteredSquad
+          );
+          const hasRegistrationTab =
+            isPreStartNow &&
+            (tJson.tournament.registrationMode === "OPEN_SIGNUP" || isCompeting);
+
+          if (started) {
+            setPageTab(isCompeting ? "bracket" : "info");
+          } else if (isCompeting && hasRegistrationTab) {
+            setPageTab("registration");
+          } else {
+            setPageTab("info");
+          }
           setTabInitialized(true);
         }
       } else {
@@ -374,10 +425,11 @@ function TournamentDetailContent() {
       setToast({
         type: "success",
         text: json.needsShowSixRegistration
-          ? "Inscrição confirmada! Agora cadastre seu Time Show 6 abaixo antes do início do torneio."
+          ? "Inscrição confirmada! Agora cadastre seu Time Show 6 na aba Meu Time antes do início do torneio."
           : "Inscrição confirmada com sucesso!",
       });
       if (json.needsShowSixRegistration && requiredSlots[0]) {
+        setPageTab("my_teams");
         openSlotEditor(
           requiredSlots[0].slotKey,
           savedTeams.length > 0 ? "saved" : "builder_new"
@@ -506,10 +558,10 @@ function TournamentDetailContent() {
     );
   }
 
-  const { tournament, stages, boardConfigs, participants, viewer } = data;
+  const { tournament, league, stages, boardConfigs, participants, viewer } =
+    data;
   const rosterPlayers = data.rosterPlayers ?? [];
   const isTeamMode = tournament.mode === "TEAM";
-  const primaryStage = stages[0];
   const isPreStart =
     tournament.status === "DRAFT" || tournament.status === "REGISTRATION_OPEN";
   const showBracket =
@@ -519,10 +571,32 @@ function TournamentDetailContent() {
     tournament.requireShowSix &&
       tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
   );
+  const isPerRoundShowSix = Boolean(
+    tournament.requireShowSix && tournament.showSixLockPolicy === "PER_ROUND"
+  );
 
   const viewerIsPlayerInTournament = isTeamMode
     ? Boolean(viewer.isInSquadRoster)
     : viewer.isRegistered;
+
+  const isViewerParticipantOrManager = Boolean(
+    viewerIsPlayerInTournament || viewer.hasRegisteredSquad
+  );
+
+  const showRegistrationTab = Boolean(
+    isPreStart &&
+      (tournament.registrationMode === "OPEN_SIGNUP" ||
+        isViewerParticipantOrManager)
+  );
+
+  // Aba dedicada "Meu Time / Meus Times" (ao lado de Jogadores / Participantes):
+  // - Em Show 6 Fixo: visível antes e depois do início para o jogador ver/editar/cadastrar seus times.
+  // - Em Show 6 por Rodada: visível apenas após o início (antes do início não há rodada nem cadastro prévio).
+  const showMyTeamsTab = Boolean(
+    viewerIsPlayerInTournament &&
+      tournament.requireShowSix &&
+      (requiresFixedShowSix || showBracket)
+  );
 
   const mySlotsMap = viewer.myShowSixBySlotKey ?? {};
   const registeredSlotCount = requiredSlots.filter((s) =>
@@ -530,7 +604,6 @@ function TournamentDetailContent() {
   ).length;
   const hasAtLeastOneFixedTeam = registeredSlotCount >= 1;
 
-  // Em Esquadrões com múltiplos metas, registrar 1 time já libera da obrigatoriedade dos demais!
   const needsUrgentTeamAlert = Boolean(
     isPreStart &&
       requiresFixedShowSix &&
@@ -539,28 +612,32 @@ function TournamentDetailContent() {
       !hasAtLeastOneFixedTeam
   );
 
-  const showMyFixedPreStartPanel = Boolean(
-    isPreStart &&
-      requiresFixedShowSix &&
-      viewerIsPlayerInTournament &&
-      requiredSlots.length > 0
-  );
+  const myTeamsTabLabel =
+    requiredSlots.length > 1 || isPerRoundShowSix ? "Meus Times" : "Meu Time";
 
   const renderMyFixedShowSixSlots = (editable: boolean) => (
     <div className="space-y-4">
-      {editable && isTeamMode && requiredSlots.length > 1 && hasAtLeastOneFixedTeam && (
-        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
-          ✔ Você já registrou{" "}
-          <strong>
-            {registeredSlotCount} de {requiredSlots.length}
-          </strong>{" "}
-          modalidade(s) e está liberado! Cadastre os outros metas abaixo apenas se quiser jogar em mesas de outras categorias.
+      {editable &&
+        isTeamMode &&
+        requiredSlots.length > 1 &&
+        hasAtLeastOneFixedTeam && (
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+            ✔ Você já registrou{" "}
+            <strong>
+              {registeredSlotCount} de {requiredSlots.length}
+            </strong>{" "}
+            modalidade(s) e está liberado! Cadastre os outros metas abaixo apenas se quiser jogar em mesas de outras categorias.
+          </div>
+        )}
+
+      {!editable && !hasAtLeastOneFixedTeam && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
+          Você não cadastrou nenhum Time Show 6 antes do início do torneio. Como este torneio usa time fixo, não é mais possível cadastrar times e qualquer mesa em que for escalado resultará em W.O. automático.
         </div>
       )}
 
       {requiredSlots.map((slot) => {
         const entry = mySlotsMap[slot.slotKey] ?? null;
-        // Em torneio já iniciado, só mostra os slots em que o jogador realmente cadastrou time
         if (!editable && !entry) return null;
 
         const isEditingThisSlot =
@@ -768,7 +845,7 @@ function TournamentDetailContent() {
       <ActionToast toast={toast} onClose={clearToast} />
 
       <div className="mx-auto max-w-6xl px-4 py-5 sm:py-7 space-y-5">
-        {/* CABEÇALHO COMPACTO + ABAS PRINCIPAIS */}
+        {/* TOPO LIMPO E ORGANIZADO */}
         <header className="border-b border-zinc-800 pb-4 space-y-3">
           <Link
             href="/tournaments"
@@ -824,64 +901,34 @@ function TournamentDetailContent() {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 text-xs text-zinc-300">
-            <span
-              className={`rounded-full border px-2.5 py-0.5 font-semibold ${getBattleFormatBadgeClass(
-                tournament.battleFormat
-              )}`}
-            >
-              {tournament.isHybridFormat
-                ? "Esquadrões Híbrido"
-                : BATTLE_FORMAT_LABELS[tournament.battleFormat] ??
-                  tournament.battleFormat}
-            </span>
-            {primaryStage && (
-              <span className="rounded-full bg-zinc-900 border border-zinc-800 px-2.5 py-0.5">
-                {STAGE_FORMAT_LABELS[primaryStage.format]}
-                {primaryStage.maxRounds
-                  ? ` (${primaryStage.maxRounds} rodadas)`
-                  : ""}
-              </span>
-            )}
-            <span className="rounded-full bg-zinc-900 border border-zinc-800 px-2.5 py-0.5">
-              {formatBestOfShort(tournament.bestOf)} ·{" "}
-              {formatDurationMinutes(tournament.roundDurationMinutes)}
-            </span>
-            <span className="rounded-full bg-zinc-900 border border-zinc-800 px-2.5 py-0.5">
-              {tournament.allowMegas ? "Mega Permitida (1)" : "Sem Megas"}
-            </span>
-            <span className="rounded-full bg-zinc-900 border border-zinc-800 px-2.5 py-0.5">
-              {tournament.requireShowSix
-                ? tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
-                  ? "Show 6 Fixo"
-                  : "Show 6 por Rodada"
-                : "Sem Show 6"}
-            </span>
-          </div>
-
-          {tournament.cupRulesSummary && (
-            <p className="text-xs text-emerald-300">
-              Regras da Copa: {tournament.cupRulesSummary}
-            </p>
-          )}
-
-          {tournament.isHybridFormat && boardConfigs.length > 0 && (
-            <div className="flex flex-wrap gap-2 pt-0.5 text-xs">
-              {boardConfigs.map((b) => (
-                <span
-                  key={b.boardNumber}
-                  className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-sky-200"
-                >
-                  Mesa {b.boardNumber}:{" "}
-                  {b.summary ??
-                    BATTLE_FORMAT_LABELS[b.battleFormat] ??
-                    b.battleFormat}
-                </span>
-              ))}
-            </div>
-          )}
-
+          {/* ABAS PRINCIPAIS DA PÁGINA */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
+            <button
+              type="button"
+              onClick={() => setPageTab("info")}
+              className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                pageTab === "info"
+                  ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200"
+                  : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Informações
+            </button>
+
+            {showRegistrationTab && (
+              <button
+                type="button"
+                onClick={() => setPageTab("registration")}
+                className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  pageTab === "registration"
+                    ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200"
+                    : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {isViewerParticipantOrManager ? "Inscrição ✔" : "Inscrição"}
+              </button>
+            )}
+
             {showBracket && (
               <button
                 type="button"
@@ -923,10 +970,31 @@ function TournamentDetailContent() {
                 Jogadores ({rosterPlayers.length})
               </button>
             )}
+
+            {showMyTeamsTab && (
+              <button
+                type="button"
+                onClick={() => setPageTab("my_teams")}
+                className={`shrink-0 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+                  pageTab === "my_teams"
+                    ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-200"
+                    : needsUrgentTeamAlert
+                    ? "border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/20"
+                    : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {myTeamsTabLabel}
+                {needsUrgentTeamAlert
+                  ? " ⚠"
+                  : requiresFixedShowSix && requiredSlots.length > 1
+                  ? ` (${registeredSlotCount}/${requiredSlots.length})`
+                  : ""}
+              </button>
+            )}
           </div>
         </header>
 
-        {/* ALERTA DE PENDÊNCIA (APENAS QUANDO O JOGADOR TEM 0 TIMES CADASTRADOS) */}
+        {/* ALERTA DE PENDÊNCIA PÓS-INSCRIÇÃO (SOMENTE SE O JOGADOR TEM 0 TIMES NO MODO FIXO) */}
         {needsUrgentTeamAlert && (
           <div className="rounded-2xl border border-amber-400/60 bg-amber-500/15 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
@@ -943,160 +1011,434 @@ function TournamentDetailContent() {
                   : "Sua inscrição está confirmada, mas este torneio usa Show 6 fixo. Jogadores sem time cadastrado serão removidos automaticamente quando o torneio iniciar."}
               </p>
             </div>
-            {preStartEditor === "closed" && requiredSlots[0] && (
-              <button
-                type="button"
-                onClick={() =>
-                  openSlotEditor(
-                    requiredSlots[0].slotKey,
-                    savedTeams.length > 0 ? "saved" : "builder_new"
-                  )
-                }
-                className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300"
-              >
-                Cadastrar Time Agora
-              </button>
+            {(pageTab !== "my_teams" || preStartEditor === "closed") &&
+              requiredSlots[0] && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPageTab("my_teams");
+                    openSlotEditor(
+                      requiredSlots[0].slotKey,
+                      savedTeams.length > 0 ? "saved" : "builder_new"
+                    );
+                  }}
+                  className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300"
+                >
+                  Cadastrar Time Agora
+                </button>
+              )}
+          </div>
+        )}
+
+        {/* ABA: INFORMAÇÕES DO TORNEIO */}
+        {pageTab === "info" && (
+          <section className="space-y-4">
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Vínculo com Liga
+                </p>
+                {league ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-200">
+                      👑 Liga Oficial
+                    </span>
+                    <Link
+                      href={`/leagues/${league.slug}`}
+                      className="text-sm sm:text-base font-bold text-zinc-100 hover:text-amber-300 transition"
+                    >
+                      {league.name} →
+                    </Link>
+                    <CountryBadge countryCode={league.countryCode} />
+                    {league.region && (
+                      <span className="text-xs text-zinc-400">
+                        · {league.region}
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-xs font-semibold text-zinc-300">
+                      Torneio Avulso
+                    </span>
+                    <span className="text-xs text-zinc-400">
+                      Não vinculado a nenhuma liga.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {showRegistrationTab && (
+                  <button
+                    type="button"
+                    onClick={() => setPageTab("registration")}
+                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+                  >
+                    {isViewerParticipantOrManager
+                      ? "Gerenciar Inscrição →"
+                      : "Inscrever-se →"}
+                  </button>
+                )}
+                {showBracket && (
+                  <button
+                    type="button"
+                    onClick={() => setPageTab("bracket")}
+                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+                  >
+                    Ver Chaves &amp; Classificação →
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Modalidade e Regras
+                </h2>
+
+                <div className="flex flex-wrap gap-1.5 text-xs">
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 font-semibold ${getBattleFormatBadgeClass(
+                      tournament.battleFormat
+                    )}`}
+                  >
+                    {tournament.isHybridFormat
+                      ? "Esquadrões Híbrido"
+                      : BATTLE_FORMAT_LABELS[tournament.battleFormat] ??
+                        tournament.battleFormat}
+                  </span>
+                  <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 text-zinc-200">
+                    {isTeamMode ? "Esquadrões (Clãs)" : "Individual (Solo)"}
+                  </span>
+                  <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 text-zinc-200">
+                    {formatBestOfLabel(tournament.bestOf)}
+                  </span>
+                  <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2.5 py-0.5 text-zinc-200">
+                    {tournament.allowMegas
+                      ? "Mega Permitida (1)"
+                      : "Sem Megas"}
+                  </span>
+                </div>
+
+                {tournament.cupRulesSummary && (
+                  <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                    <strong>Regras da Copa:</strong>{" "}
+                    {tournament.cupRulesSummary}
+                  </p>
+                )}
+
+                <dl className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
+                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                    <dt className="text-[10px] uppercase text-zinc-500">
+                      Time Show 6
+                    </dt>
+                    <dd className="mt-0.5 font-semibold text-zinc-200">
+                      {!tournament.requireShowSix
+                        ? "Dispensado"
+                        : tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
+                        ? "Fixo no torneio inteiro"
+                        : "Troca por rodada (Revelação dupla)"}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                    <dt className="text-[10px] uppercase text-zinc-500">
+                      Visibilidade Show 6
+                    </dt>
+                    <dd className="mt-0.5 font-semibold text-zinc-200">
+                      {!tournament.requireShowSix
+                        ? "—"
+                        : tournament.showSixVisibility === "PUBLIC"
+                        ? "Público após início"
+                        : "Apenas jogadores do confronto"}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                    <dt className="text-[10px] uppercase text-zinc-500">
+                      Inscrições
+                    </dt>
+                    <dd className="mt-0.5 font-semibold text-zinc-200">
+                      {participants.length}
+                      {tournament.maxParticipants
+                        ? ` / ${tournament.maxParticipants} vagas`
+                        : " inscritos (livre)"}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5">
+                    <dt className="text-[10px] uppercase text-zinc-500">
+                      Duração Base
+                    </dt>
+                    <dd className="mt-0.5 font-semibold text-zinc-200">
+                      {formatDurationMinutes(tournament.roundDurationMinutes)}
+                    </dd>
+                  </div>
+
+                  {isTeamMode && (
+                    <div className="col-span-2 rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-2.5 space-y-1">
+                      <dt className="text-[10px] uppercase text-zinc-500">
+                        Regras de Esquadrão
+                      </dt>
+                      <dd className="font-semibold text-zinc-200">
+                        {tournament.teamMatchSize ?? 6} titulares por confronto ·
+                        elenco de até {tournament.teamMaxRosterSize ?? 10}{" "}
+                        jogadores
+                      </dd>
+                      <p className="text-[11px] text-zinc-400">
+                        {tournament.allowMultiSquadPlayer
+                          ? "Jogador pode atuar por mais de um esquadrão (em confronto direto, quem escalar primeiro fixa o jogador)."
+                          : "Cada jogador pode atuar por apenas 1 esquadrão neste torneio."}
+                      </p>
+                    </div>
+                  )}
+                </dl>
+              </div>
+
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
+                <div className="space-y-2">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                    Estrutura de Fases ({stages.length})
+                  </h2>
+                  <div className="space-y-2">
+                    {stages.map((st, idx) => (
+                      <div
+                        key={st.id}
+                        className="rounded-xl border border-zinc-800/80 bg-zinc-950/60 px-3 py-2 text-xs space-y-0.5"
+                      >
+                        <p className="font-bold text-zinc-100">
+                          Fase {st.order}: {st.name}
+                        </p>
+                        <p className="text-[11px] text-zinc-400">
+                          {getStageFormatLabel(st.format, stages.length, idx)}
+                          {st.maxRounds ? ` · ${st.maxRounds} rodadas` : ""}
+                          {st.durationMinutes
+                            ? ` · ${formatDurationMinutes(st.durationMinutes)}`
+                            : ""}
+                          {st.advanceCount && idx < stages.length - 1
+                            ? ` · Classificam ${st.advanceCount}${
+                                st.advanceScope === "PER_GROUP"
+                                  ? "/grupo"
+                                  : " no geral"
+                              }`
+                            : ""}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {(tournament.registrationOpensAt ||
+                  tournament.registrationClosesAt ||
+                  tournament.startsAt ||
+                  tournament.endsAt) && (
+                  <div className="space-y-2 border-t border-zinc-800/80 pt-3">
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                      Agenda
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      {tournament.registrationOpensAt && (
+                        <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5">
+                          <span className="text-zinc-500 block">
+                            Abertura inscrições
+                          </span>
+                          <span className="font-semibold text-zinc-200">
+                            {formatDateTimePt(tournament.registrationOpensAt)}
+                          </span>
+                        </div>
+                      )}
+                      {tournament.registrationClosesAt && (
+                        <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5">
+                          <span className="text-zinc-500 block">
+                            Fechamento inscrições
+                          </span>
+                          <span className="font-semibold text-zinc-200">
+                            {formatDateTimePt(tournament.registrationClosesAt)}
+                          </span>
+                        </div>
+                      )}
+                      {tournament.startsAt && (
+                        <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5">
+                          <span className="text-zinc-500 block">Início</span>
+                          <span className="font-semibold text-zinc-200">
+                            {formatDateTimePt(tournament.startsAt)}
+                          </span>
+                        </div>
+                      )}
+                      {tournament.endsAt && (
+                        <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-2.5 py-1.5">
+                          <span className="text-zinc-500 block">
+                            Prazo final
+                          </span>
+                          <span className="font-semibold text-zinc-200">
+                            {formatDateTimePt(tournament.endsAt)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {tournament.isHybridFormat && boardConfigs.length > 0 && (
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-2.5">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                  Configuração das Mesas (Híbrido)
+                </h2>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {boardConfigs.map((b) => (
+                    <span
+                      key={b.boardNumber}
+                      className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-sky-200"
+                    >
+                      <strong>Mesa {b.boardNumber}:</strong>{" "}
+                      {b.summary ??
+                        BATTLE_FORMAT_LABELS[b.battleFormat] ??
+                        b.battleFormat}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ABA: INSCRIÇÃO (SOLO OU ESQUADRÃO — PRÉ-INÍCIO) */}
+        {pageTab === "registration" && showRegistrationTab && (
+          <div className="space-y-4">
+            {tournament.registrationMode === "OPEN_SIGNUP" && (
+              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5 space-y-4">
+                <h2 className="text-base font-bold">
+                  {isTeamMode ? "Inscrição de Esquadrão" : "Sua Inscrição"}
+                </h2>
+
+                {!viewer.authenticated ? (
+                  <p className="text-sm text-zinc-400">
+                    <Link href="/login" className="text-emerald-400 underline">
+                      Entre na sua conta
+                    </Link>{" "}
+                    para se inscrever neste torneio.
+                  </p>
+                ) : isTeamMode ? (
+                  <SquadTournamentSignup
+                    slug={tournament.slug}
+                    minRoster={tournament.teamMatchSize ?? 1}
+                    maxRoster={tournament.teamMaxRosterSize ?? 10}
+                    canRegisterNew={tournament.status === "REGISTRATION_OPEN"}
+                    registeredParticipants={participants}
+                    onRegistered={loadAll}
+                  />
+                ) : !viewer.isRegistered ? (
+                  <div className="space-y-3">
+                    <p className="text-xs text-zinc-300">
+                      {!tournament.requireShowSix
+                        ? "Clique abaixo para garantir sua vaga neste torneio."
+                        : tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
+                        ? "Inscreva-se primeiro para garantir sua vaga. Depois você poderá cadastrar, trocar ou editar seu Time Show 6 na aba Meu Time até o torneio iniciar."
+                        : "Inscreva-se agora — como este torneio permite trocar de time por rodada, você registrará seu Show 6 diretamente dentro de cada confronto após o início."}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleSelfSignup}
+                      className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                    >
+                      {busy ? "Inscrevendo..." : "Confirmar Inscrição"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="text-sm text-emerald-300 font-semibold">
+                        ✔ Você está inscrito neste torneio.
+                      </p>
+                      {requiresFixedShowSix && (
+                        <p className="text-xs text-zinc-400">
+                          {hasAtLeastOneFixedTeam
+                            ? "Seu Time Show 6 já está cadastrado (você pode editá-lo na aba Meu Time até o torneio iniciar)."
+                            : "Você ainda precisa cadastrar seu Time Show 6 antes do início do torneio."}
+                        </p>
+                      )}
+                      {isPerRoundShowSix && (
+                        <p className="text-xs text-zinc-400">
+                          Este torneio usa Show 6 por rodada: assim que iniciar, abra o seu confronto para registrar e revelar o time da rodada.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {showMyTeamsTab && (
+                        <button
+                          type="button"
+                          onClick={() => setPageTab("my_teams")}
+                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                        >
+                          {hasAtLeastOneFixedTeam
+                            ? `Ver / Editar ${myTeamsTabLabel} →`
+                            : `Cadastrar ${myTeamsTabLabel} →`}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={handleSelfWithdraw}
+                        className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                      >
+                        Cancelar inscrição
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* ATALHO DIRETO PARA A ABA MEUS TIMES QUANDO JOGADOR JÁ ESTÁ NO ELENCO */}
+            {viewerIsPlayerInTournament && requiresFixedShowSix && isTeamMode && (
+              <div className="rounded-2xl border border-emerald-500/35 bg-zinc-900/60 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 text-xs">
+                  <p className="font-bold text-emerald-200">
+                    Você faz parte do elenco inscrito neste torneio (
+                    {(viewer.mySquadTags ?? [])
+                      .map((t) => `${t.tag} ${t.name}`)
+                      .join(", ")}
+                    )
+                  </p>
+                  <p className="text-zinc-400">
+                    {hasAtLeastOneFixedTeam
+                      ? `${registeredSlotCount} de ${requiredSlots.length} modalidade(s) cadastrada(s).`
+                      : "Acesse a aba Meus Times para registrar seu Show 6 antes do início."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPageTab("my_teams")}
+                  className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+                >
+                  Abrir {myTeamsTabLabel} →
+                </button>
+              </div>
             )}
           </div>
         )}
 
-        {/* PAINEL DE INSCRIÇÃO (SOLO OU ESQUADRÃO) */}
-        {isPreStart &&
-          (tournament.status === "REGISTRATION_OPEN" ||
-            viewer.isRegistered ||
-            (isTeamMode && participants.length > 0 && viewer.authenticated)) &&
-          tournament.registrationMode === "OPEN_SIGNUP" && (
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5 space-y-4">
-              <h2 className="text-base font-bold">
-                {isTeamMode ? "Inscrição de Esquadrão" : "Sua Inscrição"}
-              </h2>
-
-              {!viewer.authenticated ? (
-                <p className="text-sm text-zinc-400">
-                  <Link href="/login" className="text-emerald-400 underline">
-                    Entre na sua conta
-                  </Link>{" "}
-                  para se inscrever neste torneio.
-                </p>
-              ) : isTeamMode ? (
-                <SquadTournamentSignup
-                  slug={tournament.slug}
-                  minRoster={tournament.teamMatchSize ?? 1}
-                  maxRoster={tournament.teamMaxRosterSize ?? 10}
-                  canRegisterNew={tournament.status === "REGISTRATION_OPEN"}
-                  registeredParticipants={participants}
-                  onRegistered={loadAll}
-                />
-              ) : !viewer.isRegistered ? (
-                <div className="space-y-3">
-                  <p className="text-xs text-zinc-300">
-                    {!tournament.requireShowSix
-                      ? "Clique abaixo para garantir sua vaga neste torneio."
-                      : tournament.showSixLockPolicy === "FIXED_TOURNAMENT"
-                      ? "Inscreva-se primeiro para garantir sua vaga. Depois você poderá cadastrar, trocar ou editar seu Time Show 6 livremente até o torneio iniciar."
-                      : "Inscreva-se agora — como este torneio permite trocar de time por rodada, você registrará seu Show 6 diretamente dentro de cada confronto após o início."}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleSelfSignup}
-                    className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-                  >
-                    {busy ? "Inscrevendo..." : "Confirmar Inscrição"}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <p className="text-sm text-emerald-300 font-semibold">
-                        ✔ Você está inscrito neste torneio.
-                      </p>
-                      {tournament.requireShowSix &&
-                        tournament.showSixLockPolicy === "PER_ROUND" && (
-                          <p className="text-xs text-zinc-400">
-                            Este torneio usa Show 6 por rodada: assim que iniciar, abra o seu confronto para registrar e revelar o time da rodada.
-                          </p>
-                        )}
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleSelfWithdraw}
-                      className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-40"
-                    >
-                      Cancelar inscrição
-                    </button>
-                  </div>
-
-                  {showMyFixedPreStartPanel && renderMyFixedShowSixSlots(true)}
-                </div>
-              )}
-            </section>
-          )}
-
-        {/* PAINEL DE CADASTRO DE SHOW 6 FIXO PARA JOGADOR DE ELENCO EM TORNEIO DE ESQUADRÕES */}
-        {isTeamMode && showMyFixedPreStartPanel && (
-          <section className="rounded-2xl border border-emerald-500/35 bg-zinc-900/70 p-4 sm:p-5 space-y-3">
-            <div className="space-y-0.5">
-              <h2 className="text-base font-bold text-emerald-200">
-                Seu Time Show 6 no Torneio (Fixo)
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Inscrito no elenco de{" "}
-                <strong className="text-zinc-200">
-                  {(viewer.mySquadTags ?? [])
-                    .map((t) => `${t.tag} ${t.name}`)
-                    .join(", ")}
-                </strong>
-                .{" "}
-                {requiredSlots.length > 1
-                  ? "Cadastre ao menos 1 modalidade para ficar liberado (você só poderá ser escalado nas mesas do(s) meta(s) que cadastrar)."
-                  : "Cadastre, troque ou edite seu Show 6 até o torneio iniciar."}
-              </p>
-            </div>
-
-            {renderMyFixedShowSixSlots(true)}
-          </section>
-        )}
-
-        {/* ABA 1: CHAVES, CONFRONTOS E CLASSIFICAÇÃO */}
+        {/* ABA: CHAVES, CONFRONTOS E CLASSIFICAÇÃO (LIMPA — SEM TIME FLUTUANDO NO TOPO!) */}
         {pageTab === "bracket" && showBracket && (
-          <div className="space-y-5">
-            {requiresFixedShowSix &&
-              viewerIsPlayerInTournament &&
-              hasAtLeastOneFixedTeam &&
-              catalog && (
-                <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-bold">
-                      {registeredSlotCount > 1
-                        ? "Seus Times Show 6 Registrados (Fixos)"
-                        : "Seu Time Show 6 Registrado"}
-                    </h2>
-                    <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 text-[11px] text-amber-300">
-                      🔒 Travado para o torneio
-                    </span>
-                  </div>
-
-                  {renderMyFixedShowSixSlots(false)}
-                </section>
-              )}
-
-            <TournamentBracketPanel
-              slug={tournament.slug}
-              bestOf={tournament.bestOf}
-              tournamentStatus={tournament.status}
-              tournamentMode={tournament.mode}
-              isAdmin={false}
-              catalog={catalog}
-              onTournamentUpdated={loadAll}
-            />
-          </div>
+          <TournamentBracketPanel
+            slug={tournament.slug}
+            bestOf={tournament.bestOf}
+            tournamentStatus={tournament.status}
+            tournamentMode={tournament.mode}
+            isAdmin={false}
+            catalog={catalog}
+            onTournamentUpdated={loadAll}
+          />
         )}
 
-        {/* ABA 2: ESQUADRÕES (OU PARTICIPANTES SOLO) */}
+        {/* ABA: ESQUADRÕES (OU PARTICIPANTES SOLO) */}
         {pageTab === "participants" && (
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
             <h2 className="text-sm font-bold">
@@ -1230,7 +1572,7 @@ function TournamentDetailContent() {
           </section>
         )}
 
-        {/* ABA 3: JOGADORES INDIVIDUAIS DO TORNEIO DE ESQUADRÕES */}
+        {/* ABA: JOGADORES INDIVIDUAIS DO TORNEIO DE ESQUADRÕES */}
         {pageTab === "players" && isTeamMode && (
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1341,6 +1683,84 @@ function TournamentDetailContent() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ABA DEDICADA: MEU TIME / MEUS TIMES */}
+        {pageTab === "my_teams" && showMyTeamsTab && (
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h2 className="text-base font-bold text-emerald-200">
+                  {requiresFixedShowSix
+                    ? requiredSlots.length > 1
+                      ? "Meus Times Show 6 no Torneio (Fixos)"
+                      : "Meu Time Show 6 no Torneio (Fixo)"
+                    : "Meu Time Show 6 da Rodada"}
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  {requiresFixedShowSix
+                    ? isPreStart
+                      ? isTeamMode && requiredSlots.length > 1
+                        ? "Cadastre pelo menos 1 modalidade antes do início (você pode editar ou adicionar outros metas até o torneio iniciar)."
+                        : "Você pode cadastrar, trocar ou editar seu time livremente até o torneio iniciar."
+                      : "O torneio já iniciou — seus times fixos estão travados para todo o campeonato."
+                    : "Este torneio usa troca de Show 6 por rodada. Cadastre, edite e revele seu time diretamente na janela do seu confronto."}
+                </p>
+              </div>
+
+              {!isPreStart && requiresFixedShowSix && hasAtLeastOneFixedTeam && (
+                <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                  🔒 Travado para o torneio
+                </span>
+              )}
+            </div>
+
+            {requiresFixedShowSix ? (
+              renderMyFixedShowSixSlots(isPreStart)
+            ) : (
+              <div className="space-y-3">
+                {viewer.myShowSix && catalog ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-zinc-200">
+                        Time atual{" "}
+                        {viewer.myShowSix.roundNumber
+                          ? `— Rodada ${viewer.myShowSix.roundNumber}`
+                          : ""}
+                      </span>
+                      {viewer.myShowSix.lockedAt && (
+                        <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200">
+                          🔒 Revelado / Travado
+                        </span>
+                      )}
+                    </div>
+                    <ShowSixTeamCard
+                      slots={viewer.myShowSix.pokemon}
+                      speciesMap={speciesMap}
+                      movesMap={catalog.moves}
+                      compact
+                    />
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950/60 p-4 text-xs text-zinc-400">
+                    Nenhum time registrado para a rodada atual ainda. Abra o seu confronto na aba{" "}
+                    <strong>Chaves &amp; Classificação</strong> para registrar seu Show 6 e clicar em{" "}
+                    <strong>Revelar Times</strong>.
+                  </p>
+                )}
+
+                {showBracket && (
+                  <button
+                    type="button"
+                    onClick={() => setPageTab("bracket")}
+                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+                  >
+                    Ir para meu confronto em Chaves &amp; Classificação →
+                  </button>
+                )}
               </div>
             )}
           </section>

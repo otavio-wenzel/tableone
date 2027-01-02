@@ -11,6 +11,12 @@ import {
 
 interface TournamentListItem {
   id: string;
+  leagueId: string | null;
+  league: {
+    id: string;
+    name: string;
+    slug: string;
+  } | null;
   name: string;
   slug: string;
   status: string;
@@ -42,7 +48,6 @@ export default function TournamentsPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  // Na vitrine pública, rascunhos (DRAFT) não aparecem para jogadores comuns
   const publicTournaments = useMemo(
     () => tournaments.filter((t) => t.status !== "DRAFT"),
     [tournaments]
@@ -64,7 +69,13 @@ export default function TournamentsPage() {
       ) {
         return false;
       }
-      if (q && !t.name.toLowerCase().includes(q)) return false;
+      if (
+        q &&
+        !t.name.toLowerCase().includes(q) &&
+        !(t.league?.name.toLowerCase().includes(q) ?? false)
+      ) {
+        return false;
+      }
       return true;
     });
   }, [publicTournaments, search, statusFilter]);
@@ -85,7 +96,7 @@ export default function TournamentsPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Pesquisar torneio por nome..."
+              placeholder="Pesquisar torneio ou liga por nome..."
               className="w-full rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 pr-9 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
             />
             {search.trim().length > 0 && (
@@ -154,6 +165,16 @@ export default function TournamentsPage() {
                 </div>
 
                 <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+                  {t.league ? (
+                    <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-200 max-w-full truncate">
+                      👑 {t.league.name}
+                    </span>
+                  ) : (
+                    <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-400">
+                      Avulso
+                    </span>
+                  )}
+
                   <span
                     className={`rounded-full border px-2 py-0.5 font-semibold ${getBattleFormatBadgeClass(
                       t.battleFormat

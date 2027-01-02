@@ -158,12 +158,15 @@ export function MatchDetailModal({
   const [loadingTeams, setLoadingTeams] = useState(false);
   const [selectedTeamId, setSelectedTeamId] = useState("");
 
-  // Painel de gerenciamento do Show 6 por rodada: fechado | escolher salvo | editar/criar na hora
   const [teamEditorMode, setTeamEditorMode] = useState<
     "closed" | "saved" | "builder_edit" | "builder_new"
   >("closed");
   const [saveToLibrary, setSaveToLibrary] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
+
+  // Minimizar / estender cada time (no mobile, o próprio time abre minimizado por padrão)
+  const [collapsedA, setCollapsedA] = useState(false);
+  const [collapsedB, setCollapsedB] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -177,7 +180,6 @@ export function MatchDetailModal({
     [catalog]
   );
 
-  // Reseta estado apenas ao trocar de confronto/mesa
   const modalIdentity = data ? `${data.kind}:${data.subMatchId ?? data.matchId}` : "";
   useEffect(() => {
     if (!data) return;
@@ -192,10 +194,21 @@ export function MatchDetailModal({
       setScoreA("");
       setScoreB("");
     }
+
+    // No mobile/tablet, o próprio time do jogador abre minimizado (faixa compacta)
+    // para focar direto no time do adversário, podendo estender/minimizar ambos livremente.
+    const isSmallScreen =
+      typeof window !== "undefined" && window.innerWidth < 1024;
+    if (isSmallScreen) {
+      setCollapsedA(Boolean(data.sideA.isMe && !data.sideB.isMe));
+      setCollapsedB(Boolean(data.sideB.isMe && !data.sideA.isMe));
+    } else {
+      setCollapsedA(false);
+      setCollapsedB(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modalIdentity]);
 
-  // Carrega times salvos do usuário se ele puder selecionar Show 6
   useEffect(() => {
     if (!data || !requireShowSix || !data.canSelectShowSix) return;
     let active = true;
@@ -228,7 +241,6 @@ export function MatchDetailModal({
     };
   }, [data, requireShowSix]);
 
-  // Fecha no ESC
   useEffect(() => {
     if (!data) return;
     const onKey = (e: KeyboardEvent) => {
@@ -262,8 +274,6 @@ export function MatchDetailModal({
       data.status !== "BYE"
   );
 
-  // Ao clicar para editar/trocar um time quando o jogador já havia clicado em Revelar:
-  // desativa automaticamente a revelação antes de abrir o editor (evita vazamento ou conflito)
   async function openTeamEditor(
     targetMode: "saved" | "builder_edit" | "builder_new"
   ) {
@@ -485,15 +495,41 @@ export function MatchDetailModal({
 
   const formatScoreDisplay = () => {
     if (data.resolution === "VOIDED") return "— × —";
-    if (data.resolution === "WALKOVER" || data.resolution === "DISQUALIFICATION") {
+    if (
+      data.resolution === "WALKOVER" ||
+      data.resolution === "DISQUALIFICATION"
+    ) {
       if (data.winnerSide === "A") return "W.O. × —";
       if (data.winnerSide === "B") return "— × W.O.";
     }
     return `${data.scoreA} × ${data.scoreB}`;
   };
 
-  const renderShowSixSide = (side: MatchModalSide, isOpponentOfMe: boolean) => {
+  const renderShowSixSide = (
+    side: MatchModalSide,
+    isOpponentOfMe: boolean,
+    collapsed: boolean,
+    onToggleCollapse: () => void
+  ) => {
     if (side.showSixSlots && catalog) {
+      if (collapsed) {
+        return (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            title="Toque para estender e ver os golpes completos"
+            className="w-full text-left transition hover:brightness-110"
+          >
+            <ShowSixTeamCard
+              slots={side.showSixSlots}
+              speciesMap={speciesMap}
+              movesMap={catalog.moves}
+              layout="match_mini"
+            />
+          </button>
+        );
+      }
+
       return (
         <ShowSixTeamCard
           slots={side.showSixSlots}
@@ -550,7 +586,7 @@ export function MatchDetailModal({
         className="w-full max-w-6xl max-h-[94vh] flex flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-950 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* CABEÇALHO ULTRA-COMPACTO */}
+        {/* CABEÇALHO COMPACTO */}
         <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/95 px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <h2 className="text-xs sm:text-sm font-bold text-zinc-100 truncate">
@@ -585,7 +621,6 @@ export function MatchDetailModal({
           {/* BARRA MINIMALISTA DO CONFRONTO + REPORTE INLINE */}
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2.5 space-y-2.5">
             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-              {/* LADO A */}
               <div className="min-w-0 flex flex-col items-start gap-0.5">
                 <div className="flex items-center gap-1.5 min-w-0 max-w-full">
                   <span
@@ -618,14 +653,12 @@ export function MatchDetailModal({
                 )}
               </div>
 
-              {/* PLACAR CENTRAL COMPACTO */}
               <div className="text-center px-2">
                 <div className="font-mono text-lg sm:text-xl font-black tracking-tight text-zinc-100 leading-none">
                   {formatScoreDisplay()}
                 </div>
               </div>
 
-              {/* LADO B */}
               <div className="min-w-0 flex flex-col items-end gap-0.5">
                 <div className="flex items-center gap-1.5 min-w-0 max-w-full">
                   {data.sideB.isMe && (
@@ -659,7 +692,6 @@ export function MatchDetailModal({
               </div>
             </div>
 
-            {/* BARRA MINIMALISTA DE REPORTE DE RESULTADO (SEM BOTÕES SUGERIDOS) */}
             {(data.canReportPlayer || data.canAdminSet) && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -719,7 +751,6 @@ export function MatchDetailModal({
               </div>
             )}
 
-            {/* REPORTES PARCIAIS / DISPUTA */}
             {(data.reportedScoreAByA !== null ||
               data.reportedScoreAByB !== null) &&
               data.status !== "COMPLETED" && (
@@ -762,214 +793,215 @@ export function MatchDetailModal({
           )}
 
           {/* CONTROLES DE SHOW 6 POR RODADA + CHAVE DUPLA "REVELAR TIMES" */}
-          {requireShowSix && mySide && (data.canSelectShowSix || canUseRevealControls) && (
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {data.canSelectShowSix && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          teamEditorMode === "saved"
-                            ? setTeamEditorMode("closed")
-                            : openTeamEditor("saved")
-                        }
-                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                          teamEditorMode === "saved"
-                            ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                            : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/60"
-                        }`}
-                      >
-                        {mySide.hasShowSix ? "Trocar time salvo" : "Usar time salvo"}
-                      </button>
-
-                      {mySide.hasShowSix && mySide.showSixSlots && (
+          {requireShowSix &&
+            mySide &&
+            (data.canSelectShowSix || canUseRevealControls) && (
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {data.canSelectShowSix && (
+                      <>
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() =>
-                            teamEditorMode === "builder_edit"
+                            teamEditorMode === "saved"
                               ? setTeamEditorMode("closed")
-                              : openTeamEditor("builder_edit")
+                              : openTeamEditor("saved")
                           }
                           className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                            teamEditorMode === "builder_edit"
-                              ? "border-sky-400 bg-sky-500/20 text-sky-200"
-                              : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-sky-500/60"
+                            teamEditorMode === "saved"
+                              ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                              : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/60"
                           }`}
                         >
-                          ✏️ Editar meu time
+                          {mySide.hasShowSix
+                            ? "Trocar time salvo"
+                            : "Usar time salvo"}
                         </button>
-                      )}
 
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          teamEditorMode === "builder_new"
-                            ? setTeamEditorMode("closed")
-                            : openTeamEditor("builder_new")
-                        }
-                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                          teamEditorMode === "builder_new"
-                            ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                            : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/60"
-                        }`}
-                      >
-                        + Montar time agora
-                      </button>
-                    </>
-                  )}
-                </div>
+                        {mySide.hasShowSix && mySide.showSixSlots && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              teamEditorMode === "builder_edit"
+                                ? setTeamEditorMode("closed")
+                                : openTeamEditor("builder_edit")
+                            }
+                            className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                              teamEditorMode === "builder_edit"
+                                ? "border-sky-400 bg-sky-500/20 text-sky-200"
+                                : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-sky-500/60"
+                            }`}
+                          >
+                            ✏️ Editar meu time
+                          </button>
+                        )}
 
-                {/* BOTÃO CHAVE DUPLA: APENAS NO MODO PER_ROUND */}
-                {canUseRevealControls && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {oppSide?.revealReady && !mySide.revealReady && (
-                      <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                        {oppSide.displayNick} já está pronto!
-                      </span>
-                    )}
-
-                    {mySide.revealReady ? (
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-200">
-                          ⏳ Aguardando {oppSide?.displayNick ?? "adversário"} revelar...
-                        </span>
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => handleRevealToggle(false)}
-                          className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-amber-400 hover:text-amber-200 disabled:opacity-40"
+                          onClick={() =>
+                            teamEditorMode === "builder_new"
+                              ? setTeamEditorMode("closed")
+                              : openTeamEditor("builder_new")
+                          }
+                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                            teamEditorMode === "builder_new"
+                              ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                              : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-emerald-500/60"
+                          }`}
                         >
-                          Desativar
+                          + Montar time agora
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busy || !mySide.hasShowSix}
-                        title={
-                          mySide.hasShowSix
-                            ? "Confirma seu time e libera a revelação mútua quando ambos clicarem"
-                            : "Cadastre seu time antes de revelar"
-                        }
-                        onClick={() => handleRevealToggle(true)}
-                        className="rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
-                      >
-                        👁 Revelar Times
-                      </button>
+                      </>
                     )}
                   </div>
-                )}
-              </div>
 
-              {/* SUB-PAINEL 1: ESCOLHER TIME SALVO */}
-              {teamEditorMode === "saved" && data.canSelectShowSix && (
-                <div className="border-t border-zinc-800 pt-2.5 space-y-2">
-                  {loadingTeams ? (
-                    <p className="text-xs text-zinc-400">
-                      Carregando seus times salvos...
-                    </p>
-                  ) : savedTeams.length === 0 ? (
-                    <p className="text-xs text-amber-200">
-                      Você ainda não tem times salvos. Use &ldquo;+ Montar time agora&rdquo;.
-                    </p>
-                  ) : (
+                  {canUseRevealControls && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        value={selectedTeamId}
-                        onChange={(e) => setSelectedTeamId(e.target.value)}
-                        className="flex-1 min-w-52 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
-                      >
-                        {savedTeams.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name} (
-                            {BATTLE_FORMAT_LABELS[t.battleFormat] ??
-                              t.battleFormat}
-                            )
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={busy || !selectedTeamId}
-                        onClick={handleSaveSavedTeam}
-                        className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
-                      >
-                        {busy ? "Salvando..." : "Usar este Time"}
-                      </button>
+                      {oppSide?.revealReady && !mySide.revealReady && (
+                        <span className="rounded-full border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                          {oppSide.displayNick} já está pronto!
+                        </span>
+                      )}
+
+                      {mySide.revealReady ? (
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-200">
+                            ⏳ Aguardando {oppSide?.displayNick ?? "adversário"} revelar...
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleRevealToggle(false)}
+                            className="rounded-lg border border-zinc-700 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-amber-400 hover:text-amber-200 disabled:opacity-40"
+                          >
+                            Desativar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy || !mySide.hasShowSix}
+                          title={
+                            mySide.hasShowSix
+                              ? "Confirma seu time e libera a revelação mútua quando ambos clicarem"
+                              : "Cadastre seu time antes de revelar"
+                          }
+                          onClick={() => handleRevealToggle(true)}
+                          className="rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-zinc-950 hover:bg-amber-300 disabled:opacity-40"
+                        >
+                          👁 Revelar Times
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
 
-              {/* SUB-PAINEL 2: EDITAR OU MONTAR TIME NA HORA */}
-              {(teamEditorMode === "builder_edit" ||
-                teamEditorMode === "builder_new") &&
-                catalog &&
-                data.canSelectShowSix && (
-                  <div className="border-t border-zinc-800 pt-3 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={saveToLibrary}
-                          onChange={(e) => setSaveToLibrary(e.target.checked)}
-                          className="h-3.5 w-3.5 accent-emerald-500"
-                        />
-                        <span>Salvar também na minha biblioteca de times</span>
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={() => setTeamEditorMode("closed")}
-                        className="text-xs text-zinc-400 hover:text-zinc-200"
-                      >
-                        Fechar editor ✕
-                      </button>
-                    </div>
-
-                    {saveToLibrary && (
-                      <input
-                        type="text"
-                        maxLength={60}
-                        value={newTeamName}
-                        onChange={(e) => setNewTeamName(e.target.value)}
-                        placeholder="Nome para salvar na biblioteca..."
-                        className="w-full max-w-sm rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
-                      />
+                {teamEditorMode === "saved" && data.canSelectShowSix && (
+                  <div className="border-t border-zinc-800 pt-2.5 space-y-2">
+                    {loadingTeams ? (
+                      <p className="text-xs text-zinc-400">
+                        Carregando seus times salvos...
+                      </p>
+                    ) : savedTeams.length === 0 ? (
+                      <p className="text-xs text-amber-200">
+                        Você ainda não tem times salvos. Use &ldquo;+ Montar time agora&rdquo;.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={selectedTeamId}
+                          onChange={(e) => setSelectedTeamId(e.target.value)}
+                          className="flex-1 min-w-52 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                        >
+                          {savedTeams.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} (
+                              {BATTLE_FORMAT_LABELS[t.battleFormat] ??
+                                t.battleFormat}
+                              )
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={busy || !selectedTeamId}
+                          onClick={handleSaveSavedTeam}
+                          className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40"
+                        >
+                          {busy ? "Salvando..." : "Usar este Time"}
+                        </button>
+                      </div>
                     )}
-
-                    <ShowSixBuilder
-                      key={`${teamEditorMode}-${modalIdentity}`}
-                      catalog={catalog}
-                      initialSlots={
-                        teamEditorMode === "builder_edit"
-                          ? toSlotDrafts(mySide.showSixSlots)
-                          : undefined
-                      }
-                      battleFormat={data.battleFormat}
-                      allowedTags={data.allowedTags ?? []}
-                      bannedTags={data.bannedTags ?? []}
-                      allowMegas={Boolean(data.allowMegas)}
-                      maxMegasPerTeam={data.maxMegasPerTeam ?? 0}
-                      enforceSpeciesClause={true}
-                      submitLabel={
-                        teamEditorMode === "builder_edit"
-                          ? "Salvar Alterações do Time"
-                          : "Confirmar Time na Rodada"
-                      }
-                      onSave={handleSaveBuilderTeam}
-                    />
                   </div>
                 )}
-            </div>
-          )}
 
-          {/* DESTAQUE PRINCIPAL: TIMES SHOW 6 LADO A LADO NO DESKTOP (3x2 CADA) E EMPILHADOS 2x3 NO MOBILE */}
+                {(teamEditorMode === "builder_edit" ||
+                  teamEditorMode === "builder_new") &&
+                  catalog &&
+                  data.canSelectShowSix && (
+                    <div className="border-t border-zinc-800 pt-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={saveToLibrary}
+                            onChange={(e) => setSaveToLibrary(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-emerald-500"
+                          />
+                          <span>Salvar também na minha biblioteca de times</span>
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => setTeamEditorMode("closed")}
+                          className="text-xs text-zinc-400 hover:text-zinc-200"
+                        >
+                          Fechar editor ✕
+                        </button>
+                      </div>
+
+                      {saveToLibrary && (
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={newTeamName}
+                          onChange={(e) => setNewTeamName(e.target.value)}
+                          placeholder="Nome para salvar na biblioteca..."
+                          className="w-full max-w-sm rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                        />
+                      )}
+
+                      <ShowSixBuilder
+                        key={`${teamEditorMode}-${modalIdentity}`}
+                        catalog={catalog}
+                        initialSlots={
+                          teamEditorMode === "builder_edit"
+                            ? toSlotDrafts(mySide.showSixSlots)
+                            : undefined
+                        }
+                        battleFormat={data.battleFormat}
+                        allowedTags={data.allowedTags ?? []}
+                        bannedTags={data.bannedTags ?? []}
+                        allowMegas={Boolean(data.allowMegas)}
+                        maxMegasPerTeam={data.maxMegasPerTeam ?? 0}
+                        enforceSpeciesClause={true}
+                        submitLabel={
+                          teamEditorMode === "builder_edit"
+                            ? "Salvar Alterações do Time"
+                            : "Confirmar Time na Rodada"
+                        }
+                        onSave={handleSaveBuilderTeam}
+                      />
+                    </div>
+                  )}
+              </div>
+            )}
+
+          {/* DESTAQUE PRINCIPAL: TIMES SHOW 6 COM MINIMIZAR / ESTENDER POR LADO */}
           {requireShowSix && (
             <section className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -983,33 +1015,81 @@ export function MatchDetailModal({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                {/* TIME LADO A */}
                 <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-zinc-100 truncate">
-                      {data.sideA.displayNick}
-                    </p>
-                    {isPerRound && !teamsRevealed && data.sideA.revealReady && (
-                      <span className="rounded-full bg-amber-500/15 border border-amber-400/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
-                        Pronto p/ revelar
-                      </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="text-xs font-bold text-zinc-100 truncate">
+                        {data.sideA.displayNick}
+                      </p>
+                      {data.sideA.isMe && (
+                        <span className="shrink-0 rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold text-emerald-300">
+                          Seu time
+                        </span>
+                      )}
+                      {isPerRound && !teamsRevealed && data.sideA.revealReady && (
+                        <span className="shrink-0 rounded-full bg-amber-500/15 border border-amber-400/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                          Pronto
+                        </span>
+                      )}
+                    </div>
+
+                    {data.sideA.showSixSlots && (
+                      <button
+                        type="button"
+                        onClick={() => setCollapsedA((v) => !v)}
+                        className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:border-emerald-500/60 hover:text-emerald-200"
+                      >
+                        {collapsedA ? "Estender ▼" : "Minimizar ▲"}
+                      </button>
                     )}
                   </div>
-                  {renderShowSixSide(data.sideA, data.sideB.isMe)}
+
+                  {renderShowSixSide(
+                    data.sideA,
+                    data.sideB.isMe,
+                    collapsedA,
+                    () => setCollapsedA((v) => !v)
+                  )}
                 </div>
 
+                {/* TIME LADO B */}
                 <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/40 p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-zinc-100 truncate">
-                      {data.sideB.displayNick}
-                    </p>
-                    {isPerRound && !teamsRevealed && data.sideB.revealReady && (
-                      <span className="rounded-full bg-amber-500/15 border border-amber-400/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
-                        Pronto p/ revelar
-                      </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="text-xs font-bold text-zinc-100 truncate">
+                        {data.sideB.displayNick}
+                      </p>
+                      {data.sideB.isMe && (
+                        <span className="shrink-0 rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold text-emerald-300">
+                          Seu time
+                        </span>
+                      )}
+                      {isPerRound && !teamsRevealed && data.sideB.revealReady && (
+                        <span className="shrink-0 rounded-full bg-amber-500/15 border border-amber-400/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
+                          Pronto
+                        </span>
+                      )}
+                    </div>
+
+                    {data.sideB.showSixSlots && (
+                      <button
+                        type="button"
+                        onClick={() => setCollapsedB((v) => !v)}
+                        className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:border-emerald-500/60 hover:text-emerald-200"
+                      >
+                        {collapsedB ? "Estender ▼" : "Minimizar ▲"}
+                      </button>
                     )}
                   </div>
-                  {renderShowSixSide(data.sideB, data.sideA.isMe)}
+
+                  {renderShowSixSide(
+                    data.sideB,
+                    data.sideA.isMe,
+                    collapsedB,
+                    () => setCollapsedB((v) => !v)
+                  )}
                 </div>
               </div>
             </section>

@@ -49,15 +49,26 @@ export async function GET(
           .all(),
         db.orm.public.Participant.where({ tournamentId: tournament.id }).all(),
         db.orm.public.Match.where({ tournamentId: tournament.id }).all(),
-        db.orm.public.ShowSixEntry.where({ tournamentId: tournament.id }).all(),
+        tournament.requireShowSix
+          ? db.orm.public.ShowSixEntry
+              .where({ tournamentId: tournament.id })
+              .all()
+          : Promise.resolve([]),
       ]);
 
     const teamParticipantIds = participantsRaw
       .filter((p) => Boolean(p.teamId))
       .map((p) => p.id);
     const matchIds = matchesRaw.map((m) => m.id);
+    const teamIds = [
+      ...new Set(
+        participantsRaw
+          .map((p) => p.teamId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    ];
 
-    const [rostersRaw, subMatchesRaw] =
+    const [rostersRaw, subMatchesRaw, viewerTeamMemberships] =
       tournament.mode === "TEAM"
         ? await Promise.all([
             teamParticipantIds.length > 0
@@ -70,8 +81,14 @@ export async function GET(
                   .where((sm) => sm.matchId.in(matchIds))
                   .all()
               : Promise.resolve([]),
+            session && teamIds.length > 0
+              ? db.orm.public.TeamMember
+                  .where((m) => m.teamId.in(teamIds))
+                  .where({ playerId: session.player.id, status: "ACCEPTED" })
+                  .all()
+              : Promise.resolve([]),
           ])
-        : [[], []];
+        : [[], [], []];
 
     const playerIds = [
       ...new Set(
@@ -81,14 +98,6 @@ export async function GET(
           ...subMatchesRaw.map((sm) => sm.playerAId),
           ...subMatchesRaw.map((sm) => sm.playerBId),
         ].filter((id): id is string => Boolean(id))
-      ),
-    ];
-
-    const teamIds = [
-      ...new Set(
-        participantsRaw
-          .map((p) => p.teamId)
-          .filter((id): id is string => Boolean(id))
       ),
     ];
 
@@ -132,173 +141,236 @@ export async function GET(
       ? participantsRaw.find((p) => p.playerId === session.player.id) ?? null
       : null;
 
+    // Identifica todos os Participant.id vinculados ao usuário logado (Solo ou Esquadrão)
+    const myParticipantIdSet = new Set<string>();
+    if (myParticipant) {
+      myParticipantIdSet.add(myParticipant.id);
+    }
+    if (session && tournament.mode === "TEAM") {
+      for (const r of rostersRaw) {
+        if (r.playerId === session.player.id) {
+          myParticipantIdSet.add(r.participantId);
+        }
+      }
+      const managedTeamIds = new Set(
+        viewerTeamMemberships
+          .filter(
+            (m) => m.role === "MASTER" || m.role === "ADMIN" || m.isCaptain
+          )
+          .map((m) => m.teamId)
+      );
+      for (const p of participantsRaw) {
+        if (p.teamId && managedTeamIds.has(p.teamId)) {
+          myParticipantIdSet.add(p.id);
+        }
+      }
+    }
+    const myParticipantIds = [...myParticipantIdSet];
+
     const stages = stagesRaw.sort((a, b) => a.order - b.order);
     const stageById = new Map(stages.map((s) => [s.id, s]));
 
     // =========================================================
     // PRIVACIDADE ESTRITA DE SHOW 6 (SOLO):
-    // - PUBLIC: todos veem após início (e em PER_ROUND, após revelação dupla ou fim do confronto)
-    // - OPPONENT_ONLY: NINGUÉM (nem Master/Admin) vê o time de outro jogador sem ter confronto contra ele.
-    //   - Em FIXED_TOURNAMENT: vê o time do adversário do seu confronto após o início.
-    //   - Em PER_ROUND: vê o próprio time sempre; o do adversário SOMENTE após ambos clicarem em Revelar Times.
+    // - requireShowSix === false → tudo vazio.
+    // - PUBLIC: todos veem após início (e em PER_ROUND, só após revelação dupla ou fim do confronto).
+    // - OPPONENT_ONLY: NINGUÉM (nem Master/Admin) vê o time fora do confronto específico em que joga.
+    //   - Em FIXED_TOURNAMENT: vê o time do adversário apenas dentro do confronto contra ele após o início.
+    //   - Em PER_ROUND: vê o próprio time sempre; o do adversário SOMENTE após revelação dupla.
     // =========================================================
-    const isPublic = tournament.showSixVisibility === "PUBLIC";
-    const isPerRound = tournament.showSixLockPolicy === "PER_ROUND";
-    const isStartedOrEnded =
-      tournament.status === "IN_PROGRESS" || tournament.status === "COMPLETED";
-
-    const entriesByPlayerId = new Map<string, (typeof showSixEntries)[number][]>();
-    for (const e of showSixEntries) {
-      const arr = entriesByPlayerId.get(e.playerId) ?? [];
-      arr.push(e);
-      entriesByPlayerId.set(e.playerId, arr);
-    }
-
-    const pickEntryForMatch = (
-      playerId: string | null | undefined,
-      stageOrder: number,
-      roundNumber: number
-    ) => {
-      if (!playerId) return null;
-      const list = entriesByPlayerId.get(playerId) ?? [];
-      if (list.length === 0) return null;
-
-      if (isPerRound) {
-        return (
-          list.find(
-            (e) => e.stageOrder === stageOrder && e.roundNumber === roundNumber
-          ) ?? null
-        );
-      }
-      return (
-        list.find((e) => e.stageOrder === 0 && e.roundNumber === 0) ?? list[0]
-      );
-    };
-
-    const allowedMatchEntryPairs: Array<{
-      key: string;
-      entry: (typeof showSixEntries)[number];
-    }> = [];
-    const allowedParticipantEntries = new Map<
-      string,
-      (typeof showSixEntries)[number]
-    >();
-
-    // Próprio time (em torneio fixo) sempre visível para o próprio jogador
-    if (!isPerRound && myParticipant?.playerId) {
-      const myFixed = pickEntryForMatch(myParticipant.playerId, 0, 0);
-      if (myFixed) allowedParticipantEntries.set(myParticipant.id, myFixed);
-    }
-
-    // Em torneio fixo e PÚBLICO após início, todos os times ficam visíveis
-    if (!isPerRound && isPublic && isStartedOrEnded) {
-      for (const p of participantsRaw) {
-        if (!p.playerId) continue;
-        const fixed = pickEntryForMatch(p.playerId, 0, 0);
-        if (fixed) allowedParticipantEntries.set(p.id, fixed);
-      }
-    }
-
-    const hasShowSixByMatchKey = new Map<string, boolean>();
-
-    for (const m of matchesRaw) {
-      const st = stageById.get(m.stageId);
-      const stageOrder = st?.order ?? 1;
-      const pA = m.participantAId ? participantById[m.participantAId] : null;
-      const pB = m.participantBId ? participantById[m.participantBId] : null;
-
-      const entryA = pickEntryForMatch(pA?.playerId, stageOrder, m.roundNumber);
-      const entryB = pickEntryForMatch(pB?.playerId, stageOrder, m.roundNumber);
-
-      if (pA) hasShowSixByMatchKey.set(`${m.id}:${pA.id}`, Boolean(entryA));
-      if (pB) hasShowSixByMatchKey.set(`${m.id}:${pB.id}`, Boolean(entryB));
-
-      const viewerIsA = Boolean(myParticipant && pA?.id === myParticipant.id);
-      const viewerIsB = Boolean(myParticipant && pB?.id === myParticipant.id);
-      const revealedOrCompleted =
-        m.teamsRevealedAt !== null || m.status === "COMPLETED";
-
-      const canSeeA = Boolean(
-        entryA &&
-          (viewerIsA ||
-            (isPublic &&
-              isStartedOrEnded &&
-              (!isPerRound || revealedOrCompleted)) ||
-            (viewerIsB &&
-              isStartedOrEnded &&
-              (!isPerRound || revealedOrCompleted)))
-      );
-
-      const canSeeB = Boolean(
-        entryB &&
-          (viewerIsB ||
-            (isPublic &&
-              isStartedOrEnded &&
-              (!isPerRound || revealedOrCompleted)) ||
-            (viewerIsA &&
-              isStartedOrEnded &&
-              (!isPerRound || revealedOrCompleted)))
-      );
-
-      if (canSeeA && entryA && pA) {
-        allowedMatchEntryPairs.push({ key: `${m.id}:${pA.id}`, entry: entryA });
-        if (!isPerRound) allowedParticipantEntries.set(pA.id, entryA);
-      }
-      if (canSeeB && entryB && pB) {
-        allowedMatchEntryPairs.push({ key: `${m.id}:${pB.id}`, entry: entryB });
-        if (!isPerRound) allowedParticipantEntries.set(pB.id, entryB);
-      }
-    }
-
-    const neededEntryIds = [
-      ...new Set([
-        ...allowedMatchEntryPairs.map((x) => x.entry.id),
-        ...[...allowedParticipantEntries.values()].map((e) => e.id),
-      ]),
-    ];
-
-    const visiblePokemon =
-      neededEntryIds.length > 0
-        ? await db.orm.public.ShowSixPokemon
-            .where((pk) => pk.showSixEntryId.in(neededEntryIds))
-            .all()
-        : [];
-
-    const pokemonByEntryId: Record<string, typeof visiblePokemon> = {};
-    for (const pk of visiblePokemon) {
-      if (!pokemonByEntryId[pk.showSixEntryId]) {
-        pokemonByEntryId[pk.showSixEntryId] = [];
-      }
-      pokemonByEntryId[pk.showSixEntryId].push(pk);
-    }
-
-    const serializeEntrySlots = (entryId: string) =>
-      (pokemonByEntryId[entryId] ?? [])
-        .sort((a, b) => a.slot - b.slot)
-        .map((pk) => ({
-          slot: pk.slot,
-          speciesId: pk.speciesId,
-          isShadow: pk.isShadow,
-          fastMoveId: pk.fastMoveId,
-          chargedMove1Id: pk.chargedMove1Id,
-          chargedMove2Id: pk.chargedMove2Id,
-          chargedMove3Id: pk.chargedMove3Id,
-        }));
-
     const showSixByMatchKey: Record<
       string,
-      ReturnType<typeof serializeEntrySlots>
+      Array<{
+        slot: number;
+        speciesId: string;
+        isShadow: boolean;
+        fastMoveId: string;
+        chargedMove1Id: string;
+        chargedMove2Id: string | null;
+        chargedMove3Id: string | null;
+      }>
     > = {};
-    for (const item of allowedMatchEntryPairs) {
-      showSixByMatchKey[item.key] = serializeEntrySlots(item.entry.id);
-    }
 
     const showSixByParticipantId: Record<
       string,
-      ReturnType<typeof serializeEntrySlots>
+      Array<{
+        slot: number;
+        speciesId: string;
+        isShadow: boolean;
+        fastMoveId: string;
+        chargedMove1Id: string;
+        chargedMove2Id: string | null;
+        chargedMove3Id: string | null;
+      }>
     > = {};
-    for (const [partId, entry] of allowedParticipantEntries.entries()) {
-      showSixByParticipantId[partId] = serializeEntrySlots(entry.id);
+
+    const hasShowSixByMatchKey = new Map<string, boolean>();
+
+    if (tournament.requireShowSix && tournament.mode === "SOLO") {
+      const isPublic = tournament.showSixVisibility === "PUBLIC";
+      const isPerRound = tournament.showSixLockPolicy === "PER_ROUND";
+      const isStartedOrEnded =
+        tournament.status === "IN_PROGRESS" ||
+        tournament.status === "COMPLETED";
+
+      const entriesByPlayerId = new Map<
+        string,
+        (typeof showSixEntries)[number][]
+      >();
+      for (const e of showSixEntries) {
+        const arr = entriesByPlayerId.get(e.playerId) ?? [];
+        arr.push(e);
+        entriesByPlayerId.set(e.playerId, arr);
+      }
+
+      const pickEntryForMatch = (
+        playerId: string | null | undefined,
+        stageOrder: number,
+        roundNumber: number
+      ) => {
+        if (!playerId) return null;
+        const list = entriesByPlayerId.get(playerId) ?? [];
+        if (list.length === 0) return null;
+
+        if (isPerRound) {
+          return (
+            list.find(
+              (e) => e.stageOrder === stageOrder && e.roundNumber === roundNumber
+            ) ?? null
+          );
+        }
+        return (
+          list.find((e) => e.stageOrder === 0 && e.roundNumber === 0) ?? list[0]
+        );
+      };
+
+      const allowedMatchEntryPairs: Array<{
+        key: string;
+        entry: (typeof showSixEntries)[number];
+      }> = [];
+      const allowedParticipantEntries = new Map<
+        string,
+        (typeof showSixEntries)[number]
+      >();
+
+      // Próprio time (em torneio fixo) sempre visível para o próprio jogador
+      if (!isPerRound && myParticipant?.playerId) {
+        const myFixed = pickEntryForMatch(myParticipant.playerId, 0, 0);
+        if (myFixed) allowedParticipantEntries.set(myParticipant.id, myFixed);
+      }
+
+      // Mapa global por participante SÓ existe quando showSixVisibility === "PUBLIC" (e fixo após início)
+      if (!isPerRound && isPublic && isStartedOrEnded) {
+        for (const p of participantsRaw) {
+          if (!p.playerId) continue;
+          const fixed = pickEntryForMatch(p.playerId, 0, 0);
+          if (fixed) allowedParticipantEntries.set(p.id, fixed);
+        }
+      }
+
+      for (const m of matchesRaw) {
+        const st = stageById.get(m.stageId);
+        const stageOrder = st?.order ?? 1;
+        const pA = m.participantAId ? participantById[m.participantAId] : null;
+        const pB = m.participantBId ? participantById[m.participantBId] : null;
+
+        const entryA = pickEntryForMatch(
+          pA?.playerId,
+          stageOrder,
+          m.roundNumber
+        );
+        const entryB = pickEntryForMatch(
+          pB?.playerId,
+          stageOrder,
+          m.roundNumber
+        );
+
+        if (pA) hasShowSixByMatchKey.set(`${m.id}:${pA.id}`, Boolean(entryA));
+        if (pB) hasShowSixByMatchKey.set(`${m.id}:${pB.id}`, Boolean(entryB));
+
+        const viewerIsA = Boolean(myParticipant && pA?.id === myParticipant.id);
+        const viewerIsB = Boolean(myParticipant && pB?.id === myParticipant.id);
+        const revealedOrCompleted =
+          m.teamsRevealedAt !== null || m.status === "COMPLETED";
+
+        const canSeeA = Boolean(
+          entryA &&
+            (viewerIsA ||
+              (isPublic &&
+                isStartedOrEnded &&
+                (!isPerRound || revealedOrCompleted)) ||
+              (viewerIsB &&
+                isStartedOrEnded &&
+                (!isPerRound || revealedOrCompleted)))
+        );
+
+        const canSeeB = Boolean(
+          entryB &&
+            (viewerIsB ||
+              (isPublic &&
+                isStartedOrEnded &&
+                (!isPerRound || revealedOrCompleted)) ||
+              (viewerIsA &&
+                isStartedOrEnded &&
+                (!isPerRound || revealedOrCompleted)))
+        );
+
+        if (canSeeA && entryA && pA) {
+          allowedMatchEntryPairs.push({
+            key: `${m.id}:${pA.id}`,
+            entry: entryA,
+          });
+        }
+        if (canSeeB && entryB && pB) {
+          allowedMatchEntryPairs.push({
+            key: `${m.id}:${pB.id}`,
+            entry: entryB,
+          });
+        }
+      }
+
+      const neededEntryIds = [
+        ...new Set([
+          ...allowedMatchEntryPairs.map((x) => x.entry.id),
+          ...[...allowedParticipantEntries.values()].map((e) => e.id),
+        ]),
+      ];
+
+      const visiblePokemon =
+        neededEntryIds.length > 0
+          ? await db.orm.public.ShowSixPokemon
+              .where((pk) => pk.showSixEntryId.in(neededEntryIds))
+              .all()
+          : [];
+
+      const pokemonByEntryId: Record<string, typeof visiblePokemon> = {};
+      for (const pk of visiblePokemon) {
+        if (!pokemonByEntryId[pk.showSixEntryId]) {
+          pokemonByEntryId[pk.showSixEntryId] = [];
+        }
+        pokemonByEntryId[pk.showSixEntryId].push(pk);
+      }
+
+      const serializeEntrySlots = (entryId: string) =>
+        (pokemonByEntryId[entryId] ?? [])
+          .sort((a, b) => a.slot - b.slot)
+          .map((pk) => ({
+            slot: pk.slot,
+            speciesId: pk.speciesId,
+            isShadow: pk.isShadow,
+            fastMoveId: pk.fastMoveId,
+            chargedMove1Id: pk.chargedMove1Id,
+            chargedMove2Id: pk.chargedMove2Id,
+            chargedMove3Id: pk.chargedMove3Id,
+          }));
+
+      for (const item of allowedMatchEntryPairs) {
+        showSixByMatchKey[item.key] = serializeEntrySlots(item.entry.id);
+      }
+
+      for (const [partId, entry] of allowedParticipantEntries.entries()) {
+        showSixByParticipantId[partId] = serializeEntrySlots(entry.id);
+      }
     }
 
     const stageViews = stages.map((st, idx) => {
@@ -351,12 +423,14 @@ export async function GET(
           revealReadyA: m.revealReadyA,
           revealReadyB: m.revealReadyB,
           teamsRevealedAt: m.teamsRevealedAt,
-          hasShowSixA: pA
-            ? (hasShowSixByMatchKey.get(`${m.id}:${pA.id}`) ?? false)
-            : false,
-          hasShowSixB: pB
-            ? (hasShowSixByMatchKey.get(`${m.id}:${pB.id}`) ?? false)
-            : false,
+          hasShowSixA:
+            tournament.requireShowSix && pA
+              ? (hasShowSixByMatchKey.get(`${m.id}:${pA.id}`) ?? false)
+              : false,
+          hasShowSixB:
+            tournament.requireShowSix && pB
+              ? (hasShowSixByMatchKey.get(`${m.id}:${pB.id}`) ?? false)
+              : false,
           reportedScoreAByA: m.reportedScoreAByA,
           reportedScoreBByA: m.reportedScoreBByA,
           reportedScoreAByB: m.reportedScoreAByB,
@@ -429,6 +503,7 @@ export async function GET(
 
     return NextResponse.json({
       myParticipantId: myParticipant?.id ?? null,
+      myParticipantIds,
       stages: stageViews,
       overallStandings,
       individualRanking,

@@ -21,7 +21,7 @@ interface ShowSixTeamCardProps {
   onSelectSlot?: (slot: number) => void;
   ineligibleSlots?: Set<number>;
   compact?: boolean;
-  layout?: "default" | "match";
+  layout?: "default" | "match" | "match_mini";
 }
 
 function getMoveChipClass(move: CatalogMove | null): string {
@@ -43,7 +43,70 @@ export function ShowSixTeamCard({
   layout = "default",
 }: ShowSixTeamCardProps) {
   // =========================================================
-  // LAYOUT OTIMIZADO PARA JANELA DE MATCH (DESKTOP 3x2 / MOBILE 2x3)
+  // LAYOUT ULTRA-COMPACTO MINIMIZADO (FAIXA 6x1 NA JANELA DE MATCH)
+  // =========================================================
+  if (layout === "match_mini") {
+    return (
+      <div className="grid grid-cols-6 gap-1">
+        {slots.map((slot) => {
+          const sp = slot.speciesId ? speciesMap.get(slot.speciesId) : null;
+          const primaryTypeStyle = sp?.types[0]
+            ? POKEMON_TYPE_STYLES[sp.types[0].toLowerCase()]
+            : null;
+          const cardBorderClass = sp
+            ? `${primaryTypeStyle?.cardBorder ?? "border-zinc-800"} bg-zinc-950/85`
+            : "border-zinc-800 bg-zinc-950/40";
+
+          return (
+            <div
+              key={slot.slot}
+              title={sp?.name ?? `Slot #${slot.slot}`}
+              className={`relative flex flex-col items-center justify-center rounded-lg border px-0.5 py-1 min-w-0 ${cardBorderClass}`}
+            >
+              {slot.isShadow && (
+                <span
+                  title="Shadow"
+                  className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-purple-400"
+                />
+              )}
+              {sp?.isMega && (
+                <span
+                  title="Mega"
+                  className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-pink-400"
+                />
+              )}
+
+              {sp ? (
+                <>
+                  <div className="relative h-8 w-8 flex items-center justify-center">
+                    {slot.isShadow && (
+                      <div className="absolute inset-0.5 rounded-full bg-purple-600/35 blur-xs" />
+                    )}
+                    {sp.spriteUrl && (
+                      <img
+                        src={sp.spriteUrl}
+                        alt={sp.name}
+                        loading="lazy"
+                        className="relative h-8 w-8 object-contain drop-shadow"
+                      />
+                    )}
+                  </div>
+                  <p className="w-full truncate text-center text-[9px] font-semibold text-zinc-200 leading-tight">
+                    {sp.name}
+                  </p>
+                </>
+              ) : (
+                <span className="py-2 text-[9px] text-zinc-600">—</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // =========================================================
+  // LAYOUT ESTENDIDO PARA JANELA DE MATCH (DESKTOP 3x2 / MOBILE 2x3)
   // =========================================================
   if (layout === "match") {
     return (
@@ -74,7 +137,6 @@ export function ShowSixTeamCard({
             >
               {sp ? (
                 <>
-                  {/* TOPO HORIZONTAL: SPRITE + NOME + TIPAGEM */}
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="relative h-10 w-10 shrink-0 flex items-center justify-center">
                       {slot.isShadow && (
@@ -91,14 +153,12 @@ export function ShowSixTeamCard({
                     </div>
 
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex items-center gap-1 min-w-0">
-                        <p
-                          title={sp.name}
-                          className="truncate text-[11px] font-bold text-zinc-100 leading-tight"
-                        >
-                          {sp.name}
-                        </p>
-                      </div>
+                      <p
+                        title={sp.name}
+                        className="truncate text-[11px] font-bold text-zinc-100 leading-tight"
+                      >
+                        {sp.name}
+                      </p>
 
                       <div className="flex flex-wrap items-center gap-0.5">
                         {slot.isShadow && (
@@ -129,7 +189,6 @@ export function ShowSixTeamCard({
                     </div>
                   </div>
 
-                  {/* GOLPES EM LARGURA TOTAL (100% LEGÍVEIS) */}
                   <div className="space-y-1 text-[10px] leading-tight">
                     <div
                       title={fast?.name}

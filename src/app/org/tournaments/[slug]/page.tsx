@@ -34,6 +34,17 @@ import type { BestAwardBadge } from "@/lib/awards-constants";
 type OrgTab = "control" | "participants" | "settings";
 type TimeUnit = "MINUTES" | "HOURS" | "DAYS";
 
+const DURATION_PRESETS: ReadonlyArray<{
+  label: string;
+  value: number;
+  unit: TimeUnit;
+}> = [
+  { label: "30 min", value: 30, unit: "MINUTES" },
+  { label: "1 dia", value: 1, unit: "DAYS" },
+  { label: "3 dias", value: 3, unit: "DAYS" },
+  { label: "7 dias", value: 7, unit: "DAYS" },
+];
+
 interface StageDetail {
   id: string;
   order: number;
@@ -281,11 +292,11 @@ function OrgTournamentManageContent() {
   const [roundDeadlineDrafts, setRoundDeadlineDrafts] = useState<
     Record<string, string>
   >({});
-  const [activeDurationValue, setActiveDurationValue] = useState(24);
+  const [activeDurationValue, setActiveDurationValue] = useState(1);
   const [activeDurationUnit, setActiveDurationUnit] =
-    useState<TimeUnit>("HOURS");
+    useState<TimeUnit>("DAYS");
 
-  // Edição de fase futura
+  // Edição de fase futura (agora com valor + unidade amigáveis: Minutos / Horas / Dias)
   const [editingStageId, setEditingStageId] = useState<string | null>(null);
   const [stageDraft, setStageDraft] = useState<{
     name: string;
@@ -296,7 +307,8 @@ function OrgTournamentManageContent() {
     advanceCount: number;
     advanceScope: "OVERALL" | "PER_GROUP";
     timeControlScope: "PER_ROUND" | "PER_STAGE";
-    durationMinutes: number;
+    durationValue: number;
+    durationUnit: TimeUnit;
   } | null>(null);
 
   const [newAdminNick, setNewAdminNick] = useState("");
@@ -723,6 +735,7 @@ function OrgTournamentManageContent() {
   }
 
   function openStageEditor(st: StageDetail) {
+    const sp = splitMinutesToUnit(st.durationMinutes);
     setEditingStageId(st.id);
     setStageDraft({
       name: st.name,
@@ -733,7 +746,8 @@ function OrgTournamentManageContent() {
       advanceCount: st.advanceCount ?? 2,
       advanceScope: st.advanceScope,
       timeControlScope: st.timeControlScope,
-      durationMinutes: st.durationMinutes,
+      durationValue: sp.value,
+      durationUnit: sp.unit,
     });
   }
 
@@ -741,13 +755,26 @@ function OrgTournamentManageContent() {
     if (!editingStageId || !stageDraft) return;
     setBusy(true);
     try {
+      const durationMinutes = unitToMinutes(
+        stageDraft.durationValue,
+        stageDraft.durationUnit
+      );
+
       const res = await fetch(`/api/tournaments/${slug}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           stageUpdate: {
             stageId: editingStageId,
-            ...stageDraft,
+            name: stageDraft.name,
+            format: stageDraft.format,
+            autoRounds: stageDraft.autoRounds,
+            maxRounds: stageDraft.maxRounds,
+            playersPerGroup: stageDraft.playersPerGroup,
+            advanceCount: stageDraft.advanceCount,
+            advanceScope: stageDraft.advanceScope,
+            timeControlScope: stageDraft.timeControlScope,
+            durationMinutes,
           },
         }),
       });
@@ -848,8 +875,6 @@ function OrgTournamentManageContent() {
       ? rosterPlayers.filter((pl) => !pl.hasShowSix).length
       : participants.filter((p) => !p.hasShowSix).length);
 
-  // Em Esquadrões: o organizador pode iniciar a qualquer momento com >= 2 esquadrões,
-  // independentemente do status de registro dos times!
   const canStartTournament = isTeamMode
     ? participants.length >= 2
     : tracksFixedShowSix
@@ -979,7 +1004,6 @@ function OrgTournamentManageContent() {
             </div>
           </div>
 
-          {/* 3 ABAS LIMPAS */}
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
             {[
               { id: "control" as const, label: "Controle & Chaves" },
@@ -1065,7 +1089,6 @@ function OrgTournamentManageContent() {
               </div>
             )}
 
-            {/* RESUMO DE SHOW 6 FIXO PRÉ-INÍCIO */}
             {isPreStart && tracksFixedShowSix && participants.length > 0 && (
               <div
                 className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
@@ -1162,7 +1185,7 @@ function OrgTournamentManageContent() {
           </div>
         )}
 
-        {/* ABA 2: PARTICIPANTES (ESQUADRÕES / JOGADORES INDIVIDUAIS) */}
+        {/* ABA 2: PARTICIPANTES */}
         {tab === "participants" && (
           <div className="space-y-5">
             {isPreStart && tournament.mode === "SOLO" && (
@@ -1579,7 +1602,7 @@ function OrgTournamentManageContent() {
         {/* ABA 3: CONFIGURAÇÕES UNIFICADAS */}
         {tab === "settings" && (
           <div className="space-y-6">
-            {/* A. PRAZOS DO TORNEIO E RODADAS EM ANDAMENTO (APARECE QUANDO IN_PROGRESS) */}
+            {/* A. PRAZOS DO TORNEIO E RODADAS EM ANDAMENTO */}
             {isInProgress && (
               <section className="rounded-2xl border border-amber-500/35 bg-zinc-900/70 p-5 space-y-4">
                 <div>
@@ -1676,49 +1699,77 @@ function OrgTournamentManageContent() {
                 )}
 
                 {data.activeStage && (
-                  <div className="border-t border-zinc-800/80 pt-3.5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                    <div className="space-y-1">
-                      <p className="text-xs font-semibold text-zinc-200">
-                        Duração padrão das próximas rodadas — Fase{" "}
-                        {data.activeStage.order} ({data.activeStage.name})
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        Define o tempo automático aplicado quando a próxima rodada desta fase for gerada.
-                      </p>
+                  <div className="border-t border-zinc-800/80 pt-3.5 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                      <div className="space-y-1">
+                        <p className="text-xs font-semibold text-zinc-200">
+                          Duração padrão das próximas rodadas — Fase{" "}
+                          {data.activeStage.order} ({data.activeStage.name})
+                        </p>
+                        <p className="text-[11px] text-zinc-500">
+                          Equivale a:{" "}
+                          <strong className="text-amber-200">
+                            {formatDurationMinutes(
+                              unitToMinutes(
+                                activeDurationValue,
+                                activeDurationUnit
+                              )
+                            )}
+                          </strong>{" "}
+                          por rodada.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={activeDurationValue}
+                          onChange={(e) =>
+                            setActiveDurationValue(
+                              Math.max(1, Number(e.target.value))
+                            )
+                          }
+                          className="w-20 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
+                        />
+                        <select
+                          value={activeDurationUnit}
+                          onChange={(e) =>
+                            setActiveDurationUnit(e.target.value as TimeUnit)
+                          }
+                          className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
+                        >
+                          <option value="MINUTES">Minutos</option>
+                          <option value="HOURS">Horas</option>
+                          <option value="DAYS">Dias</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleSaveActiveStageDuration}
+                          className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                        >
+                          Aplicar Duração
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="number"
-                        min={1}
-                        max={365}
-                        value={activeDurationValue}
-                        onChange={(e) =>
-                          setActiveDurationValue(
-                            Math.max(1, Number(e.target.value))
-                          )
-                        }
-                        className="w-20 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
-                      />
-                      <select
-                        value={activeDurationUnit}
-                        onChange={(e) =>
-                          setActiveDurationUnit(e.target.value as TimeUnit)
-                        }
-                        className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
-                      >
-                        <option value="MINUTES">Minutos</option>
-                        <option value="HOURS">Horas</option>
-                        <option value="DAYS">Dias</option>
-                      </select>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={handleSaveActiveStageDuration}
-                        className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
-                      >
-                        Aplicar Duração
-                      </button>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="text-zinc-500">Atalhos:</span>
+                      {DURATION_PRESETS.map((pr) => (
+                        <button
+                          key={pr.label}
+                          type="button"
+                          onClick={() => {
+                            setActiveDurationValue(pr.value);
+                            setActiveDurationUnit(pr.unit);
+                          }}
+                          className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-300 hover:border-amber-400 hover:text-amber-200"
+                        >
+                          {pr.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -1836,7 +1887,6 @@ function OrgTournamentManageContent() {
                     </div>
                   </div>
 
-                  {/* AGENDA DE INSCRIÇÕES E INÍCIO (EXCLUSIVO PRÉ-INÍCIO + EXTENSÃO RÁPIDA DE INÍCIO) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-zinc-800/80">
                     <div>
                       <label className="block text-xs text-zinc-400">
@@ -2074,7 +2124,7 @@ function OrgTournamentManageContent() {
               )}
             </form>
 
-            {/* C. ESTRUTURA DE FASES */}
+            {/* C. ESTRUTURA DE FASES (COM MEDIDAS CLARAS: MINUTOS / HORAS / DIAS) */}
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
               <div>
                 <h2 className="text-sm font-bold text-amber-200">
@@ -2146,7 +2196,7 @@ function OrgTournamentManageContent() {
                       </div>
 
                       {isEditingThis && stageDraft && (
-                        <div className="space-y-3 border-t border-zinc-800 pt-3">
+                        <div className="space-y-3.5 border-t border-zinc-800 pt-3">
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-[11px] text-zinc-400">
@@ -2239,25 +2289,6 @@ function OrgTournamentManageContent() {
                                 </div>
                               )}
 
-                            <div>
-                              <label className="block text-[11px] text-zinc-400">
-                                Duração (minutos)
-                              </label>
-                              <input
-                                type="number"
-                                min={5}
-                                max={129600}
-                                value={stageDraft.durationMinutes}
-                                onChange={(e) =>
-                                  setStageDraft({
-                                    ...stageDraft,
-                                    durationMinutes: Number(e.target.value),
-                                  })
-                                }
-                                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
-                              />
-                            </div>
-
                             {idx < stages.length - 1 && (
                               <div>
                                 <label className="block text-[11px] text-zinc-400">
@@ -2278,6 +2309,112 @@ function OrgTournamentManageContent() {
                                 />
                               </div>
                             )}
+                          </div>
+
+                          {/* DURAÇÃO AMIGÁVEL COM UNIDADES (MINUTOS / HORAS / DIAS) */}
+                          <div className="space-y-2 border-t border-zinc-800/80 pt-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              <div>
+                                <label className="block text-[11px] text-zinc-400">
+                                  Regra de Tempo
+                                </label>
+                                <select
+                                  value={stageDraft.timeControlScope}
+                                  onChange={(e) =>
+                                    setStageDraft({
+                                      ...stageDraft,
+                                      timeControlScope: e.target.value as
+                                        | "PER_ROUND"
+                                        | "PER_STAGE",
+                                    })
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="PER_ROUND">Por rodada</option>
+                                  {stageDraft.format === "ROUND_ROBIN" && (
+                                    <option value="PER_STAGE">
+                                      Por fase inteira
+                                    </option>
+                                  )}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] text-zinc-400">
+                                  Tempo Limite
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={365}
+                                  value={stageDraft.durationValue}
+                                  onChange={(e) =>
+                                    setStageDraft({
+                                      ...stageDraft,
+                                      durationValue: Math.max(
+                                        1,
+                                        Number(e.target.value)
+                                      ),
+                                    })
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] text-zinc-400">
+                                  Unidade de Medida
+                                </label>
+                                <select
+                                  value={stageDraft.durationUnit}
+                                  onChange={(e) =>
+                                    setStageDraft({
+                                      ...stageDraft,
+                                      durationUnit: e.target.value as TimeUnit,
+                                    })
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="MINUTES">Minutos</option>
+                                  <option value="HOURS">Horas</option>
+                                  <option value="DAYS">Dias</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-zinc-500">Atalhos:</span>
+                                {DURATION_PRESETS.map((pr) => (
+                                  <button
+                                    key={pr.label}
+                                    type="button"
+                                    onClick={() =>
+                                      setStageDraft({
+                                        ...stageDraft,
+                                        durationValue: pr.value,
+                                        durationUnit: pr.unit,
+                                      })
+                                    }
+                                    className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-zinc-300 hover:border-amber-400 hover:text-amber-200"
+                                  >
+                                    {pr.label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              <span className="text-zinc-400">
+                                Tempo selecionado:{" "}
+                                <strong className="text-amber-200">
+                                  {formatDurationMinutes(
+                                    unitToMinutes(
+                                      stageDraft.durationValue,
+                                      stageDraft.durationUnit
+                                    )
+                                  )}
+                                </strong>
+                              </span>
+                            </div>
                           </div>
 
                           <div className="flex justify-end">
